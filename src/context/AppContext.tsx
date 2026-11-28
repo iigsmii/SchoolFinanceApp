@@ -160,6 +160,7 @@ interface AppContextType {
   pendingSyncCount: number;
   outboxEntries: OutboxEntry[];
   reorderMyOutbox: (orderedKeys: string[]) => Promise<boolean>;
+  removeMyOutboxEntry: (key: string) => Promise<boolean>;
   failedSyncItems: Array<{ key: string; action: string; label: string; error: string; payload?: Record<string, any>; entity?: OutboxEntity }>;
   retryFailedSync: () => void;
   retryFailedSyncOne: (key: string) => void;
@@ -1043,6 +1044,17 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const username = String(currentUser?.username || '').trim().toLowerCase();
     if (!username) return false;
     return reorderOutboxEntries(orderedKeys, username);
+  };
+
+  const removeMyOutboxEntry = async (key: string): Promise<boolean> => {
+    const username = String(currentUser?.username || '').trim().toLowerCase();
+    if (!username) return false;
+    const entry = outboxSnapshot().find((item) => item.key === key);
+    if (!entry || String(entry.owner_username || '').trim().toLowerCase() !== username) return false;
+    await dismissEntry(key);
+    // Discarding an unsent local creation also removes its optimistic temporary row.
+    if (entry.entity && isTempId(entry.entity.id)) dropTempEntity(entry.entity);
+    return true;
   };
 
   const dismissFailedSync = (key: string) => {
@@ -2814,6 +2826,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         pendingSyncCount: outboxInfo.pending,
         outboxEntries: outboxInfo.entries,
         reorderMyOutbox,
+        removeMyOutboxEntry,
         failedSyncItems: outboxInfo.failed,
         retryFailedSync,
         retryFailedSyncOne,
