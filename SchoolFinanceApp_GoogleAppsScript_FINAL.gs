@@ -1502,7 +1502,7 @@ function outboxBatch_(b) {
   auth_(b);
   const items=Array.isArray(b.items)?b.items:[];
   if(!items.length || items.length>25) throw new Error('تعداد موارد دسته باید بین ۱ تا ۲۵ باشد.');
-  const allowed=['tuition_add','expense_add','finance_transaction'];
+  const allowed=['tuition_add','expense_add','expense_delete','finance_transaction'];
   const results=[];
   items.forEach(raw=>{
     const item=Object.assign({},raw||{});
