@@ -189,7 +189,7 @@ const isLockError = (r?: { error?: string; message?: string }) => /قفل|lock/i
 const BATCHABLE = new Set(['bank_match', 'bank_annotation']);
 const BATCH_SIZE = 100;
 const FINANCIAL_BATCHABLE = new Set(['tuition_add', 'expense_add', 'expense_delete', 'transaction_delete_request', 'finance_transaction']);
-const FINANCIAL_BATCH_SIZE = 20;
+const FINANCIAL_BATCH_SIZE = 100;
 let batchUnsupported = false; // old backend without the bank_batch action
 let financialBatchUnsupported = false; // old backend without the outbox_batch action
 
