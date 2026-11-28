@@ -154,7 +154,10 @@ const isLockError = (r?: { error?: string; message?: string }) => /قفل|lock/i
 /** Bank matches/annotations are tiny and can number in the hundreds: they are sent in batches. */
 const BATCHABLE = new Set(['bank_match', 'bank_annotation']);
 const BATCH_SIZE = 100;
+const FINANCIAL_BATCHABLE = new Set(['tuition_add', 'expense_add', 'finance_transaction']);
+const FINANCIAL_BATCH_SIZE = 20;
 let batchUnsupported = false; // old backend without the bank_batch action
+let financialBatchUnsupported = false; // old backend without the outbox_batch action
 
 /**
  * Sends queued entries in order. Stops at the first network/auth problem so ordering
@@ -180,6 +183,48 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
         out.blockedAccount = (out.blockedAccount || 0) + 1;
         i++;
         continue;
+      }
+
+      if (!financialBatchUnsupported && FINANCIAL_BATCHABLE.has(entry.action)) {
+        const chunk: OutboxEntry[] = [];
+        for (let k = i; k < list.length && chunk.length < FINANCIAL_BATCH_SIZE; k++) {
+          const candidate = list[k];
+          if (candidate.failed || String(candidate.owner_username || '').trim().toLowerCase() !== account || !FINANCIAL_BATCHABLE.has(candidate.action)) break;
+          chunk.push(candidate);
+        }
+        if (chunk.length > 1) {
+          const bres: any = await postToAppsScript({ action: 'outbox_batch', items: chunk.map((e) => e.payload) });
+          if (bres?.success && Array.isArray(bres.results) && bres.results.length === chunk.length) {
+            const after = list[list.indexOf(chunk[chunk.length - 1]) + 1];
+            let firstRetry: OutboxEntry | undefined;
+            for (let k = 0; k < chunk.length; k++) {
+              const e = chunk[k];
+              const r = bres.results[k];
+              const at = list.indexOf(e);
+              if (r?.success) {
+                if (at >= 0) list.splice(at, 1);
+                try { await onSuccess(e, r); } catch (err) { console.warn('outbox onSuccess handler failed', err); }
+                out.sent++;
+              } else if (r?.network || r?.retry) {
+                if (!firstRetry) firstRetry = e;
+                continue;
+              } else if (r?.needs_review) {
+                e.failed = true;
+                e.error = r?.error || 'نتیجه ثبت قبلی نیازمند بررسی است.';
+                out.failed++;
+              } else {
+                e.attempts += 1;
+                e.error = r?.error || r?.message || 'خطای نامشخص سرور';
+                if (e.attempts >= 3) { e.failed = true; out.failed++; }
+              }
+            }
+            await persist();
+            i = firstRetry ? list.indexOf(firstRetry) : after ? list.indexOf(after) : list.length;
+            continue;
+          }
+          if (bres?.network) { out.offline = true; out.kind = bres.kind; break; }
+          if (/Unknown action/i.test(String(bres?.error || bres?.message || ''))) financialBatchUnsupported = true;
+        }
       }
 
       if (!batchUnsupported && BATCHABLE.has(entry.action)) {
