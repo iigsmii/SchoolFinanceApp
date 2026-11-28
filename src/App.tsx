@@ -19,6 +19,7 @@ import { SchoolsScreen } from './components/screens/SchoolsScreen';
 import { MessagesScreen } from './components/screens/MessagesScreen';
 import { ActivityScreen } from './components/screens/ActivityScreen';
 import { SettingsScreen } from './components/screens/SettingsScreen';
+import { OutboxScreen } from './components/screens/OutboxScreen';
 import { SmsScreen } from './components/screens/SmsScreen';
 import { AnnouncementsScreen } from './components/screens/AnnouncementsScreen';
 import { StaffScreen } from './components/screens/StaffScreen';
@@ -155,6 +156,8 @@ export const App: React.FC = () => {
         return <FeedbackScreen />;
       case 'activity':
         return <ActivityScreen />;
+      case 'outbox':
+        return <OutboxScreen />;
       case 'sms_reminders':
         return <SmsScreen />;
       case 'announcements':
