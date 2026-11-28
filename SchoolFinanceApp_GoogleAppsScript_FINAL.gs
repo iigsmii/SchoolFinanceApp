@@ -1495,12 +1495,14 @@ function bankReview_(b) {
 function bankBatch_(b){
   auth_(b);
   const items=Array.isArray(b.items)?b.items:[];
-  if(items.length>100)throw new Error('حداکثر ۱۰۰ مورد در هر دسته.');
+  if(items.length>150)throw new Error('حداکثر ۱۵۰ مورد در هر دسته.');
   const handlers={bank_match:bankMatch_,bank_annotation:bankAnnotationSave_};
-  syncRowsCache_=Object.create(null);syncRowsCacheEnabled_=true;
-  const results=[];
+  syncRowsCache_=Object.create(null);syncRowsCacheEnabled_=true;deferredWrites_={};deferredHeaders_={};
+  const results=[];const t0=Date.now();
   try{
     items.forEach(it=>{
+      // Stay well inside the client's timeout: leave the rest for the next call (retry:true = not processed, not failed).
+      if(Date.now()-t0>45000){results.push({success:false,retry:true,error:'زمان دسته تمام شد'});return;}
       const fn=handlers[String(it&&it.action||'')];
       if(!fn){results.push({success:false,error:'عمل پشتیبانی‌نشده در دسته'});return;}
       try{
@@ -1508,7 +1510,8 @@ function bankBatch_(b){
         results.push(r&&r.success?{success:true}:{success:false,error:String(r&&(r.error||r.message)||'ناموفق')});
       }catch(err){results.push({success:false,error:String(err&&err.message||err)});}
     });
-  } finally {syncRowsCacheEnabled_=false;syncRowsCache_=Object.create(null);}
+    flushDeferredWrites_(); // all collected cell updates, a few column-wide writes
+  } finally {deferredWrites_=null;deferredHeaders_={};syncRowsCacheEnabled_=false;syncRowsCache_=Object.create(null);}
   return {success:true,results:results};
 }
 function bankMatch_(b) {
@@ -3189,7 +3192,7 @@ function patchRow_(name,row,obj){
     }
     sh.getRange(row,col+1).setValue(obj[k]);
   });
-  rowsCacheDrop_(name);
+  rowsCachePatch_(name,row,obj);
 }
 function isSenior_(u){ return !!u && (u.role==='senior'||u.role==='admin'); }
 function truthy_(v){ return v===true||String(v).toLowerCase()==='true'; }
@@ -3292,33 +3295,82 @@ function findRow_(name,id) {
 // the wrong fields while still returning success.
 /** Forget the per-request row cache of a sheet after writing to it (the cache is only on during sync / batches). */
 function rowsCacheDrop_(name){delete syncRowsCache_[String(name)+':0'];delete syncRowsCache_[String(name)+':1'];}
+/** After updating one row, patch the cached copy instead of dropping the whole sheet: re-reading a big sheet after every
+ *  write made a batch of 50 matches take minutes. Falls back to dropping when the change may add/remove the row. */
+function rowsCachePatch_(name,row,obj){
+  if(obj.voided!==undefined){rowsCacheDrop_(name);return;}
+  ['0','1'].forEach(k=>{
+    const list=syncRowsCache_[String(name)+':'+k];if(!list)return;
+    const hit=list.find(x=>x.row===row);
+    if(hit)Object.keys(obj).forEach(h=>{hit.obj[h]=obj[h];});
+  });
+}
+/** While a bank_batch runs, row updates are collected here and written column by column at the end:
+ *  {sheetName:{colIndex:{rowNumber:value}}}. Each Sheets call costs ~0.2-0.4 s, so 50 matches done cell by cell
+ *  took ~3 minutes; collected, the whole batch needs about a dozen calls. null = write immediately. */
+var deferredWrites_=null,deferredHeaders_={};
+function flushDeferredWrites_(){
+  const dw=deferredWrites_;deferredWrites_=null;deferredHeaders_={};
+  if(!dw)return;
+  Object.keys(dw).forEach(name=>{
+    const sh=sheet_(name),lastRow=sh.getLastRow();if(lastRow<2)return;
+    Object.keys(dw[name]).forEach(c=>{
+      const cells=dw[name][c],rng=sh.getRange(2,Number(c)+1,lastRow-1,1),vals=rng.getValues();
+      Object.keys(cells).forEach(r=>{const idx=Number(r)-2;if(idx>=0&&idx<vals.length)vals[idx][0]=cells[r];});
+      rng.setValues(vals);
+    });
+  });
+}
 /** Writes the given values (canonical column order) into one row. Cells whose value is already identical are
  *  skipped: every setValue is a separate slow Sheets call and the script lock is held meanwhile. */
 function updateRow_(name,row,values) {
-  const sh=sheet_(name);
   const canonical=HEADERS[name]||[];
-  let headers=sh.getRange(1,1,1,Math.max(1,sh.getLastColumn())).getDisplayValues()[0].map(h=>String(h||'').trim());
+  const deferred=!!deferredWrites_;
+  let sh=null;
+  let headers=deferred?deferredHeaders_[name]:null;
+  if(!headers){
+    sh=sheet_(name);
+    headers=sh.getRange(1,1,1,Math.max(1,sh.getLastColumn())).getDisplayValues()[0].map(h=>String(h||'').trim());
+    if(deferred)deferredHeaders_[name]=headers;
+  }
   const plan=[];
   values.forEach((value,index)=>{
     const header=canonical[index];
     if(!header) return;
     let col=headers.indexOf(header);
     if(col<0){
+      sh=sh||sheet_(name);
       col=sh.getLastColumn();
       sh.getRange(1,col+1).setValue(header);
       headers.push(header);
     }
-    plan.push([col,value]);
+    plan.push([col,value,header]);
   });
   if(!plan.length) return;
+  const same=(cur,value)=>cur!==undefined&&!(cur instanceof Date)&&value!==null&&typeof value!=='object'&&value!==undefined&&String(cur)===String(value);
+  if(deferred){
+    const list=syncRowsCache_[name+':0']||syncRowsCache_[name+':1']||[];
+    const cached=list.find(x=>x.row===row);
+    if(cached){
+      const dw=deferredWrites_[name]=deferredWrites_[name]||{};
+      plan.forEach(x=>{
+        if(same(cached.obj[x[2]],x[1])) return;
+        (dw[x[0]]=dw[x[0]]||{})[row]=x[1];
+      });
+      const patchD={};plan.forEach(x=>{patchD[x[2]]=x[1];});
+      rowsCachePatch_(name,row,patchD);
+      return;
+    }
+  }
+  sh=sh||sheet_(name);
   const width=Math.max.apply(null,plan.map(x=>x[0]))+1;
   const old=sh.getRange(row,1,1,width).getValues()[0];
   plan.forEach(x=>{
-    const cur=old[x[0]],value=x[1];
-    if(cur!==undefined&&!(cur instanceof Date)&&value!==null&&typeof value!=='object'&&value!==undefined&&String(cur)===String(value)) return;
-    sh.getRange(row,x[0]+1).setValue(value);
+    if(same(old[x[0]],x[1])) return;
+    sh.getRange(row,x[0]+1).setValue(x[1]);
   });
-  rowsCacheDrop_(name);
+  const patch={};plan.forEach(x=>{patch[x[2]]=x[1];});
+  rowsCachePatch_(name,row,patch);
 }
 
 /** allowApproved: مدیر ارشد می‌تواند سند تأییدشده را حذف کند (به‌جز سند تطبیق‌شده با بانک). */
