@@ -1518,7 +1518,12 @@ function bankMatch_(b) {
   if(!hit&&b.tracking_code!==undefined&&b.amount!==undefined){
     // Rows imported from the app are identified by their content until the app learns the sheet ids.
     const amt=Number(b.amount),tr=String(b.tracking_code||'').trim();
-    hit=bankAll.find(x=>Number(x.obj.amount)===amt&&String(x.obj.tracking_code||'').trim()===tr&&(!b.school_id||String(x.obj.school_id)===String(b.school_id))&&(!b.date||String(x.obj.date)===String(b.date)))||null;
+    // A statement row has NO school until its terminal/card is registered, while the app already knows the school of
+    // the payment it matched: accept an empty school, prefer the same school, then still-unmatched rows, then the lowest id.
+    const cands=bankAll.filter(x=>Number(x.obj.amount)===amt&&String(x.obj.tracking_code||'').trim()===tr&&(!b.date||String(x.obj.date).slice(0,10)===String(b.date).slice(0,10))&&(!b.school_id||String(x.obj.school_id||'').trim()===''||String(x.obj.school_id)===String(b.school_id)));
+    const rank=x=>(String(x.obj.matched_transaction_id||'')!==''?4:0)+(b.school_id&&String(x.obj.school_id)===String(b.school_id)?0:1);
+    cands.sort((p,q)=>rank(p)-rank(q)||Number(p.obj.id)-Number(q.obj.id));
+    hit=cands[0]||null;
   }
   if(!hit) throw new Error('تراکنش بانکی یافت نشد.');
   let transactionId=String(b.transaction_id||'');
@@ -1980,10 +1985,43 @@ function bankNotifyManagers_(onlyIds){
   if(messages)SpreadsheetApp.flush();
   return {messages:messages,rows:rowsNotified};
 }
+/** Removes duplicate statement rows of one account (same date, amount, tracking, reference, time, direction, card),
+ *  keeping the row that is matched/annotated, else the one with a school, else the lowest id. Matched or annotated
+ *  copies are never deleted. dry_run only counts. */
+function bankDedupe_(b){
+  const acc=findRow_('BankAccounts',b.bank_account_id);
+  if(!acc)throw new Error('حساب بانکی پیدا نشد.');
+  const accNo=String(acc.obj.account_number||''),accName=String(acc.obj.name||'');
+  const annotated={};rows_('BankAnnotations').forEach(x=>{annotated[bankAnnotationKey_(x.obj)]=true;});
+  const detailOf={};rows_('BankDetails').forEach(x=>{detailOf[String(x.obj.bank_id)]=x.obj;});
+  const groups={};
+  rows_('Bank').forEach(x=>{
+    const o=x.obj,ba=String(o.bank_account||'');
+    if(ba!==accNo&&ba!==accName)return;
+    const d=detailOf[String(o.id)]||{};
+    const key=[Number(o.amount),String(o.tracking_code||'').trim(),String(o.date||'').slice(0,10),String(d.reference_number||''),String(d.transaction_time||''),String(d.direction||''),String(d.source_card_number||'').replace(/\D/g,'')].join('|');
+    (groups[key]=groups[key]||[]).push({row:x.row,o:o});
+  });
+  const locked=r=>String(r.o.matched)==='true'||String(r.o.matched_transaction_id||'')!==''||!!annotated[bankAnnotationKey_(r.o)];
+  const doomed=[];
+  Object.keys(groups).forEach(k=>{
+    const g=groups[k];if(g.length<2)return;
+    g.sort((p,q)=>(locked(q)?1:0)-(locked(p)?1:0)||(String(q.o.school_id||'')!==''?1:0)-(String(p.o.school_id||'')!==''?1:0)||Number(p.o.id)-Number(q.o.id));
+    g.slice(1).forEach(r=>{if(!locked(r))doomed.push({row:r.row,id:String(r.o.id)});});
+  });
+  if(b.dry_run)return {success:true,deleted:doomed.length,dry_run:true};
+  const ids={};doomed.forEach(d=>{ids[d.id]=true;});
+  const shB=sheet_('Bank');doomed.map(d=>d.row).sort((a,c)=>c-a).forEach(r=>shB.deleteRow(r));
+  const shD=sheet_('BankDetails');
+  rows_('BankDetails').filter(x=>ids[String(x.obj.bank_id)]).map(x=>x.row).sort((a,c)=>c-a).forEach(r=>shD.deleteRow(r));
+  SpreadsheetApp.flush();
+  return {success:true,deleted:doomed.length};
+}
 /** Deletes the NOT-yet-reconciled rows of one bank account (e.g. a wrong import) so the file can be imported again.
  *  Rows linked to an app transaction or manually assigned to a student are kept. b.dry_run only counts. */
 function bankPurge_(b){
   auth_(b,['senior','admin']);
+  if(b.mode==='duplicates')return bankDedupe_(b);
   const acc=findRow_('BankAccounts',b.bank_account_id);
   if(!acc)throw new Error('حساب بانکی پیدا نشد.');
   const accNo=String(acc.obj.account_number||''),accName=String(acc.obj.name||'');
@@ -2019,8 +2057,11 @@ function bankUpload_(b){
     const bankRules=bankRulesLoad_();
     const termMap=bankTerminalMap_(bankRules);
     let added=0,skipped=0;const addedBankIds=[];
-    const dupKey=(amount,track,school,date,direction,card)=>[Number(amount),String(track||'').trim(),String(school||''),String(date||''),String(direction||'unknown'),String(card||'').replace(/\D/g,'')].join('|');
-    const seen={};rows_('Bank').forEach(x=>{const o=x.obj;seen[dupKey(o.amount,o.tracking_code,o.school_id,o.date,o.direction,o.source_card_number)]=true;});
+    // The school is NOT part of the key: it changes when a terminal gets registered, and re-importing the same
+    // file then used to create a second copy of every row.
+    const dupKey=(amount,track,date,direction,card)=>[Number(amount),String(track||'').trim(),String(date||'').slice(0,10),String(direction||'unknown'),String(card||'').replace(/\D/g,'')].join('|');
+    const detailOf={};rows_('BankDetails').forEach(x=>{detailOf[String(x.obj.bank_id)]=x.obj;});
+    const seen={};rows_('Bank').forEach(x=>{const o=x.obj,d=detailOf[String(o.id)]||{};seen[dupKey(o.amount,o.tracking_code,o.date,d.direction,d.source_card_number)]=true;});
     let nextBankId=nextId_('Bank');
     const bankList=[],detailList=[];
     b.rows.forEach(r=>{
@@ -2038,7 +2079,7 @@ function bankUpload_(b){
       }
       const direction=String(r.direction||'unknown');
       const sourceCard=String(r.source_card_number||'').replace(/\D/g,'');
-      const key=dupKey(amount,track,schoolId,r.date,direction,sourceCard);
+      const key=dupKey(amount,track,r.date,direction,sourceCard);
       if(seen[key]){skipped++;return;}
       seen[key]=true;
       const bankId=nextBankId++;
