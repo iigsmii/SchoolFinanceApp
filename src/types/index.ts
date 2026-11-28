@@ -307,6 +307,7 @@ export type ScreenType =
   | 'report'
   | 'activity'
   | 'settings'
+  | 'outbox'
   | 'google_settings'
   | 'bank'
   | 'bank_accounts'
