@@ -1010,7 +1010,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         queuedSyncPull.current = false;
         queuedSyncTimer.current = null;
         void syncWithGoogleSheets(spreadsheetId, { pull }).catch(() => {});
-      }, 600);
+      }, 1500);
     });
   };
 
