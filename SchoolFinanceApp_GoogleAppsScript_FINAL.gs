@@ -1498,9 +1498,11 @@ function bankBatch_(b){
   if(items.length>100)throw new Error('حداکثر ۱۰۰ مورد در هر دسته.');
   const handlers={bank_match:bankMatch_,bank_annotation:bankAnnotationSave_};
   syncRowsCache_=Object.create(null);syncRowsCacheEnabled_=true;
-  const results=[];
+  const results=[];const t0=Date.now();
   try{
     items.forEach(it=>{
+      // Stay well inside the client's timeout: leave the rest for the next call (retry:true = not processed, not failed).
+      if(Date.now()-t0>45000){results.push({success:false,retry:true,error:'زمان دسته تمام شد'});return;}
       const fn=handlers[String(it&&it.action||'')];
       if(!fn){results.push({success:false,error:'عمل پشتیبانی‌نشده در دسته'});return;}
       try{
@@ -3189,7 +3191,7 @@ function patchRow_(name,row,obj){
     }
     sh.getRange(row,col+1).setValue(obj[k]);
   });
-  rowsCacheDrop_(name);
+  rowsCachePatch_(name,row,obj);
 }
 function isSenior_(u){ return !!u && (u.role==='senior'||u.role==='admin'); }
 function truthy_(v){ return v===true||String(v).toLowerCase()==='true'; }
@@ -3292,6 +3294,16 @@ function findRow_(name,id) {
 // the wrong fields while still returning success.
 /** Forget the per-request row cache of a sheet after writing to it (the cache is only on during sync / batches). */
 function rowsCacheDrop_(name){delete syncRowsCache_[String(name)+':0'];delete syncRowsCache_[String(name)+':1'];}
+/** After updating one row, patch the cached copy instead of dropping the whole sheet: re-reading a big sheet after every
+ *  write made a batch of 50 matches take minutes. Falls back to dropping when the change may add/remove the row. */
+function rowsCachePatch_(name,row,obj){
+  if(obj.voided!==undefined){rowsCacheDrop_(name);return;}
+  ['0','1'].forEach(k=>{
+    const list=syncRowsCache_[String(name)+':'+k];if(!list)return;
+    const hit=list.find(x=>x.row===row);
+    if(hit)Object.keys(obj).forEach(h=>{hit.obj[h]=obj[h];});
+  });
+}
 /** Writes the given values (canonical column order) into one row. Cells whose value is already identical are
  *  skipped: every setValue is a separate slow Sheets call and the script lock is held meanwhile. */
 function updateRow_(name,row,values) {
@@ -3308,7 +3320,7 @@ function updateRow_(name,row,values) {
       sh.getRange(1,col+1).setValue(header);
       headers.push(header);
     }
-    plan.push([col,value]);
+    plan.push([col,value,header]);
   });
   if(!plan.length) return;
   const width=Math.max.apply(null,plan.map(x=>x[0]))+1;
@@ -3318,7 +3330,8 @@ function updateRow_(name,row,values) {
     if(cur!==undefined&&!(cur instanceof Date)&&value!==null&&typeof value!=='object'&&value!==undefined&&String(cur)===String(value)) return;
     sh.getRange(row,x[0]+1).setValue(value);
   });
-  rowsCacheDrop_(name);
+  const patch={};plan.forEach(x=>{patch[x[2]]=x[1];});
+  rowsCachePatch_(name,row,patch);
 }
 
 /** allowApproved: مدیر ارشد می‌تواند سند تأییدشده را حذف کند (به‌جز سند تطبیق‌شده با بانک). */

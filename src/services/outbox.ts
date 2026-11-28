@@ -132,7 +132,7 @@ const isLockError = (r?: { error?: string; message?: string }) => /قفل|lock/i
 
 /** Bank matches/annotations are tiny and can number in the hundreds: they are sent in batches. */
 const BATCHABLE = new Set(['bank_match', 'bank_annotation']);
-const BATCH_SIZE = 50;
+const BATCH_SIZE = 25;
 let batchUnsupported = false; // old backend without the bank_batch action
 
 /**
@@ -165,6 +165,7 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
           const bres: any = await postToAppsScript({ action: 'bank_batch', items: chunk.map((e) => e.payload) });
           if (bres?.success && Array.isArray(bres.results) && bres.results.length === chunk.length) {
             const after = list[list.indexOf(chunk[chunk.length - 1]) + 1]; // first entry that follows this batch
+            let firstRetry: OutboxEntry | undefined;
             for (let k = 0; k < chunk.length; k++) {
               const e = chunk[k];
               const r = bres.results[k];
@@ -173,6 +174,10 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
                 if (at >= 0) list.splice(at, 1);
                 try { await onSuccess(e, r); } catch (err) { console.warn('outbox onSuccess handler failed', err); }
                 out.sent++;
+              } else if (r?.retry) {
+                // not processed (server time budget): keep as is, no penalty, send again right away
+                if (!firstRetry) firstRetry = e;
+                continue;
               } else {
                 e.attempts += 1;
                 e.error = r?.error || 'خطای نامشخص سرور';
@@ -180,7 +185,7 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
               }
             }
             await persist();
-            i = after ? list.indexOf(after) : list.length;
+            i = firstRetry ? list.indexOf(firstRetry) : after ? list.indexOf(after) : list.length;
             continue;
           }
           if (bres?.network) { out.offline = true; out.kind = bres.kind; break; }
