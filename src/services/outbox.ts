@@ -20,6 +20,8 @@ export interface OutboxEntry {
   action: string;
   payload: Record<string, any>;
   entity?: OutboxEntity;
+  /** Stable account owner; prevents a different signed-in manager from sending this mutation. */
+  owner_username?: string;
   created_at: number;
   attempts: number;
   failed?: boolean;
@@ -59,13 +61,14 @@ export function outboxSnapshot(): OutboxEntry[] {
   return (cache || []).slice();
 }
 
-export async function enqueue(entry: { action: string; payload: Record<string, any>; entity?: OutboxEntity }): Promise<OutboxEntry> {
+export async function enqueue(entry: { action: string; payload: Record<string, any>; entity?: OutboxEntity; owner_username?: string }): Promise<OutboxEntry> {
   const list = await loadOutbox();
   const e: OutboxEntry = {
     key: uuid(),
     action: entry.action,
     payload: { ...entry.payload, action: entry.action, request_id: entry.payload.request_id || uuid() },
     entity: entry.entity,
+    owner_username: String(entry.owner_username || '').trim().toLowerCase() || undefined,
     created_at: Date.now(),
     attempts: 0,
   };
@@ -122,6 +125,8 @@ export interface DrainResult {
   authExpired: boolean;
   /** The server was busy with another write; the queue keeps its entries and is retried later. */
   lockBusy?: boolean;
+  /** Pending items owned by another account or legacy items not explicitly assigned. */
+  blockedAccount?: number;
   /** Why the connection failed (when offline is true). */
   kind?: NetErrorKind;
 }
@@ -139,11 +144,12 @@ let batchUnsupported = false; // old backend without the bank_batch action
  * Sends queued entries in order. Stops at the first network/auth problem so ordering
  * (student before its payments) is preserved. Server-side rejections never block the queue.
  */
-export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) => void | Promise<void>): Promise<DrainResult> {
+export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) => void | Promise<void>, currentUsername?: string): Promise<DrainResult> {
   const out: DrainResult = { sent: 0, failed: 0, pending: 0, offline: false, authExpired: false };
   if (draining) return out;
   const token = typeof localStorage !== 'undefined' ? localStorage.getItem('school_finance_auth_token') : '';
-  if (!token) {
+  const account = String(currentUsername || '').trim().toLowerCase();
+  if (!token || !account) {
     out.authExpired = true;
     out.pending = (await loadOutbox()).filter((e) => !e.failed).length;
     return out;
@@ -154,11 +160,16 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
     for (let i = 0; i < list.length; ) {
       const entry = list[i];
       if (entry.failed) { i++; continue; }
+      if (String(entry.owner_username || '').trim().toLowerCase() !== account) {
+        out.blockedAccount = (out.blockedAccount || 0) + 1;
+        i++;
+        continue;
+      }
 
       if (!batchUnsupported && BATCHABLE.has(entry.action)) {
         const chunk: OutboxEntry[] = [];
         for (let k = i; k < list.length && chunk.length < BATCH_SIZE; k++) {
-          if (list[k].failed || !BATCHABLE.has(list[k].action)) break;
+          if (list[k].failed || String(list[k].owner_username || '').trim().toLowerCase() !== account || !BATCHABLE.has(list[k].action)) break;
           chunk.push(list[k]);
         }
         if (chunk.length > 1) {
