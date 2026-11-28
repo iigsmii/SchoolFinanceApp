@@ -224,6 +224,7 @@ function ensureStructure_() {
 }
 
 let writeLockHeld_=false;
+var outboxBatchAuth_=null;
 function writeLock_(){
   if(writeLockHeld_)return {waitLock:function(){},releaseLock:function(){}};
   return LockService.getScriptLock();
@@ -413,6 +414,11 @@ function auth_(b, roles) {
   // Fail closed: syncing or writing data requires a real login session.
   if (!token || token === 'sync_direct' || token === 'guest') {
     throw new Error('برای ادامه ابتدا با نام کاربری و رمز عبور وارد سامانه شوید.');
+  }
+  if(outboxBatchAuth_ && outboxBatchAuth_.token===token) {
+    const cachedUser=outboxBatchAuth_.user;
+    if(roles && roles.length && roles.indexOf(cachedUser.role)<0) throw new Error('شما مجوز انجام این عملیات را ندارید.');
+    return cachedUser;
   }
   const raw = CacheService.getScriptCache().get('sess_' + token);
   if (!raw) {
@@ -1499,52 +1505,89 @@ function bankReview_(b) {
  * ledger entry so a timed-out client can safely replay the batch.
  */
 function outboxBatch_(b) {
-  auth_(b);
+  const batchUser=auth_(b);
+  outboxBatchAuth_={token:String(b.token||b.authToken||''),user:batchUser};
   const items=Array.isArray(b.items)?b.items:[];
-  if(!items.length || items.length>25) throw new Error('تعداد موارد دسته باید بین ۱ تا ۲۵ باشد.');
+  if(!items.length || items.length>100) throw new Error('تعداد موارد دسته باید بین ۱ تا ۱۰۰ باشد.');
   const allowed=['tuition_add','expense_add','expense_delete','transaction_delete_request','finance_transaction'];
   const results=[];
-  items.forEach(raw=>{
-    const item=Object.assign({},raw||{});
-    const action=String(item.action||'').toLowerCase();
-    if(allowed.indexOf(action)<0) { results.push({success:false,error:'این نوع عملیات در ارسال دسته‌ای پشتیبانی نمی‌شود.',action:action}); return; }
-    item.token=b.token;
-    item.owner=b.owner;
-    if(!item.request_id) item.request_id=Utilities.getUuid();
-    let requestRow=0;
-    try {
-      const user=auth_(item);
-      const fingerprint=Object.keys(item).filter(k=>k!=='token'&&k!=='request_id').sort().map(k=>[k,item[k]]);
-      const hash=sha256_(JSON.stringify(fingerprint));
-      const old=rows_('Requests').find(x=>String(x.obj.id)===String(item.request_id)&&String(x.obj.user_id)===String(user.id));
-      if(old) {
-        if(old.obj.action!==action||old.obj.payload_hash!==hash) throw new Error('شناسه عملیات با اطلاعات دیگری استفاده شده است.');
-        if(old.obj.status==='DONE') {
-          try { results.push(JSON.parse(old.obj.result)); return; }
-          catch(_) { results.push({success:false,needs_review:true,error:'پاسخ ذخیره‌شده عملیات قابل خواندن نیست؛ بررسی مدیر ارشد لازم است.'}); return; }
+  const startedAt=Date.now();
+  // Read the Requests ledger once per batch instead of rereading the whole sheet for every item.
+  const requestRows=rows_('Requests',true);
+  const requestByKey=new Map(requestRows.map(x=>[String(x.obj.user_id)+':'+String(x.obj.id),x]));
+  try {
+    for(let index=0;index<items.length;index++) {
+      // Leave time for the client to receive a complete response. Unprocessed items are explicitly retryable.
+      if(Date.now()-startedAt>45000) {
+        for(let rest=index;rest<items.length;rest++) results.push({success:false,retry:true,error:'برای ادامه، دسته بعدی ارسال می‌شود.'});
+        break;
+      }
+      const item=Object.assign({},items[index]||{});
+      const action=String(item.action||'').toLowerCase();
+      if(allowed.indexOf(action)<0) {
+        results.push({success:false,error:'این نوع عملیات در ارسال دسته‌ای پشتیبانی نمی‌شود.',action:action});
+        continue;
+      }
+      item.token=b.token;
+      item.owner=b.owner;
+      if(!item.request_id) item.request_id=Utilities.getUuid();
+      let requestRow=0;
+      let requestRecord=null;
+      try {
+        // Authentication is validated once for the batch; action handlers reuse that validated user.
+        const user=batchUser;
+        const requestKey=String(user.id)+':'+String(item.request_id);
+        const old=requestByKey.get(requestKey);
+        const fingerprint=Object.keys(item).filter(k=>k!=='token'&&k!=='request_id').sort().map(k=>[k,item[k]]);
+        const hash=sha256_(JSON.stringify(fingerprint));
+        if(old) {
+          if(old.obj.action!==action||old.obj.payload_hash!==hash) throw new Error('شناسه عملیات با اطلاعات دیگری استفاده شده است.');
+          if(old.obj.status==='DONE') {
+            try { results.push(JSON.parse(old.obj.result)); }
+            catch(_) { results.push({success:false,needs_review:true,error:'پاسخ ذخیره‌شده عملیات قابل خواندن نیست؛ بررسی مدیر ارشد لازم است.'}); }
+            continue;
+          }
+          results.push({success:false,needs_review:true,error:'نتیجه ثبت قبلی نیاز به بررسی مدیر ارشد دارد؛ عملیات دوباره اجرا نشد.'});
+          continue;
         }
-        results.push({success:false,needs_review:true,error:'نتیجه ثبت قبلی نیاز به بررسی مدیر ارشد دارد؛ عملیات دوباره اجرا نشد.'});
-        return;
+        const requestsSheet=sheet_('Requests');
+        requestsSheet.appendRow([item.request_id,user.id,action,hash,'PENDING','',now_()]);
+        requestRow=requestsSheet.getLastRow();
+        requestRecord={row:requestRow,obj:{id:item.request_id,user_id:user.id,action:action,payload_hash:hash,status:'PENDING',result:'',created_at:now_()}};
+        requestRows.push(requestRecord);
+        requestByKey.set(requestKey,requestRecord);
+        SpreadsheetApp.flush();
+
+        let result;
+        if(action==='tuition_add') result=tuitionAdd_(item);
+        else if(action==='expense_add') result=expenseAdd_(item);
+        else if(action==='expense_delete') result=expenseDelete_(item);
+        else if(action==='transaction_delete_request') result=transactionDeleteRequest_(item);
+        else result=financeTransactionAdd_(item);
+        if(result && result.success) {
+          try { auditAfterAction_(action,item,result); } catch(_) {}
+        }
+        const savedResult=result||{success:false,error:'پاسخ خالی سرور'};
+        requestsSheet.getRange(requestRow,5,1,2).setValues([['DONE',JSON.stringify(savedResult)]]);
+        requestRecord.obj.status='DONE';
+        requestRecord.obj.result=JSON.stringify(savedResult);
+        SpreadsheetApp.flush();
+        results.push(savedResult);
+      } catch(err) {
+        if(requestRow) {
+          try {
+            sheet_('Requests').getRange(requestRow,5).setValue('REVIEW');
+            if(requestRecord) requestRecord.obj.status='REVIEW';
+            SpreadsheetApp.flush();
+          } catch(_) {}
+        }
+        results.push({success:false,needs_review:!!requestRow,error:String(err.message||err)+(requestRow?' | ثبت مجدد انجام نشود؛ ردیف Requests باید بررسی شود.':'')});
       }
-      sheet_('Requests').appendRow([item.request_id,user.id,action,hash,'PENDING','',now_()]);
-      requestRow=sheet_('Requests').getLastRow();
-      SpreadsheetApp.flush();
-      let result;
-      if(action==='tuition_add') result=tuitionAdd_(item);
-      else if(action==='expense_add') result=expenseAdd_(item);
-      else result=financeTransactionAdd_(item);
-      if(result && result.success) {
-        try { auditAfterAction_(action,item,result); } catch(_) {}
-      }
-      sheet_('Requests').getRange(requestRow,5,1,2).setValues([['DONE',JSON.stringify(result||{success:false,error:'پاسخ خالی سرور'})]]);
-      SpreadsheetApp.flush();
-      results.push(result||{success:false,error:'پاسخ خالی سرور'});
-    } catch(err) {
-      if(requestRow) try { sheet_('Requests').getRange(requestRow,5).setValue('REVIEW'); SpreadsheetApp.flush(); } catch(_) {}
-      results.push({success:false,needs_review:!!requestRow,error:String(err.message||err)+(requestRow?' | ثبت مجدد انجام نشود؛ ردیف Requests باید بررسی شود.':'')});
     }
-  });
-  return {success:true,results:results,count:results.length};
+    return {success:true,results:results,count:results.length};
+  } finally {
+    outboxBatchAuth_=null;
+  }
 }
 
 function bankBatch_(b){
