@@ -989,13 +989,23 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     }
   };
 
-  /** Queue a write and start sending it right away (the sync pass drains the queue first). */
+  /**
+   * Queue writes first, then give closely-spaced changes a short collection window.
+   * Starting a full sync after every enqueue caused the first item to drain before the
+   * next item reached the outbox, which effectively disabled the server's batch endpoint.
+   */
   const queue = (action: string, payload: Record<string, any>, entity?: OutboxEntity) => {
     touchEntry(action, entity);
     return enqueue({ action, payload, entity, owner_username: currentUser?.username }).then(() => {
-      // Delete approvals must pull the server snapshot immediately so a stale local
-      // delete_pending row cannot reappear after the optimistic removal.
-      void syncWithGoogleSheets(spreadsheetId, { pull: action !== 'transaction_delete_review' }).catch(() => {});
+      // Only skip the pull when this entire collected group consists of delete approvals.
+      queuedSyncPull.current = queuedSyncPull.current && action === 'transaction_delete_review';
+      if (queuedSyncTimer.current) clearTimeout(queuedSyncTimer.current);
+      queuedSyncTimer.current = setTimeout(() => {
+        const pull = queuedSyncPull.current;
+        queuedSyncPull.current = true;
+        queuedSyncTimer.current = null;
+        void syncWithGoogleSheets(spreadsheetId, { pull }).catch(() => {});
+      }, 600);
     });
   };
 
@@ -1104,6 +1114,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const lastStamp = useRef<string | null>(null);
   const lastFullSyncAt = useRef(0);
   const bankRefreshAt = useRef(0);
+  // Coalesce rapid queue() calls so drainOutbox can form real server-side batches.
+  const queuedSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queuedSyncPull = useRef(true);
   const bankRefreshLock = useRef<Promise<boolean> | null>(null);
   const syncAgain = useRef(false);
   const syncAgainPull = useRef(false);
