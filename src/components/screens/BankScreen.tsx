@@ -1000,6 +1000,25 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     }
   };
 
+  // Removes duplicate statement rows (the same file imported twice) of THIS account on the server.
+  const dedupeAccountRows = async () => {
+    setTodoBusy(true);
+    try {
+      const dry = await postToAppsScript({ action: 'bank_purge', mode: 'duplicates', bank_account_id: account.id, dry_run: true });
+      if (!dry?.success) throw new Error(dry?.error || dry?.message || 'خطای سرور');
+      if (!dry.deleted) { setBannerNotice({ text: 'ردیف تکراری در این حساب نیست.', type: 'info' }); return; }
+      if (!window.confirm(`${dry.deleted} ردیف تکراری حساب «${account.name}» پاک می‌شود. از هر گروه تکراری یک ردیف می‌ماند (اولویت با ردیف تطبیق‌خورده، بعد ردیفِ دارای مدرسه). ادامه می‌دهید؟`)) return;
+      const res = await postToAppsScript({ action: 'bank_purge', mode: 'duplicates', bank_account_id: account.id });
+      if (!res?.success) throw new Error(res?.error || res?.message || 'خطای سرور');
+      await refreshBankData({ force: true });
+      setBannerNotice({ text: `${res.deleted} ردیف تکراری پاک شد.`, type: 'success' });
+    } catch (err) {
+      setBannerNotice({ text: 'حذف تکراری‌ها ناموفق بود: ' + (err instanceof Error ? err.message : String(err)), type: 'error' });
+    } finally {
+      setTodoBusy(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#fcfafd] pb-24 text-gray-800">
       <Header title={`تطبیق حساب: ${account.name}`} />
@@ -1069,6 +1088,19 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                 >
                   <Trash2 className="w-4 h-4" />
                   <span>صفر کردن اطلاعات اکسل</span>
+                </button>
+              )}
+
+              {isSenior && (
+                <button
+                  type="button"
+                  onClick={dedupeAccountRows}
+                  disabled={todoBusy}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-amber-100 hover:bg-amber-200 border border-amber-200 text-amber-900 font-black text-xs shadow-sm active:scale-95 transition-all disabled:opacity-60"
+                  title="حذف ردیف‌های تکراریِ همین حساب (مثلاً وقتی یک فایل دو بار وارد شده)"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>حذف ردیف‌های تکراری</span>
                 </button>
               )}
 
