@@ -998,11 +998,11 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     touchEntry(action, entity);
     return enqueue({ action, payload, entity, owner_username: currentUser?.username }).then(() => {
       // Only skip the pull when this entire collected group consists of delete approvals.
-      queuedSyncPull.current = queuedSyncPull.current && action === 'transaction_delete_review';
+      queuedSyncPull.current = queuedSyncPull.current || action !== 'transaction_delete_review';
       if (queuedSyncTimer.current) clearTimeout(queuedSyncTimer.current);
       queuedSyncTimer.current = setTimeout(() => {
         const pull = queuedSyncPull.current;
-        queuedSyncPull.current = true;
+        queuedSyncPull.current = false;
         queuedSyncTimer.current = null;
         void syncWithGoogleSheets(spreadsheetId, { pull }).catch(() => {});
       }, 600);
@@ -1116,7 +1116,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const bankRefreshAt = useRef(0);
   // Coalesce rapid queue() calls so drainOutbox can form real server-side batches.
   const queuedSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const queuedSyncPull = useRef(true);
+  const queuedSyncPull = useRef(false);
   const bankRefreshLock = useRef<Promise<boolean> | null>(null);
   const syncAgain = useRef(false);
   const syncAgainPull = useRef(false);
