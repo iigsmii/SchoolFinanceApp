@@ -80,6 +80,7 @@ import {
   retryEntry,
   drainOutbox,
   bindUnownedEntriesToAccount,
+  reorderOutboxEntries,
   type OutboxEntry,
   type OutboxEntity,
   type DrainResult,
@@ -157,6 +158,8 @@ interface AppContextType {
   /** تازه‌سازی سریع فقط بانک و حساب‌های بانکی (بدون همگام‌سازی کامل)؛ هنگام باز شدن صفحه‌های بانک صدا زده می‌شود. */
   refreshBankData: (opts?: { force?: boolean }) => Promise<boolean>;
   pendingSyncCount: number;
+  outboxEntries: OutboxEntry[];
+  reorderMyOutbox: (orderedKeys: string[]) => Promise<boolean>;
   failedSyncItems: Array<{ key: string; action: string; label: string; error: string; payload?: Record<string, any>; entity?: OutboxEntity }>;
   retryFailedSync: () => void;
   retryFailedSyncOne: (key: string) => void;
@@ -788,13 +791,14 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   // Every change is applied locally at once, written to a durable queue, then sent to Google
   // Sheets in order. Locally created records carry a temporary id that is replaced by the
   // server id once the write is confirmed.
-  const [outboxInfo, setOutboxInfo] = useState<{ pending: number; failed: Array<{ key: string; action: string; label: string; error: string; payload?: Record<string, any>; entity?: OutboxEntity }> }>({ pending: 0, failed: [] });
+  const [outboxInfo, setOutboxInfo] = useState<{ pending: number; failed: Array<{ key: string; action: string; label: string; error: string; payload?: Record<string, any>; entity?: OutboxEntity }>; entries: OutboxEntry[] }>({ pending: 0, failed: [], entries: [] });
 
   const refreshOutboxInfo = () => {
     const list = outboxSnapshot();
     setOutboxInfo({
       pending: list.filter((e) => !e.failed).length,
       failed: list.filter((e) => e.failed).map((e) => ({ key: e.key, action: e.action, label: ACTION_LABELS[e.action] || e.action, error: e.error || '', payload: e.payload, entity: e.entity })),
+      entries: list.slice(),
     });
   };
 
@@ -1033,6 +1037,12 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
   const retryFailedSyncOne = (key: string) => {
     void retryEntry(key).then(() => syncWithGoogleSheets(spreadsheetId)).catch(() => {});
+  };
+
+  const reorderMyOutbox = async (orderedKeys: string[]): Promise<boolean> => {
+    const username = String(currentUser?.username || '').trim().toLowerCase();
+    if (!username) return false;
+    return reorderOutboxEntries(orderedKeys, username);
   };
 
   const dismissFailedSync = (key: string) => {
@@ -2802,6 +2812,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         syncWithGoogleSheets,
         refreshBankData,
         pendingSyncCount: outboxInfo.pending,
+        outboxEntries: outboxInfo.entries,
+        reorderMyOutbox,
         failedSyncItems: outboxInfo.failed,
         retryFailedSync,
         retryFailedSyncOne,
