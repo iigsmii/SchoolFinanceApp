@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import type { OutboxEntry } from '../../services/outbox';
-import { ArrowDown, ArrowUp, GripVertical, RefreshCw, RotateCcw, CloudUpload, CheckCircle2, ChevronRight } from 'lucide-react';
+import { ArrowDown, ArrowUp, GripVertical, RefreshCw, RotateCcw, CloudUpload, CheckCircle2, ChevronRight, Trash2 } from 'lucide-react';
 
 const ACTION_TITLES: Record<string, string> = {
   student_add: 'ثبت دانش‌آموز', student_update: 'ویرایش دانش‌آموز', student_delete: 'حذف دانش‌آموز',
@@ -13,20 +13,10 @@ const ACTION_TITLES: Record<string, string> = {
   manager_update: 'ویرایش مدیر', school_add: 'ثبت واحد آموزشی', message_add: 'ثبت پیام',
 };
 
-const moveKey = (keys: string[], from: string, to: string) => {
-  const next = keys.slice();
-  const fromIndex = next.indexOf(from);
-  const toIndex = next.indexOf(to);
-  if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return next;
-  const [item] = next.splice(fromIndex, 1);
-  next.splice(toIndex, 0, item);
-  return next;
-};
-
 export const OutboxScreen: React.FC = () => {
   const {
-    currentUser, schools, setCurrentScreen, outboxEntries, reorderMyOutbox, retryFailedSyncOne,
-    syncWithGoogleSheets, syncStatus,
+    currentUser, schools, setCurrentScreen, outboxEntries, reorderMyOutbox,
+    removeMyOutboxEntry, retryFailedSyncOne, syncWithGoogleSheets, syncStatus,
   } = useApp();
   const username = String(currentUser?.username || '').trim().toLowerCase();
   const mine = useMemo(
@@ -38,6 +28,7 @@ export const OutboxScreen: React.FC = () => {
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const dragKeyRef = useRef<string | null>(null);
   const orderRef = useRef<string[]>([]);
+  const listRef = useRef<HTMLDivElement>(null);
   const [savingOrder, setSavingOrder] = useState(false);
 
   useEffect(() => {
@@ -47,53 +38,86 @@ export const OutboxScreen: React.FC = () => {
   }, [signature]);
 
   const entriesByKey = useMemo(() => new Map(mine.map((entry) => [entry.key, entry])), [mine]);
-  const orderedEntries = orderedKeys.map((key) => entriesByKey.get(key)).filter(Boolean) as typeof mine;
-  const failedKeys = new Set(mine.filter((entry) => entry.failed).map((entry) => entry.key));
+  const orderedEntries = orderedKeys.map((key) => entriesByKey.get(key)).filter(Boolean) as OutboxEntry[];
   const pendingCount = mine.filter((entry) => !entry.failed).length;
-  const failedCount = failedKeys.size;
+  const failedCount = mine.filter((entry) => entry.failed).length;
 
   const commitOrder = async () => {
-    setDraggingKey(null);
-    dragKeyRef.current = null;
     const keys = orderRef.current.slice();
+    dragKeyRef.current = null;
+    setDraggingKey(null);
     if (keys.length < 2) return;
     setSavingOrder(true);
     try {
       const ok = await reorderMyOutbox(keys);
       if (!ok) {
-        setOrderedKeys(mine.map((entry) => entry.key));
-        orderRef.current = mine.map((entry) => entry.key);
-        window.alert('در حال حاضر ارسال در جریان است یا صف تغییر کرده؛ پس از پایان ارسال دوباره تلاش کنید.');
+        const current = mine.map((entry) => entry.key);
+        setOrderedKeys(current);
+        orderRef.current = current;
+        window.alert('ترتیب ذخیره نشد؛ ممکن است ارسال شروع شده یا صف تغییر کرده باشد. پس از پایان ارسال دوباره تلاش کنید.');
       }
     } finally {
       setSavingOrder(false);
     }
   };
 
-  const beginDrag = (key: string, event: React.PointerEvent<HTMLButtonElement>) => {
-    if (savingOrder || syncStatus === 'syncing') return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    dragKeyRef.current = key;
-    setDraggingKey(key);
-    const keys = mine.map((entry) => entry.key);
-    orderRef.current = keys;
-    setOrderedKeys(keys);
-  };
-
-  const moveDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const from = dragKeyRef.current;
-    if (!from) return;
-    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-outbox-key]') as HTMLElement | null;
-    const to = target?.dataset.outboxKey;
-    if (!to || to === from) return;
-    const next = moveKey(orderRef.current, from, to);
+  const applyDragPosition = (targetKey: string, clientY: number, targetElement?: HTMLElement | null) => {
+    const draggedKey = dragKeyRef.current;
+    if (!draggedKey || draggedKey === targetKey) return;
+    const target = targetElement || document.querySelector<HTMLElement>(`[data-outbox-key="${targetKey}"]`);
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    const insertAfter = clientY > rect.top + rect.height / 2;
+    const next = orderRef.current.filter((key) => key !== draggedKey);
+    const targetIndex = next.indexOf(targetKey);
+    if (targetIndex < 0) return;
+    next.splice(targetIndex + (insertAfter ? 1 : 0), 0, draggedKey);
+    if (next.every((key, index) => key === orderRef.current[index])) return;
     orderRef.current = next;
     setOrderedKeys(next);
   };
 
-  const endDrag = () => {
+  const beginPointerDrag = (key: string, event: React.PointerEvent<HTMLButtonElement>) => {
+    if (savingOrder || syncStatus === 'syncing') return;
+    event.preventDefault();
+    dragKeyRef.current = key;
+    setDraggingKey(key);
+    const current = mine.map((entry) => entry.key);
+    orderRef.current = current;
+    setOrderedKeys(current);
+    try { listRef.current?.setPointerCapture(event.pointerId); } catch { /* pointer capture is optional */ }
+  };
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!dragKeyRef.current) return;
+    const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-outbox-key]') as HTMLElement | null;
+    const targetKey = hit?.dataset.outboxKey;
+    if (targetKey) applyDragPosition(targetKey, event.clientY, hit);
+  };
+
+  const handlePointerUp = () => {
+    if (dragKeyRef.current) void commitOrder();
+  };
+
+  const handleNativeDragStart = (key: string, event: React.DragEvent<HTMLElement>) => {
+    if (savingOrder || syncStatus === 'syncing') { event.preventDefault(); return; }
+    dragKeyRef.current = key;
+    setDraggingKey(key);
+    orderRef.current = orderedKeys.length ? orderedKeys.slice() : mine.map((entry) => entry.key);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', key);
+  };
+
+  const handleNativeDragOver = (targetKey: string, event: React.DragEvent<HTMLElement>) => {
+    if (!dragKeyRef.current) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    applyDragPosition(targetKey, event.clientY, event.currentTarget);
+  };
+
+  const handleNativeDrop = (event: React.DragEvent<HTMLElement>) => {
+    if (!dragKeyRef.current) return;
+    event.preventDefault();
     void commitOrder();
   };
 
@@ -111,13 +135,25 @@ export const OutboxScreen: React.FC = () => {
     try {
       const ok = await reorderMyOutbox(next);
       if (!ok) {
-        setOrderedKeys(mine.map((entry) => entry.key));
-        orderRef.current = mine.map((entry) => entry.key);
+        const reset = mine.map((entry) => entry.key);
+        setOrderedKeys(reset);
+        orderRef.current = reset;
         window.alert('ترتیب صف ذخیره نشد؛ احتمالاً ارسال شروع شده است.');
       }
     } finally {
       setSavingOrder(false);
     }
+  };
+
+  const removeEntry = async (entry: OutboxEntry) => {
+    if (savingOrder || syncStatus === 'syncing') return;
+    const title = ACTION_TITLES[entry.action] || entry.action;
+    const confirmed = window.confirm(
+      `«${title}» از صف ارسال حذف شود؟\n\nاین عملیات دیگر به سرور ارسال نمی‌شود. اگر مورد مربوط به حذف یا ویرایش یک رکورد باشد، وضعیت محلی ممکن است تا همگام‌سازی بعدی با سرور متفاوت بماند.`
+    );
+    if (!confirmed) return;
+    const ok = await removeMyOutboxEntry(entry.key);
+    if (!ok) window.alert('حذف مورد از صف انجام نشد؛ لطفاً دوباره تلاش کنید.');
   };
 
   const describe = (entry: OutboxEntry) => {
@@ -153,7 +189,7 @@ export const OutboxScreen: React.FC = () => {
       </section>
 
       <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-[11px] leading-6 text-blue-900">
-        برای تغییر اولویت، دستگیره کنار هر مورد را نگه دارید و آن را بالا یا پایین بکشید. ترتیب فقط روی همین گوشی ذخیره می‌شود؛ شناسه و اطلاعات تراکنش تغییر نمی‌کند. ارسالِ درحال اجرا قابل جابه‌جایی نیست.
+        برای جابه‌جایی، دستگیره را نگه دارید و کارت را بالا یا پایین بکشید. در صورت کارنکردن کشیدن، از فلش‌های بالا و پایین استفاده کنید. ترتیب فقط روی همین گوشی ذخیره می‌شود.
       </div>
 
       {orderedEntries.length === 0 ? (
@@ -163,7 +199,14 @@ export const OutboxScreen: React.FC = () => {
           <p className="text-xs text-gray-500 mt-1">همه تغییرات این حساب ارسال شده‌اند.</p>
         </div>
       ) : (
-        <div className="space-y-2">
+        <div
+          ref={listRef}
+          className="space-y-2"
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onDrop={handleNativeDrop}
+        >
           {orderedEntries.map((entry, index) => {
             const info = describe(entry);
             const failed = Boolean(entry.failed);
@@ -171,16 +214,18 @@ export const OutboxScreen: React.FC = () => {
               <article
                 key={entry.key}
                 data-outbox-key={entry.key}
-                className={`rounded-2xl border bg-white p-3 flex items-start gap-2 shadow-sm ${draggingKey === entry.key ? 'border-purple-500 ring-2 ring-purple-100 opacity-80' : failed ? 'border-rose-200' : 'border-gray-200'}`}
+                draggable={!savingOrder && syncStatus !== 'syncing'}
+                onDragStart={(event) => handleNativeDragStart(entry.key, event)}
+                onDragOver={(event) => handleNativeDragOver(entry.key, event)}
+                onDragEnd={handlePointerUp}
+                className={`rounded-2xl border bg-white p-3 flex items-start gap-2 shadow-sm transition-colors ${draggingKey === entry.key ? 'border-purple-500 ring-2 ring-purple-100 opacity-80' : failed ? 'border-rose-200' : 'border-gray-200'}`}
               >
                 <button
                   type="button"
                   aria-label="جابجایی در صف"
                   title="برای جابه‌جایی نگه دارید و بکشید"
-                  onPointerDown={(event) => beginDrag(entry.key, event)}
-                  onPointerMove={moveDrag}
-                  onPointerUp={endDrag}
-                  onPointerCancel={endDrag}
+                  onPointerDown={(event) => beginPointerDrag(entry.key, event)}
+                  onDragStart={(event) => handleNativeDragStart(entry.key, event)}
                   className="touch-none shrink-0 mt-1 p-2 rounded-lg bg-gray-100 text-gray-600 cursor-grab active:cursor-grabbing"
                 >
                   <GripVertical className="w-5 h-5" />
@@ -203,6 +248,7 @@ export const OutboxScreen: React.FC = () => {
                     {failed && <button type="button" onClick={() => retryFailedSyncOne(entry.key)} className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-[10px] font-bold text-rose-700"><RotateCcw className="w-3 h-3" /> تلاش مجدد</button>}
                     <button type="button" disabled={index === 0 || savingOrder || syncStatus === 'syncing'} onClick={() => void moveByButton(entry.key, -1)} className="rounded-lg border border-gray-200 p-1.5 text-gray-600 disabled:opacity-30" aria-label="انتقال به بالا"><ArrowUp className="w-3.5 h-3.5" /></button>
                     <button type="button" disabled={index === orderedEntries.length - 1 || savingOrder || syncStatus === 'syncing'} onClick={() => void moveByButton(entry.key, 1)} className="rounded-lg border border-gray-200 p-1.5 text-gray-600 disabled:opacity-30" aria-label="انتقال به پایین"><ArrowDown className="w-3.5 h-3.5" /></button>
+                    <button type="button" disabled={savingOrder || syncStatus === 'syncing'} onClick={() => void removeEntry(entry)} className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1.5 text-[10px] font-bold text-rose-700 disabled:opacity-40" aria-label="حذف از صف"><Trash2 className="w-3.5 h-3.5" /> حذف از صف</button>
                   </div>
                 </div>
               </article>
