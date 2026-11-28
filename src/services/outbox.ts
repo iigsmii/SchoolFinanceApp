@@ -110,6 +110,22 @@ export async function retryEntry(key: string): Promise<void> {
   }
 }
 
+/** Explicitly claim legacy unowned queue entries after a user confirms which account created them. */
+export async function bindUnownedEntriesToAccount(username: string): Promise<number> {
+  const account = String(username || '').trim().toLowerCase();
+  if (!account) return 0;
+  const list = await loadOutbox();
+  let changed = 0;
+  list.forEach((e) => {
+    if (!e.owner_username && !e.failed) {
+      e.owner_username = account;
+      changed++;
+    }
+  });
+  if (changed) await persist();
+  return changed;
+}
+
 export async function dismissEntry(key: string): Promise<void> {
   const list = await loadOutbox();
   const i = list.findIndex((e) => e.key === key);
