@@ -201,7 +201,7 @@ function doGet(e) {
     if(action==='my_claim') return json_(myClaim_(b));
     if(action==='app_version') return json_(appVersion_(b));
     if(action==='activity_logs')return json_(activityLogs_(b));
-    return json_({success:true,service:'SchoolFinanceApp Google Backend',version:'2.25.2',time:now_()});
+    return json_({success:true,service:'SchoolFinanceApp Google Backend',version:'2.25.3',time:now_()});
   } catch(err) { return json_({success:false,error:String(err.message||err)}); }
 }
 
@@ -302,6 +302,7 @@ function doPost(e) {
       case 'bank_review': result=bankReview_(body); break;
       case 'bank_match': result=bankMatch_(body); break;
       case 'bank_batch': result=bankBatch_(body); break;
+      case 'outbox_batch': result=outboxBatch_(body); break;
       case 'bank_reconcile': result=bankReconcile_(body); break;
       case 'bank_upload': result=bankUpload_(body); break;
       case 'bank_untag': result=bankUntag_(body); break;
@@ -1492,6 +1493,60 @@ function bankReview_(b) {
 
 /** Runs many queued bank_match / bank_annotation requests in ONE call (one lock, one auth, shared sheet reads).
  *  The phone queued hundreds of them; one HTTP round trip + lock + full-sheet reads each made sync take an hour. */
+/**
+ * Batch a small ordered set of idempotent financial writes under one Apps Script
+ * invocation/ScriptLock. Each item retains its own request_id and durable Requests
+ * ledger entry so a timed-out client can safely replay the batch.
+ */
+function outboxBatch_(b) {
+  auth_(b);
+  const items=Array.isArray(b.items)?b.items:[];
+  if(!items.length || items.length>25) throw new Error('تعداد موارد دسته باید بین ۱ تا ۲۵ باشد.');
+  const allowed=['tuition_add','expense_add','finance_transaction'];
+  const results=[];
+  items.forEach(raw=>{
+    const item=Object.assign({},raw||{});
+    const action=String(item.action||'').toLowerCase();
+    if(allowed.indexOf(action)<0) { results.push({success:false,error:'این نوع عملیات در ارسال دسته‌ای پشتیبانی نمی‌شود.',action:action}); return; }
+    item.token=b.token;
+    item.owner=b.owner;
+    if(!item.request_id) item.request_id=Utilities.getUuid();
+    let requestRow=0;
+    try {
+      const user=auth_(item);
+      const fingerprint=Object.keys(item).filter(k=>k!=='token'&&k!=='request_id').sort().map(k=>[k,item[k]]);
+      const hash=sha256_(JSON.stringify(fingerprint));
+      const old=rows_('Requests').find(x=>String(x.obj.id)===String(item.request_id)&&String(x.obj.user_id)===String(user.id));
+      if(old) {
+        if(old.obj.action!==action||old.obj.payload_hash!==hash) throw new Error('شناسه عملیات با اطلاعات دیگری استفاده شده است.');
+        if(old.obj.status==='DONE') {
+          try { results.push(JSON.parse(old.obj.result)); return; }
+          catch(_) { results.push({success:false,needs_review:true,error:'پاسخ ذخیره‌شده عملیات قابل خواندن نیست؛ بررسی مدیر ارشد لازم است.'}); return; }
+        }
+        results.push({success:false,needs_review:true,error:'نتیجه ثبت قبلی نیاز به بررسی مدیر ارشد دارد؛ عملیات دوباره اجرا نشد.'});
+        return;
+      }
+      sheet_('Requests').appendRow([item.request_id,user.id,action,hash,'PENDING','',now_()]);
+      requestRow=sheet_('Requests').getLastRow();
+      SpreadsheetApp.flush();
+      let result;
+      if(action==='tuition_add') result=tuitionAdd_(item);
+      else if(action==='expense_add') result=expenseAdd_(item);
+      else result=financeTransactionAdd_(item);
+      if(result && result.success) {
+        try { auditAfterAction_(action,item,result); } catch(_) {}
+      }
+      sheet_('Requests').getRange(requestRow,5,1,2).setValues([['DONE',JSON.stringify(result||{success:false,error:'پاسخ خالی سرور'})]]);
+      SpreadsheetApp.flush();
+      results.push(result||{success:false,error:'پاسخ خالی سرور'});
+    } catch(err) {
+      if(requestRow) try { sheet_('Requests').getRange(requestRow,5).setValue('REVIEW'); SpreadsheetApp.flush(); } catch(_) {}
+      results.push({success:false,needs_review:!!requestRow,error:String(err.message||err)+(requestRow?' | ثبت مجدد انجام نشود؛ ردیف Requests باید بررسی شود.':'')});
+    }
+  });
+  return {success:true,results:results,count:results.length};
+}
+
 function bankBatch_(b){
   auth_(b);
   const items=Array.isArray(b.items)?b.items:[];
@@ -2352,7 +2407,7 @@ function syncPayload_(b){
     const bankData=(bank_(b)||{}).data||[];
     return {
       success:true,
-      backend_version:'2.25.2',
+      backend_version:'2.25.3',
       students:(students_(b)||{}).data||[],
       schools:(schools_(b)||{}).data||[],
       staff:(staff_(b)||{}).data||[],
