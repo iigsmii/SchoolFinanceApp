@@ -201,7 +201,7 @@ function doGet(e) {
     if(action==='my_claim') return json_(myClaim_(b));
     if(action==='app_version') return json_(appVersion_(b));
     if(action==='activity_logs')return json_(activityLogs_(b));
-    return json_({success:true,service:'SchoolFinanceApp Google Backend',version:'2.25.5',time:now_()});
+    return json_({success:true,service:'SchoolFinanceApp Google Backend',version:'2.25.6',time:now_()});
   } catch(err) { return json_({success:false,error:String(err.message||err)}); }
 }
 
@@ -1509,7 +1509,7 @@ function outboxBatch_(b) {
   outboxBatchAuth_={token:String(b.token||b.authToken||''),user:batchUser};
   const items=Array.isArray(b.items)?b.items:[];
   if(!items.length || items.length>100) throw new Error('تعداد موارد دسته باید بین ۱ تا ۱۰۰ باشد.');
-  const allowed=['tuition_add','expense_add','expense_delete','transaction_delete_request','finance_transaction'];
+  const allowed=['tuition_add','tuition_update','tuition_delete','expense_add','expense_update','expense_delete','finance_transaction','transaction_delete','transaction_delete_request','transaction_delete_review','transaction_update','transaction_review'];
   const results=[];
   const startedAt=Date.now();
   // Read the Requests ledger once per batch instead of rereading the whole sheet for every item.
@@ -1560,9 +1560,16 @@ function outboxBatch_(b) {
 
         let result;
         if(action==='tuition_add') result=tuitionAdd_(item);
+        else if(action==='tuition_update') result=tuitionUpdate_(item);
+        else if(action==='tuition_delete') result=tuitionDelete_(item);
         else if(action==='expense_add') result=expenseAdd_(item);
+        else if(action==='expense_update') result=expenseUpdate_(item);
         else if(action==='expense_delete') result=expenseDelete_(item);
+        else if(action==='transaction_delete') result=transactionDelete_(item);
         else if(action==='transaction_delete_request') result=transactionDeleteRequest_(item);
+        else if(action==='transaction_delete_review') result=transactionDeleteReview_(item);
+        else if(action==='transaction_update') result=transactionUpdate_(item);
+        else if(action==='transaction_review') result=transactionReview_(item);
         else result=financeTransactionAdd_(item);
         if(result && result.success) {
           try { auditAfterAction_(action,item,result); } catch(_) {}
@@ -2450,7 +2457,7 @@ function syncPayload_(b){
     const bankData=(bank_(b)||{}).data||[];
     return {
       success:true,
-      backend_version:'2.25.5',
+      backend_version:'2.25.6',
       students:(students_(b)||{}).data||[],
       schools:(schools_(b)||{}).data||[],
       staff:(staff_(b)||{}).data||[],
@@ -3087,7 +3094,7 @@ function appVersion_(b){
     notes:settings['android_update_notes']||'',
     force_update:String(settings['android_force_update']||'false').toLowerCase()==='true',
     release_enabled:String(settings['android_release_enabled']||'false').toLowerCase()==='true',
-    backend_version:'2.25.5'
+    backend_version:'2.25.6'
   };
 }
 
