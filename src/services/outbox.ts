@@ -31,6 +31,7 @@ export interface OutboxEntry {
 const KEY = 'outbox_v1';
 let cache: OutboxEntry[] | null = null;
 let draining = false;
+let reordering = false;
 const listeners = new Set<() => void>();
 
 const uuid = (): string =>
@@ -63,26 +64,31 @@ export function outboxSnapshot(): OutboxEntry[] {
 
 /** Reorders only the signed-in manager's entries, preserving every other account's slots. */
 export async function reorderOutboxEntries(orderedKeys: string[], ownerUsername: string): Promise<boolean> {
-  if (draining) return false;
+  if (draining || reordering) return false;
   const owner = String(ownerUsername || '').trim().toLowerCase();
   if (!owner) return false;
-  const list = await loadOutbox();
-  if (draining) return false;
-  const owned = list.filter((entry) => String(entry.owner_username || '').trim().toLowerCase() === owner);
-  const currentKeys = owned.map((entry) => entry.key);
-  if (orderedKeys.length !== currentKeys.length || new Set(orderedKeys).size !== orderedKeys.length) return false;
-  if (orderedKeys.some((key) => !currentKeys.includes(key))) return false;
-  const byKey = new Map(owned.map((entry) => [entry.key, entry]));
-  let nextIndex = 0;
-  for (let i = 0; i < list.length; i++) {
-    if (String(list[i].owner_username || '').trim().toLowerCase() === owner) {
-      const replacement = byKey.get(orderedKeys[nextIndex++]);
-      if (!replacement) return false;
-      list[i] = replacement;
+  reordering = true;
+  try {
+    const list = await loadOutbox();
+    if (draining) return false;
+    const owned = list.filter((entry) => String(entry.owner_username || '').trim().toLowerCase() === owner);
+    const currentKeys = owned.map((entry) => entry.key);
+    if (orderedKeys.length !== currentKeys.length || new Set(orderedKeys).size !== orderedKeys.length) return false;
+    if (orderedKeys.some((key) => !currentKeys.includes(key))) return false;
+    const byKey = new Map(owned.map((entry) => [entry.key, entry]));
+    let nextIndex = 0;
+    for (let i = 0; i < list.length; i++) {
+      if (String(list[i].owner_username || '').trim().toLowerCase() === owner) {
+        const replacement = byKey.get(orderedKeys[nextIndex++]);
+        if (!replacement) return false;
+        list[i] = replacement;
+      }
     }
+    await persist();
+    return true;
+  } finally {
+    reordering = false;
   }
-  await persist();
-  return true;
 }
 
 export function isOutboxDraining(): boolean {
@@ -193,7 +199,7 @@ let financialBatchUnsupported = false; // old backend without the outbox_batch a
  */
 export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) => void | Promise<void>, currentUsername?: string): Promise<DrainResult> {
   const out: DrainResult = { sent: 0, failed: 0, pending: 0, offline: false, authExpired: false };
-  if (draining) return out;
+  if (draining || reordering) return out;
   const token = typeof localStorage !== 'undefined' ? localStorage.getItem('school_finance_auth_token') : '';
   const account = String(currentUsername || '').trim().toLowerCase();
   if (!token || !account) {
