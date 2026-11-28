@@ -31,10 +31,10 @@ const GroupCard: React.FC<{ group: ResponsibleGroup; onResolve: (row: BankTransa
   const rows = [...group.rows].sort((a, b) => b.date.localeCompare(a.date));
   return (
     <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-      <button type="button" onClick={() => setOpen(!open)} className="w-full flex items-center justify-between gap-3 p-4 text-right">
-        <div className="flex items-center gap-3 min-w-0">
+      <button type="button" onClick={() => setOpen(!open)} className="w-full flex items-start justify-between gap-3 p-4 text-right">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
           <span className={`px-2 py-0.5 rounded-full text-[11px] font-black shrink-0 ${style.badge}`}>{style.label}</span>
-          <span className="font-black text-gray-900 text-sm truncate">{group.title}</span>
+          <span className="font-black text-gray-900 text-sm whitespace-normal break-words leading-snug flex-1 min-w-0">{group.title}</span>
         </div>
         <div className="flex items-center gap-3 shrink-0">
           <div className="text-left">
