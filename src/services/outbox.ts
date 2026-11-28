@@ -132,7 +132,7 @@ const isLockError = (r?: { error?: string; message?: string }) => /قفل|lock/i
 
 /** Bank matches/annotations are tiny and can number in the hundreds: they are sent in batches. */
 const BATCHABLE = new Set(['bank_match', 'bank_annotation']);
-const BATCH_SIZE = 25;
+const BATCH_SIZE = 100;
 let batchUnsupported = false; // old backend without the bank_batch action
 
 /**
