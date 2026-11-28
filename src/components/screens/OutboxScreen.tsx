@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import type { OutboxEntry } from '../../services/outbox';
-import { ArrowDown, ArrowUp, GripVertical, RefreshCw, RotateCcw, CloudUpload, Clock3, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, GripVertical, RefreshCw, RotateCcw, CloudUpload, CheckCircle2, ChevronRight } from 'lucide-react';
 
 const ACTION_TITLES: Record<string, string> = {
   student_add: 'ثبت دانش‌آموز', student_update: 'ویرایش دانش‌آموز', student_delete: 'حذف دانش‌آموز',
@@ -25,7 +25,7 @@ const moveKey = (keys: string[], from: string, to: string) => {
 
 export const OutboxScreen: React.FC = () => {
   const {
-    currentUser, outboxEntries, reorderMyOutbox, retryFailedSyncOne,
+    currentUser, schools, setCurrentScreen, outboxEntries, reorderMyOutbox, retryFailedSyncOne,
     syncWithGoogleSheets, syncStatus,
   } = useApp();
   const username = String(currentUser?.username || '').trim().toLowerCase();
@@ -123,7 +123,8 @@ export const OutboxScreen: React.FC = () => {
   const describe = (entry: OutboxEntry) => {
     const payload = entry.payload || {};
     const amount = Number(payload.amount ?? payload.amount_rial ?? payload.net_paid_amount ?? 0);
-    const school = payload.school_name || payload.school || payload.school_id || entry.entity?.extra?.school_name;
+    const rawSchool = payload.school_name || payload.school || payload.school_id || entry.entity?.extra?.school_name;
+    const school = rawSchool ? (schools.find((item) => String(item.id) === String(rawSchool))?.name || rawSchool) : '';
     const title = payload.description || payload.comment || payload.name || payload.title || '';
     return { amount, school: school ? String(school) : '', title: String(title || '') };
   };
@@ -132,7 +133,7 @@ export const OutboxScreen: React.FC = () => {
     <div className="max-w-3xl mx-auto px-3 sm:px-4 py-4 space-y-4" dir="rtl">
       <header className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-black text-[#341648]">صف ارسال اطلاعات</h1>
+          <div className="flex items-center gap-2"><button type="button" onClick={() => setCurrentScreen('dashboard')} className="rounded-lg border border-gray-200 p-2 text-gray-600" aria-label="بازگشت"><ChevronRight className="w-4 h-4" /></button><h1 className="text-lg font-black text-[#341648]">صف ارسال اطلاعات</h1></div>
           <p className="text-xs text-gray-500 mt-1">فقط تغییرات ثبت‌شده با حساب کاربری شما در این گوشی نمایش داده می‌شود.</p>
         </div>
         <button type="button" onClick={() => void syncWithGoogleSheets()} disabled={syncStatus === 'syncing'} className="shrink-0 flex items-center gap-1.5 rounded-xl bg-[#62205f] text-white px-3 py-2 text-xs font-bold disabled:opacity-50">
