@@ -115,7 +115,7 @@ export function classifyStream(row: BankTransaction, registry: TerminalRegistry,
   // Transfer/withdrawal wording takes precedence over fee keywords. Bank statements often
   // append "کارمزد" to a transfer description (for example "حواله ACH و کارمزد");
   // that does NOT make the full withdrawal amount a fee.
-  const isTransfer = /(?:\\bach\\b|\\bach[-\\s]?transfer\\b|\\bwire\\s*transfer\\b|\\btransfer\\b|\\bswift\\b|حواله|انتقال(?:\\s*وجه)?|کارت\\s*به\\s*کارت|واریز\\s*به|برداشت(?:\\s*از)?|پایا|ساتنا)/i.test(desc);
+  const isTransfer = /(?:\bach\b|\bach[-\s]?transfer\b|\bwire\s*transfer\b|\btransfer\b|\bswift\b|حواله|انتقال(?:\s*وجه)?|کارت\s*به\s*کارت|واریز\s*به|برداشت(?:\s*از)?|پایا|ساتنا)/i.test(desc);
   const isStandaloneFee = /(کارمزد|fee|commission|آبونمان|پیامک|service charge)/i.test(desc) && !isTransfer;
   // fee_amount is an explicit fee field only when the row itself is not a transfer.
   const isFee = row.direction !== 'pos_sale' && !isTransfer && (
