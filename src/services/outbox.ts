@@ -61,6 +61,34 @@ export function outboxSnapshot(): OutboxEntry[] {
   return (cache || []).slice();
 }
 
+/** Reorders only the signed-in manager's entries, preserving every other account's slots. */
+export async function reorderOutboxEntries(orderedKeys: string[], ownerUsername: string): Promise<boolean> {
+  if (draining) return false;
+  const owner = String(ownerUsername || '').trim().toLowerCase();
+  if (!owner) return false;
+  const list = await loadOutbox();
+  if (draining) return false;
+  const owned = list.filter((entry) => String(entry.owner_username || '').trim().toLowerCase() === owner);
+  const currentKeys = owned.map((entry) => entry.key);
+  if (orderedKeys.length !== currentKeys.length || new Set(orderedKeys).size !== orderedKeys.length) return false;
+  if (orderedKeys.some((key) => !currentKeys.includes(key))) return false;
+  const byKey = new Map(owned.map((entry) => [entry.key, entry]));
+  let nextIndex = 0;
+  for (let i = 0; i < list.length; i++) {
+    if (String(list[i].owner_username || '').trim().toLowerCase() === owner) {
+      const replacement = byKey.get(orderedKeys[nextIndex++]);
+      if (!replacement) return false;
+      list[i] = replacement;
+    }
+  }
+  await persist();
+  return true;
+}
+
+export function isOutboxDraining(): boolean {
+  return draining;
+}
+
 export async function enqueue(entry: { action: string; payload: Record<string, any>; entity?: OutboxEntity; owner_username?: string }): Promise<OutboxEntry> {
   const list = await loadOutbox();
   const e: OutboxEntry = {
