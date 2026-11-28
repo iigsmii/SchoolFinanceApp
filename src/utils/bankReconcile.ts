@@ -112,12 +112,17 @@ export function findPettyCard(row: BankTransaction, cards: PettyCardRule[], acco
 export function classifyStream(row: BankTransaction, registry: TerminalRegistry, cards: PettyCardRule[], account: BankAccount | null): BankStream {
   const desc = String(row.description || '').toLowerCase();
   const purpose = String(row.assigned_purpose || '');
-  // A transfer description can mention a fee without the whole amount being a fee.
-  const isTransfer = /(انتقال|کارت\s*به\s*کارت|واریز\s*به|برداشت\s*از|پایا|ساتنا)/i.test(desc);
+  // Transfer/withdrawal wording takes precedence over fee keywords. Bank statements often
+  // append "کارمزد" to a transfer description (for example "حواله ACH و کارمزد");
+  // that does NOT make the full withdrawal amount a fee.
+  const isTransfer = /(?:\\bach\\b|\\bach[-\\s]?transfer\\b|\\bwire\\s*transfer\\b|\\btransfer\\b|\\bswift\\b|حواله|انتقال(?:\\s*وجه)?|کارت\\s*به\\s*کارت|واریز\\s*به|برداشت(?:\\s*از)?|پایا|ساتنا)/i.test(desc);
   const isStandaloneFee = /(کارمزد|fee|commission|آبونمان|پیامک|service charge)/i.test(desc) && !isTransfer;
-  const isFee = Number(row.fee_amount || 0) > 0 && row.direction !== 'pos_sale'
-    ? true
-    : isStandaloneFee || (purpose.includes('کارمزد') && !isTransfer);
+  // fee_amount is an explicit fee field only when the row itself is not a transfer.
+  const isFee = row.direction !== 'pos_sale' && !isTransfer && (
+    Number(row.fee_amount || 0) > 0 ||
+    isStandaloneFee ||
+    purpose.includes('کارمزد')
+  );
   if (isFee && row.direction !== 'pos_sale') return 'fees';
   if (row.direction === 'pos_sale' || normalizeTerminal(row.terminal_number)) return 'pos';
   if (findPettyCard(row, cards, account)) return 'petty';
