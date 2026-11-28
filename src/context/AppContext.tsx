@@ -79,6 +79,7 @@ import {
   retryFailedEntries,
   retryEntry,
   drainOutbox,
+  bindUnownedEntriesToAccount,
   type OutboxEntry,
   type OutboxEntity,
   type DrainResult,
@@ -991,7 +992,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   /** Queue a write and start sending it right away (the sync pass drains the queue first). */
   const queue = (action: string, payload: Record<string, any>, entity?: OutboxEntity) => {
     touchEntry(action, entity);
-    return enqueue({ action, payload, entity }).then(() => {
+    return enqueue({ action, payload, entity, owner_username: currentUser?.username }).then(() => {
       // Delete approvals must pull the server snapshot immediately so a stale local
       // delete_pending row cannot reappear after the optimistic removal.
       void syncWithGoogleSheets(spreadsheetId, { pull: action !== 'transaction_delete_review' }).catch(() => {});
@@ -1201,7 +1202,16 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     let drain: DrainResult | null = null;
     try {
       setSyncStageText('ارسال تغییرات ذخیره‌شده به سرور ابری...');
-      drain = await drainOutbox(onOutboxSuccess);
+      // Legacy queue entries created before account ownership was stored must be assigned
+      // explicitly; never silently send them using whichever manager is currently logged in.
+      const legacyPending = outboxSnapshot().filter((entry) => !entry.owner_username && !entry.failed).length;
+      if (legacyPending > 0 && currentUser?.username && typeof window !== 'undefined') {
+        const claim = window.confirm(
+          `${legacyPending} تغییر قدیمی در صف گوشی هست که حساب ثبت‌کننده‌شان مشخص نیست.\n\nاگر این تغییرات را با حساب «${currentUser.name}» ثبت کرده‌اید، تأیید کنید تا به همین حساب متصل و ارسال شوند. اگر با حساب مدیر دیگری ثبت شده‌اند، لغو کنید و با همان حساب وارد شوید.\n\nدر صورت تردید، لغو کنید؛ اطلاعات پاک نمی‌شود.`
+        );
+        if (claim) await bindUnownedEntriesToAccount(currentUser.username);
+      }
+      drain = await drainOutbox(onOutboxSuccess, currentUser?.username);
       setSyncProgress(45);
     } catch (e) {
       console.warn('Outbox drain notice:', e);
@@ -1267,6 +1277,12 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         logActivity('همگام‌سازی ابری گوگل شیت', `دریافت ${gasResult.students.length} دانش‌آموز و ${gasResult.transactions.length} تراکنش`);
         if (drain && drain.sent > 0) refreshOutboxInfo();
         setSyncProgress(100);
+        if (drain?.blockedAccount) {
+          setSyncStatus('error');
+          setSyncError(`${drain.blockedAccount} تغییر در صف متعلق به حساب دیگری است یا هنوز به حساب مشخصی متصل نشده؛ برای جلوگیری از ارسال با مجوز اشتباه، ارسال نشد. با حساب ثبت‌کننده وارد شوید.`);
+          setSyncStageText('بخشی از صف به حساب فعلی تعلق ندارد');
+          return false;
+        }
         setSyncStageText('همگام‌سازی با موفقیت انجام شد');
         setTimeout(() => {
           setSyncProgress(0);
