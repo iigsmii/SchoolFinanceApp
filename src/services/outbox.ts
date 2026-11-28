@@ -188,7 +188,7 @@ const isLockError = (r?: { error?: string; message?: string }) => /قفل|lock/i
 /** Bank matches/annotations are tiny and can number in the hundreds: they are sent in batches. */
 const BATCHABLE = new Set(['bank_match', 'bank_annotation']);
 const BATCH_SIZE = 100;
-const FINANCIAL_BATCHABLE = new Set(['tuition_add', 'expense_add', 'finance_transaction']);
+const FINANCIAL_BATCHABLE = new Set(['tuition_add', 'expense_add', 'expense_delete', 'finance_transaction']);
 const FINANCIAL_BATCH_SIZE = 20;
 let batchUnsupported = false; // old backend without the bank_batch action
 let financialBatchUnsupported = false; // old backend without the outbox_batch action
