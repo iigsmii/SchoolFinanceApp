@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import type { OutboxEntry } from '../../services/outbox';
 import { ArrowDown, ArrowUp, GripVertical, RefreshCw, RotateCcw, CloudUpload, Clock3, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 const ACTION_TITLES: Record<string, string> = {
@@ -119,7 +120,7 @@ export const OutboxScreen: React.FC = () => {
     }
   };
 
-  const describe = (entry: typeof mine[number]) => {
+  const describe = (entry: OutboxEntry) => {
     const payload = entry.payload || {};
     const amount = Number(payload.amount ?? payload.amount_rial ?? payload.net_paid_amount ?? 0);
     const school = payload.school_name || payload.school || payload.school_id || entry.entity?.extra?.school_name;
