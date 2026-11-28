@@ -353,7 +353,7 @@ function doPost(e) {
       default: result={success:false,error:'Unknown action',action:action,backend_version:'2026-10-05-v2.12-expense-statement-update'};
     }
     // Audit successful write/actions without storing passwords, base64 files, or raw request bodies.
-    if(result && result.success && action!=='activity_logs' && action!=='summary' && action!=='students' && action!=='tuition' && action!=='expenses' && action!=='transactions' && action!=='bank_review' && action!=='schools' && action!=='managers' && action!=='categories' && action!=='messages' && action!=='parsian_school_map' && action!=='parsian_student_accounts') {
+    if(result && result.success && action!=='activity_logs' && action!=='summary' && action!=='students' && action!=='tuition' && action!=='expenses' && action!=='transactions' && action!=='bank_review' && action!=='schools' && action!=='managers' && action!=='categories' && action!=='messages' && action!=='parsian_school_map' && action!=='parsian_student_accounts' && action!=='outbox_batch') {
       try { auditAfterAction_(action, body, result); } catch(_) {}
     }
     if(requestRow){sheet_('Requests').getRange(requestRow,5,1,2).setValues([['DONE',JSON.stringify(result)]]);SpreadsheetApp.flush();}
@@ -3044,7 +3044,7 @@ function appVersion_(b){
     notes:settings['android_update_notes']||'',
     force_update:String(settings['android_force_update']||'false').toLowerCase()==='true',
     release_enabled:String(settings['android_release_enabled']||'false').toLowerCase()==='true',
-    backend_version:'2.25.2'
+    backend_version:'2.25.3'
   };
 }
 
