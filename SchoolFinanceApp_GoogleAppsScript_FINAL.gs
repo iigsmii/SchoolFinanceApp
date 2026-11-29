@@ -201,7 +201,7 @@ function doGet(e) {
     if(action==='my_claim') return json_(myClaim_(b));
     if(action==='app_version') return json_(appVersion_(b));
     if(action==='activity_logs')return json_(activityLogs_(b));
-    return json_({success:true,service:'SchoolFinanceApp Google Backend',version:'2.25.6',time:now_()});
+    return json_({success:true,service:'SchoolFinanceApp Google Backend',version:'2.25.7',time:now_()});
   } catch(err) { return json_({success:false,error:String(err.message||err)}); }
 }
 
@@ -1515,6 +1515,8 @@ function outboxBatch_(b) {
   // Read the Requests ledger once per batch instead of rereading the whole sheet for every item.
   const requestRows=rows_('Requests',true);
   const requestByKey=new Map(requestRows.map(x=>[String(x.obj.user_id)+':'+String(x.obj.id),x]));
+  const cachePrev={enabled:syncRowsCacheEnabled_,cache:syncRowsCache_};
+  if(OUTBOX_BATCH_CACHE_){syncRowsCache_=Object.create(null);outboxIdMemo_=Object.create(null);syncRowsCacheEnabled_=true;outboxCacheGuard_=true;}
   try {
     for(let index=0;index<items.length;index++) {
       // Leave time for the client to receive a complete response. Unprocessed items are explicitly retryable.
@@ -1594,6 +1596,8 @@ function outboxBatch_(b) {
     return {success:true,results:results,count:results.length};
   } finally {
     outboxBatchAuth_=null;
+    outboxCacheGuard_=false;outboxIdMemo_=Object.create(null);
+    syncRowsCacheEnabled_=cachePrev.enabled;syncRowsCache_=cachePrev.cache;
   }
 }
 
@@ -2464,7 +2468,7 @@ function syncPayload_(b){
     const bankData=(bank_(b)||{}).data||[];
     return {
       success:true,
-      backend_version:'2.25.6',
+      backend_version:'2.25.7',
       students:(students_(b)||{}).data||[],
       schools:(schools_(b)||{}).data||[],
       staff:(staff_(b)||{}).data||[],
@@ -3101,7 +3105,7 @@ function appVersion_(b){
     notes:settings['android_update_notes']||'',
     force_update:String(settings['android_force_update']||'false').toLowerCase()==='true',
     release_enabled:String(settings['android_release_enabled']||'false').toLowerCase()==='true',
-    backend_version:'2.25.6'
+    backend_version:'2.25.7'
   };
 }
 
@@ -3215,7 +3219,15 @@ function summary_(b) {
 
 /* ---------- HELPERS ---------- */
 
-function nextId_(name){ const all=rows_(name,true); let max=0; all.forEach(x=>{const n=Number(x.obj.id);if(isFinite(n)&&n>max)max=n;}); return max+1; }
+// Inside outboxBatch_ the script lock is held for the whole batch, so no one else appends meanwhile: read the max id
+// once per sheet and count up in memory instead of re-reading the whole (large) sheet for every queued item.
+var outboxIdMemo_ = Object.create(null);
+function nextId_(name){
+  if(outboxCacheGuard_ && Object.prototype.hasOwnProperty.call(outboxIdMemo_,name)) return ++outboxIdMemo_[name];
+  const all=rows_(name,true); let max=0; all.forEach(x=>{const n=Number(x.obj.id);if(isFinite(n)&&n>max)max=n;});
+  if(outboxCacheGuard_) outboxIdMemo_[name]=max+1;
+  return max+1;
+}
 
 function activeSchool_(id){
   const hit=findRow_('Schools',id);if(!hit||String(hit.obj.active)==='false')throw new Error('مدرسه فعال یافت نشد.');return hit.obj;
@@ -3335,7 +3347,13 @@ function getActiveSs_() {
   }
 }
 
+// While outboxBatch_ runs, read-only sheets (Students, Schools, Cheques, Settings...) are read once and reused.
+// Any code that obtains a sheet object may write to it, so sheet_() forgets that sheet's cached rows first:
+// a sheet that is written is always re-read fresh (ids, duplicate checks), only never-written sheets stay cached.
+var OUTBOX_BATCH_CACHE_ = true;
+var outboxCacheGuard_ = false;
 function sheet_(name) {
+  if (outboxCacheGuard_) rowsCacheDrop_(name);
   const ss = getActiveSs_();
   if (!ss) return null;
   let sh = ss.getSheetByName(name);
