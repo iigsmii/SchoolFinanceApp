@@ -1,0 +1,98 @@
+global.__reads={};
+/* Node-only, in-memory Apps Script mocks. Never connects to Google or live data. */
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),crypto=require('crypto');
+const path=require('path');
+const source=fs.readFileSync(path.join(__dirname,'..','SchoolFinanceApp_GoogleAppsScript_FINAL.gs'),'utf8');
+const store={},cache=new Map(),props=new Map();let uuid=0,held=false;
+class Sheet{
+  constructor(name,headers){this.name=name;this.cells=[headers.slice()];}
+  getLastRow(){let n=this.cells.length;while(n>0&&this.cells[n-1].every(v=>v===''||v===undefined))n--;return n;}
+  getLastColumn(){return Math.max(1,...this.cells.map(r=>r.length));}
+  getMaxRows(){return 10000;}
+  appendRow(row){if(this.failAppend){this.failAppend=false;throw Error('Injected append failure');}this.cells[this.getLastRow()]=row.slice();return this;}
+  setFrozenRows(){}
+  getRange(r,c,n=1,m=1){
+    const sh=this;return{
+      getValues:()=>{if(r===2&&n>1)(global.__reads[sh.name]=(global.__reads[sh.name]||0)+1);return Array.from({length:n},(_,i)=>Array.from({length:m},(_,j)=>sh.cells[r-1+i]?.[c-1+j]??''));},
+      getDisplayValues(){return this.getValues().map(row=>row.map(String));},
+      setValues(values){for(let i=0;i<n;i++)for(let j=0;j<m;j++){sh.cells[r-1+i]??=[];sh.cells[r-1+i][c-1+j]=values[i][j];}return this;},
+      setValue(v){sh.cells[r-1]??=[];sh.cells[r-1][c-1]=v;return this;},
+      setNumberFormat(){return this;},
+      clearContent(){return this.setValues(Array.from({length:n},()=>Array(m).fill('')));}
+    };
+  }
+}
+const context=vm.createContext({
+  console,Date,JSON,Math,
+  SpreadsheetApp:{openById:()=>({getSheetByName:n=>store[n],insertSheet:n=>(store[n]=new Sheet(n,[]))}),flush(){}},
+  LockService:{getScriptLock:()=>({waitLock(){if(held)throw Error('Nested write lock');held=true;},releaseLock(){held=false;}})},
+  CacheService:{getScriptCache:()=>({get:k=>cache.get(k)||null,put:(k,v)=>cache.set(k,v),remove:k=>cache.delete(k)})},
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)||null,setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)})},
+  Utilities:{
+    getUuid:()=>`00000000-0000-4000-8000-${String(++uuid).padStart(12,'0')}`,
+    DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},
+    computeDigest:(_,s)=>Array.from(crypto.createHash('sha256').update(String(s)).digest()),
+    formatDate:(d,tz,format)=>{const local=new Date(d.getTime()+210*60000);return format==='yyyy-MM-dd'?local.toISOString().slice(0,10):local.toISOString().replace('T',' ').slice(0,19);},
+    base64Decode:s=>Array.from(Buffer.from(s,'base64')),base64Encode:s=>Buffer.from(s).toString('base64'),newBlob:()=>({})
+  },
+  Session:{getScriptTimeZone:()=> 'Asia/Tehran'},
+  ContentService:{MimeType:{JSON:'json'},createTextOutput:s=>({setMimeType:()=>s})},
+  DriveApp:{getFileById:()=>({getSize:()=>1,getBlob:()=>({getBytes:()=>[0]})}),getFoldersByName:()=>({hasNext:()=>true,next:()=>({createFile:()=>({getUrl:()=> 'https://example.invalid/private',getId:()=> 'private-file'})})})}
+});
+vm.runInContext(source,context);
+const run=code=>vm.runInContext(code,context);
+const headers=run('HEADERS');
+for(const [name,h]of Object.entries(headers))store[name]=new Sheet(name,h);
+store.Managers.appendRow([1,'Senior','admin',run("sha256_('test-password-long')"),'','senior',true,'']);
+store.Managers.appendRow([2,'Manager','manager',run("sha256_('manager-password')"),'1','manager',true,'']);
+store.Schools.appendRow([1,'School 1','S1',true,'']);store.Schools.appendRow([2,'School 2','S2',true,'']);
+store.Students.appendRow([1,'Student 1','اول','09120000000','0012345678','1','67','3','0012345678',true,'']);
+store.Students.appendRow([2,'Student 2','اول','09120000001','0012345679','2','67','4','0012345679',true,'']);
+const senior=run("login_({username:'admin',password:'test-password-long'})").token;
+const manager=run("login_({username:'manager',password:'manager-password'})").token;
+context.senior=senior;context.manager=manager;
+let passed=0;
+function test(name,f){f();passed++;console.log('PASS '+name);}
+const call=(fn,b)=>{context.input=b;return run(`${fn}(input)`);};
+const post=b=>JSON.parse(call('doPost',{postData:{contents:JSON.stringify(b)}}));
+
+if(process.env.NO_BATCH_CACHE==='1')run('OUTBOX_BATCH_CACHE_=false');
+const post2=b=>JSON.parse(call('doPost',{postData:{contents:JSON.stringify(b)}}));
+const items=[];let rid=0;const id=()=>'req-'+(++rid);
+for(let i=0;i<12;i++)items.push({action:'expense_add',request_id:id(),school_id:1,category:'قبض آب',amount:1000+i,date:'2026-10-15',tracking_code:'T'+i,payment_source:'bank'});
+for(let i=0;i<4;i++)items.push({action:'tuition_add',request_id:id(),school_id:1,student_id:1,type:'payment',payment_method:'پول نقد',amount:500+i,date:'2026-10-15'});
+const cheque=(sayad)=>({action:'tuition_add',request_id:id(),school_id:1,student_id:1,type:'payment',payment_method:'چک',amount:700,date:'2026-10-15',sayad_id:sayad,due_date:'2026-12-01',in_favor_school:'true'});
+items.push(cheque('1111222233334444'),cheque('5555666677778888'),cheque('1111222233334444'));
+global.__reads={};
+const res=post2({action:'outbox_batch',token:senior,items});
+assert.equal(res.success,true);assert.equal(res.results.length,items.length);
+const ok=res.results.filter(r=>r.success).length;
+const ids=n=>store[n].cells.slice(1).filter(r=>r[0]!==''&&r[0]!==undefined).map(r=>Number(r[0]));
+const uniq=a=>new Set(a).size===a.length;
+const summary={ok,failed:res.results.length-ok,failedMsgs:res.results.filter(r=>!r.success).map(r=>r.error),
+  Expenses:ids('Expenses'),Tuition:ids('Tuition'),Transactions:ids('Transactions'),Cheques:ids('Cheques'),ActivityLogs:ids('ActivityLogs').length};
+for(const n of ['Expenses','Tuition','Transactions','Cheques'])assert.ok(uniq(summary[n]),n+' ids must be unique: '+summary[n]);
+assert.equal(new Set(ids('ActivityLogs')).size,ids('ActivityLogs').length,'ActivityLogs ids unique');
+const reads=Object.entries(global.__reads).filter(([,v])=>v>0).sort();
+summary.reads=Object.fromEntries(reads);summary.totalReads=reads.reduce((a,[,v])=>a+v,0);
+
+// Second batch: edits, deletes and approvals must behave identically with and without the cache.
+const items2=[
+ {action:'expense_update',request_id:id(),id:3,amount:3333,tracking_code:'T2x'},
+ {action:'expense_update',request_id:id(),id:3,amount:4444,tracking_code:'T2y'},
+ {action:'tuition_update',request_id:id(),id:1,amount:555,tracking_code:'',payment_method:'پول نقد'},
+ {action:'expense_delete',request_id:id(),id:4},
+ {action:'expense_delete',request_id:id(),id:4},
+ {action:'transaction_review',request_id:id(),source_type:'expense',source_id:5,status:'rejected',rejection_reason:'x'},
+ {action:'transaction_review',request_id:id(),source_type:'tuition',source_id:2,status:'approved'},
+ {action:'expense_add',request_id:id(),school_id:1,category:'قبض آب',amount:9999,date:'2026-10-16',tracking_code:'TZ',payment_source:'bank'}
+];
+const res2=post2({action:'outbox_batch',token:senior,items:items2});
+assert.equal(res2.success,true);assert.equal(res2.results.length,items2.length);
+const snap=(n,cols)=>{const h=store[n].cells[0];return store[n].cells.slice(1).filter(r=>r[0]!==''&&r[0]!==undefined).map(r=>cols.map(c=>String(r[h.indexOf(c)]??'')).join('|'));};
+summary.batch2=res2.results.map(r=>r.success?'ok':String(r.error).slice(0,40));
+summary.snapExpenses=snap('Expenses',['id','amount','tracking_code','review_status','approved','voided']);
+summary.snapTuition=snap('Tuition',['id','amount','review_status','approved','voided']);
+summary.snapTx=snap('Transactions',['id','kind','amount','review_status','approved','voided']);
+summary.reads2=global.__reads;
+console.log(JSON.stringify(summary));

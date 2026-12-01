@@ -2,6 +2,7 @@ import React from 'react';
 import { X, AlertCircle, RefreshCw, Trash2, ArrowLeft } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { describeFailedItem, FailedItemInput } from '../utils/outboxDescribe';
+import { useBackClose } from '../hooks/useBackClose';
 
 interface Props {
   item: FailedItemInput;
@@ -12,6 +13,8 @@ interface Props {
 export const FailedSyncDialog: React.FC<Props> = ({ item, onClose }) => {
   const { students, schools, transactions, bankTransactions, cheques, setCurrentScreen, retryFailedSyncOne, dismissFailedSync } = useApp();
   const info = describeFailedItem(item, { students, schools, transactions, bankTransactions, cheques });
+  // Android Back closes this dialog first instead of leaving the whole screen.
+  useBackClose(true, onClose);
 
   return (
     <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/50 p-3" dir="rtl" onClick={onClose}>

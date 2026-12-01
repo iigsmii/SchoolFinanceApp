@@ -208,6 +208,9 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
     return out;
   }
   draining = true;
+  // After one failed/unsupported batch in this drain, stop re-trying a batch before every single send
+  // (each failed batch is a full wasted round trip, which made the queue look like it goes one by one).
+  let skipFinancialBatch = false;
   try {
     const list = await loadOutbox();
     for (let i = 0; i < list.length; ) {
@@ -219,7 +222,7 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
         continue;
       }
 
-      if (!financialBatchUnsupported && FINANCIAL_BATCHABLE.has(entry.action)) {
+      if (!financialBatchUnsupported && !skipFinancialBatch && FINANCIAL_BATCHABLE.has(entry.action)) {
         const chunk: OutboxEntry[] = [];
         for (let k = i; k < list.length && chunk.length < FINANCIAL_BATCH_SIZE; k++) {
           const candidate = list[k];
@@ -242,6 +245,11 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
               } else if (r?.network || r?.retry) {
                 if (!firstRetry) firstRetry = e;
                 continue;
+              } else if (r?.action && /پشتیبانی/.test(String(r?.error || ''))) {
+                // Older deployed script does not batch this action: send it on its own, without counting an attempt.
+                skipFinancialBatch = true;
+                if (!firstRetry) firstRetry = e;
+                continue;
               } else if (r?.needs_review) {
                 e.failed = true;
                 e.error = r?.error || 'نتیجه ثبت قبلی نیازمند بررسی است.';
@@ -257,7 +265,10 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
             continue;
           }
           if (bres?.network) { out.offline = true; out.kind = bres.kind; break; }
+          if (isAuthError(bres?.error || bres?.message)) { out.authExpired = true; break; }
+          if (isLockError(bres)) { out.lockBusy = true; break; }
           if (/Unknown action/i.test(String(bres?.error || bres?.message || ''))) financialBatchUnsupported = true;
+          else skipFinancialBatch = true; // unexpected batch failure: fall back to single sends for the rest of this drain
         }
       }
 
