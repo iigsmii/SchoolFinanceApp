@@ -213,103 +213,97 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
   let skipFinancialBatch = false;
   try {
     const list = await loadOutbox();
+    const ownerOf = (e: OutboxEntry) => String(e.owner_username || '').trim().toLowerCase();
+
+    // Sends ONE endpoint-group (all "financial" or all "bank" entries) as a single request.
+    // Returns 'handled' when the server answered, 'stop' on a transient/global failure, and
+    // 'fallback' when the deployed script does not batch this action set (send them one by one).
+    const flushBatch = async (kind: 'financial' | 'bank', entries: OutboxEntry[]): Promise<'handled' | 'stop' | 'fallback'> => {
+      const endpoint = kind === 'financial' ? 'outbox_batch' : 'bank_batch';
+      const bres: any = await postToAppsScript({ action: endpoint, items: entries.map((e) => e.payload) });
+      if (bres?.success && Array.isArray(bres.results) && bres.results.length === entries.length) {
+        for (let k = 0; k < entries.length; k++) {
+          const e = entries[k];
+          const r = bres.results[k];
+          const at = list.indexOf(e);
+          if (r?.success) {
+            if (at >= 0) list.splice(at, 1);
+            try { await onSuccess(e, r); } catch (err) { console.warn('outbox onSuccess handler failed', err); }
+            out.sent++;
+          } else if (r?.network || r?.retry) {
+            continue; // not processed (transient / server time budget): keep, no penalty
+          } else if (r?.action && /پشتیبانی/.test(String(r?.error || ''))) {
+            // The deployed script refuses this action inside a batch: send it alone instead.
+            if (kind === 'financial') skipFinancialBatch = true; else batchUnsupported = true;
+          } else if (r?.needs_review) {
+            e.failed = true;
+            e.error = r?.error || 'نتیجه ثبت قبلی نیازمند بررسی است.';
+            out.failed++;
+          } else {
+            e.attempts += 1;
+            e.error = r?.error || r?.message || 'خطای نامشخص سرور';
+            if (e.attempts >= 3) { e.failed = true; out.failed++; }
+          }
+        }
+        await persist();
+        return 'handled';
+      }
+      if (bres?.network) { out.offline = true; out.kind = bres.kind; return 'stop'; }
+      if (isAuthError(bres?.error || bres?.message)) { out.authExpired = true; return 'stop'; }
+      if (isLockError(bres)) { out.lockBusy = true; return 'stop'; }
+      if (/Unknown action/i.test(String(bres?.error || bres?.message || ''))) {
+        if (kind === 'financial') financialBatchUnsupported = true; else batchUnsupported = true;
+      } else if (kind === 'financial') {
+        skipFinancialBatch = true;
+      } else {
+        batchUnsupported = true;
+      }
+      return 'fallback';
+    };
+
     for (let i = 0; i < list.length; ) {
       const entry = list[i];
       if (entry.failed) { i++; continue; }
-      if (String(entry.owner_username || '').trim().toLowerCase() !== account) {
+      if (ownerOf(entry) !== account) {
         out.blockedAccount = (out.blockedAccount || 0) + 1;
         i++;
         continue;
       }
 
-      if (!financialBatchUnsupported && !skipFinancialBatch && FINANCIAL_BATCHABLE.has(entry.action)) {
-        const chunk: OutboxEntry[] = [];
-        for (let k = i; k < list.length && chunk.length < FINANCIAL_BATCH_SIZE; k++) {
-          const candidate = list[k];
-          if (candidate.failed || String(candidate.owner_username || '').trim().toLowerCase() !== account || !FINANCIAL_BATCHABLE.has(candidate.action)) break;
-          chunk.push(candidate);
-        }
-        if (chunk.length > 1) {
-          const bres: any = await postToAppsScript({ action: 'outbox_batch', items: chunk.map((e) => e.payload) });
-          if (bres?.success && Array.isArray(bres.results) && bres.results.length === chunk.length) {
-            const after = list[list.indexOf(chunk[chunk.length - 1]) + 1];
-            let firstRetry: OutboxEntry | undefined;
-            for (let k = 0; k < chunk.length; k++) {
-              const e = chunk[k];
-              const r = bres.results[k];
-              const at = list.indexOf(e);
-              if (r?.success) {
-                if (at >= 0) list.splice(at, 1);
-                try { await onSuccess(e, r); } catch (err) { console.warn('outbox onSuccess handler failed', err); }
-                out.sent++;
-              } else if (r?.network || r?.retry) {
-                if (!firstRetry) firstRetry = e;
-                continue;
-              } else if (r?.action && /پشتیبانی/.test(String(r?.error || ''))) {
-                // Older deployed script does not batch this action: send it on its own, without counting an attempt.
-                skipFinancialBatch = true;
-                if (!firstRetry) firstRetry = e;
-                continue;
-              } else if (r?.needs_review) {
-                e.failed = true;
-                e.error = r?.error || 'نتیجه ثبت قبلی نیازمند بررسی است.';
-                out.failed++;
-              } else {
-                e.attempts += 1;
-                e.error = r?.error || r?.message || 'خطای نامشخص سرور';
-                if (e.attempts >= 3) { e.failed = true; out.failed++; }
-              }
-            }
-            await persist();
-            i = firstRetry ? list.indexOf(firstRetry) : after ? list.indexOf(after) : list.length;
-            continue;
-          }
-          if (bres?.network) { out.offline = true; out.kind = bres.kind; break; }
-          if (isAuthError(bres?.error || bres?.message)) { out.authExpired = true; break; }
-          if (isLockError(bres)) { out.lockBusy = true; break; }
-          if (/Unknown action/i.test(String(bres?.error || bres?.message || ''))) financialBatchUnsupported = true;
-          else skipFinancialBatch = true; // unexpected batch failure: fall back to single sends for the rest of this drain
-        }
-      }
+      const canFin = (e: OutboxEntry) => !financialBatchUnsupported && !skipFinancialBatch && FINANCIAL_BATCHABLE.has(e.action);
+      const canBank = (e: OutboxEntry) => !batchUnsupported && BATCHABLE.has(e.action);
 
-      if (!batchUnsupported && BATCHABLE.has(entry.action)) {
-        const chunk: OutboxEntry[] = [];
-        for (let k = i; k < list.length && chunk.length < BATCH_SIZE; k++) {
-          if (list[k].failed || String(list[k].owner_username || '').trim().toLowerCase() !== account || !BATCHABLE.has(list[k].action)) break;
-          chunk.push(list[k]);
+      if (canFin(entry) || canBank(entry)) {
+        // A single bank resolve interleaves tuition_add + bank_annotation + bank_match, so batching only
+        // contiguous same-endpoint entries never reached batch size and every entry was sent one by one.
+        // Instead: collect the contiguous run of still-batchable owned entries, group it BY ENDPOINT, and
+        // send each group as ONE request. Financial goes first because bank_match may reference a
+        // transaction created in the financial batch (its temporary id is remapped in onSuccess).
+        const run: OutboxEntry[] = [];
+        for (let k = i; k < list.length; k++) {
+          const c = list[k];
+          if (c.failed || ownerOf(c) !== account || (!canFin(c) && !canBank(c))) break;
+          run.push(c);
         }
-        if (chunk.length > 1) {
-          const bres: any = await postToAppsScript({ action: 'bank_batch', items: chunk.map((e) => e.payload) });
-          if (bres?.success && Array.isArray(bres.results) && bres.results.length === chunk.length) {
-            const after = list[list.indexOf(chunk[chunk.length - 1]) + 1]; // first entry that follows this batch
-            let firstRetry: OutboxEntry | undefined;
-            for (let k = 0; k < chunk.length; k++) {
-              const e = chunk[k];
-              const r = bres.results[k];
-              const at = list.indexOf(e);
-              if (r?.success) {
-                if (at >= 0) list.splice(at, 1);
-                try { await onSuccess(e, r); } catch (err) { console.warn('outbox onSuccess handler failed', err); }
-                out.sent++;
-              } else if (r?.retry) {
-                // not processed (server time budget): keep as is, no penalty, send again right away
-                if (!firstRetry) firstRetry = e;
-                continue;
-              } else {
-                e.attempts += 1;
-                e.error = r?.error || 'خطای نامشخص سرور';
-                if (e.attempts >= 3) { e.failed = true; out.failed++; }
-              }
-            }
-            await persist();
-            i = firstRetry ? list.indexOf(firstRetry) : after ? list.indexOf(after) : list.length;
-            continue;
+        const financial = run.filter(canFin);
+        const bank = run.filter(canBank);
+        const before = list.length;
+        let stop = false;
+        // Respect the server's per-request cap (outbox_batch: 100, bank_batch: 100).
+        if (financial.length > 1) {
+          for (let s = 0; s < financial.length && !stop; s += FINANCIAL_BATCH_SIZE) {
+            if (await flushBatch('financial', financial.slice(s, s + FINANCIAL_BATCH_SIZE)) === 'stop') stop = true;
           }
-          if (bres?.network) { out.offline = true; out.kind = bres.kind; break; }
-          if (isAuthError(bres?.error || bres?.message)) { out.authExpired = true; break; }
-          if (isLockError(bres)) { out.lockBusy = true; break; }
-          if (/Unknown action/i.test(String(bres?.error || ''))) batchUnsupported = true; // fall back to one by one
         }
+        if (!stop && bank.length > 1) {
+          for (let s = 0; s < bank.length && !stop; s += BATCH_SIZE) {
+            if (await flushBatch('bank', bank.slice(s, s + BATCH_SIZE)) === 'stop') stop = true;
+          }
+        }
+        if (stop) break;
+        if (list.length < before) continue; // entries were sent: re-evaluate from the same index
+        if (entry.failed) { i++; continue; } // a batch marked this entry for review
+        if (list[i] !== entry) continue; // the list shifted under us: re-evaluate
       }
 
       const res: any = await postToAppsScript(entry.payload);
