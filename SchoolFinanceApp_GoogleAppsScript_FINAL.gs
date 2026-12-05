@@ -1467,12 +1467,29 @@ function bankAnnotationSave_(b){
   const date=String(b.date||'').trim(), amount=Number(b.amount||0), tracking=String(b.tracking_code||'').trim(), account=String(b.bank_account||'').trim();
   if(!date || !amount) throw new Error('تاریخ و مبلغ تراکنش برای ثبت تخصیص الزامی است.');
   const key=bankAnnotationKey_({school_id:schoolId,date:date,amount:amount,tracking_code:tracking,bank_account:account});
-  const sh=sheet_('BankAnnotations');
-  const hit=rows_('BankAnnotations').find(x=>bankAnnotationKey_(x.obj)===key);
+  // Inside bank_batch (bankBatchCtx_ set) the annotations are looked up in a per-batch Map and NEW rows are queued
+  // and appended with ONE setValues at the end; outside a batch the original per-call behaviour is unchanged.
+  const batch=bankBatchCtx_;
+  let hit;
+  if(batch){
+    if(!batch.annByKey){batch.annByKey=new Map();rows_('BankAnnotations').forEach(x=>{const k=bankAnnotationKey_(x.obj);if(!batch.annByKey.has(k))batch.annByKey.set(k,x);});}
+    hit=batch.annByKey.get(key)||null;
+  } else hit=rows_('BankAnnotations').find(x=>bankAnnotationKey_(x.obj)===key);
   const studentId=String(b.student_id||'');
-  if(studentId){const student=findRow_('Students',studentId);if(!student)throw new Error('دانش‌آموز انتخاب‌شده یافت نشد.');if(u.role!=='senior'&&!userCanAccessSchool_(u,student.obj.school_id))throw new Error('دانش‌آموز متعلق به مدرسه دیگری است.');}
+  if(studentId){
+    let student;
+    if(batch){
+      if(!batch.studentById){batch.studentById=new Map();rows_('Students').forEach(x=>{const k=String(x.obj.id);if(!batch.studentById.has(k))batch.studentById.set(k,x);});}
+      student=batch.studentById.get(studentId)||null;
+    } else student=findRow_('Students',studentId);
+    if(!student)throw new Error('دانش‌آموز انتخاب‌شده یافت نشد.');if(u.role!=='senior'&&!userCanAccessSchool_(u,student.obj.school_id))throw new Error('دانش‌آموز متعلق به مدرسه دیگری است.');
+  }
   const values=[hit?hit.obj.id:Utilities.getUuid(),schoolId,date,amount,tracking,account,studentId,String(b.student_name||''),String(b.purpose||''),u.id,now_(),String(b.direction||'unknown'),b.balance===undefined?'':Number(b.balance||0),String(b.card_number||account)];
-  if(hit) updateRow_('BankAnnotations',hit.row,values); else {sh.appendRow(values);rowsCacheDrop_('BankAnnotations');}
+  if(batch){
+    if(hit&&hit.pending!==undefined) batch.pendingAnn[hit.pending]=values; // queued earlier in this batch, not in the sheet yet
+    else if(hit) updateRow_('BankAnnotations',hit.row,values);
+    else {batch.annByKey.set(key,{row:0,pending:batch.pendingAnn.length,obj:{id:values[0]}});batch.pendingAnn.push(values);}
+  } else if(hit) updateRow_('BankAnnotations',hit.row,values); else {sheet_('BankAnnotations').appendRow(values);rowsCacheDrop_('BankAnnotations');}
   return {success:true,message:'تخصیص تراکنش بانکی ذخیره شد.'};
 }
 
@@ -1601,11 +1618,37 @@ function outboxBatch_(b) {
   }
 }
 
+/** Per-batch state while bank_batch runs (null otherwise): lazily built lookup Maps and queued new annotation rows. */
+var bankBatchCtx_=null;
+function bankBatchIndex_(){
+  const c=bankBatchCtx_;if(c.mi)return c.mi;
+  const bankAll=rows_('Bank'),detailByBank={};
+  rows_('BankDetails').forEach(x=>{detailByBank[String(x.obj.bank_id)]=x.obj;});
+  const mi={bankById:new Map(),byAmount:new Map(),codes:new Map(),banksByTx:new Map(),txById:new Map(),txBySource:new Map()};
+  bankAll.forEach(x=>{
+    const id=String(x.obj.id);if(!mi.bankById.has(id))mi.bankById.set(id,x);
+    const amt=bankAmount_(x.obj.amount);let l=mi.byAmount.get(amt);if(!l){l=[];mi.byAmount.set(amt,l);}l.push(x);
+    const d=detailByBank[id]||{};
+    mi.codes.set(x,[x.obj.tracking_code,d.reference_number,d.pos_reference_code].map(bankCodeNorm_)); // normalised once per row, not once per queued item
+    bankBatchLink_(mi,String(x.obj.matched_transaction_id||''),x);
+  });
+  rows_('Transactions').forEach(x=>{
+    const id=String(x.obj.id);if(!mi.txById.has(id))mi.txById.set(id,x);
+    const s=String(x.obj.source_id);let l=mi.txBySource.get(s);if(!l){l=[];mi.txBySource.set(s,l);}l.push(x);
+  });
+  c.mi=mi;return mi;
+}
+function bankBatchLink_(mi,txId,entry){let s=mi.banksByTx.get(txId);if(!s){s=new Set();mi.banksByTx.set(txId,s);}s.add(entry);}
+
 function bankBatch_(b){
-  auth_(b);
+  const batchUser=auth_(b);
   const items=Array.isArray(b.items)?b.items:[];
-  if(items.length>150)throw new Error('حداکثر ۱۵۰ مورد در هر دسته.');
+  if(items.length>500)throw new Error('حداکثر ۵۰۰ مورد در هر دسته.');
   const handlers={bank_match:bankMatch_,bank_annotation:bankAnnotationSave_};
+  const token=String(b.token||b.authToken||'');
+  // Authenticate ONCE: auth_() otherwise does a cache read + JSON parse + Managers scan + sha256 for every single item.
+  outboxBatchAuth_={token:token,user:batchUser};
+  bankBatchCtx_={pendingAnn:[],annByKey:null,studentById:null,mi:null};
   syncRowsCache_=Object.create(null);syncRowsCacheEnabled_=true;deferredWrites_={};deferredHeaders_={};
   const results=[];const t0=Date.now();
   try{
@@ -1615,28 +1658,36 @@ function bankBatch_(b){
       const fn=handlers[String(it&&it.action||'')];
       if(!fn){results.push({success:false,error:'عمل پشتیبانی‌نشده در دسته'});return;}
       try{
-        const r=fn(Object.assign({},it,{token:b.token}));
+        const r=fn(Object.assign({},it,{token:token}));
         results.push(r&&r.success?{success:true}:{success:false,error:String(r&&(r.error||r.message)||'ناموفق')});
       }catch(err){results.push({success:false,error:String(err&&err.message||err)});}
     });
     flushDeferredWrites_(); // all collected cell updates, a few column-wide writes
-  } finally {deferredWrites_=null;deferredHeaders_={};syncRowsCacheEnabled_=false;syncRowsCache_=Object.create(null);}
+    if(bankBatchCtx_.pendingAnn.length)appendRowsByHeaders_('BankAnnotations',bankBatchCtx_.pendingAnn); // all NEW annotations in one write
+  } finally {outboxBatchAuth_=null;bankBatchCtx_=null;deferredWrites_=null;deferredHeaders_={};syncRowsCacheEnabled_=false;syncRowsCache_=Object.create(null);}
   return {success:true,results:results};
 }
 function bankMatch_(b) {
   auth_(b,['senior','admin']);
   const bankAll=rows_('Bank'); // read once: each full-sheet read is slow and the script lock is held meanwhile
-  let hit=bankAll.find(x=>String(x.obj.id)===String(b.id))||null;
+  const bx=bankBatchCtx_?bankBatchIndex_():null; // inside bank_batch: Map lookups instead of a full scan per item
+  let hit=(bx?bx.bankById.get(String(b.id)):bankAll.find(x=>String(x.obj.id)===String(b.id)))||null;
   if(!hit&&b.tracking_code!==undefined&&b.amount!==undefined){
     // Rows imported from the app are identified by their content until the app learns the sheet ids.
     const amt=bankAmount_(b.amount),tr=bankCodeNorm_(b.tracking_code);
     // The code a manager typed may be the bank's short tracking code OR the long reference number (BankDetails).
-    const detailByBank={};rows_('BankDetails').forEach(x=>{detailByBank[String(x.obj.bank_id)]=x.obj;});
-    const codeOk=x=>{const d=detailByBank[String(x.obj.id)]||{};return tr!==''&&[x.obj.tracking_code,d.reference_number,d.pos_reference_code].map(bankCodeNorm_).some(c=>bankSameCode_(c,tr));};
+    let codeOk,pool=bankAll;
+    if(bx){
+      pool=bx.byAmount.get(amt)||[];
+      codeOk=x=>tr!==''&&bx.codes.get(x).some(c=>bankSameCode_(c,tr));
+    } else {
+      const detailByBank={};rows_('BankDetails').forEach(x=>{detailByBank[String(x.obj.bank_id)]=x.obj;});
+      codeOk=x=>{const d=detailByBank[String(x.obj.id)]||{};return tr!==''&&[x.obj.tracking_code,d.reference_number,d.pos_reference_code].map(bankCodeNorm_).some(c=>bankSameCode_(c,tr));};
+    }
     // A statement row has NO school until its terminal/card is registered, while the app already knows the school of
     // the payment it matched: accept an empty school, prefer the same school, then still-unmatched rows, then the lowest id.
     const schoolOk=x=>!b.school_id||String(x.obj.school_id||'').trim()===''||String(x.obj.school_id)===String(b.school_id);
-    const base=bankAll.filter(x=>bankAmount_(x.obj.amount)===amt&&codeOk(x)&&schoolOk(x));
+    const base=pool.filter(x=>bankAmount_(x.obj.amount)===amt&&codeOk(x)&&schoolOk(x));
     // Prefer the exact date; otherwise accept a close date (the bank may post a day or two after the receipt).
     let cands=b.date?base.filter(x=>String(x.obj.date).slice(0,10)===String(b.date).slice(0,10)):base;
     if(!cands.length&&b.date) cands=base.filter(x=>bankDayDiff_(x.obj.date,b.date)<=5);
@@ -1648,10 +1699,12 @@ function bankMatch_(b) {
   let transactionId=String(b.transaction_id||'');
   if(b.source_type && b.source_id!==undefined && String(b.source_id)!==''){
     const kinds=String(b.source_type)==='expense'?['expense']:['payment','debt'];
-    const led=rows_('Transactions').find(x=>String(x.obj.source_id)===String(b.source_id)&&kinds.indexOf(String(x.obj.kind))>=0);
+    const led=bx
+      ?(bx.txBySource.get(String(b.source_id))||[]).find(x=>kinds.indexOf(String(x.obj.kind))>=0)
+      :rows_('Transactions').find(x=>String(x.obj.source_id)===String(b.source_id)&&kinds.indexOf(String(x.obj.kind))>=0);
     if(led) transactionId=String(led.obj.id);
   }
-  const tx=findRow_('Transactions',transactionId);
+  const tx=bx?(bx.txById.get(transactionId)||null):findRow_('Transactions',transactionId);
   if(!tx) throw new Error('تراکنش اپ یافت نشد.');
   let chequeRow=null;
   if(String(tx.obj.payment_source)==='چک'){
@@ -1659,7 +1712,10 @@ function bankMatch_(b) {
     if(!chequeRow||String(chequeRow.obj.collection_status)!=='cleared') throw new Error('این چک هنوز توسط مدیر ارشد «وصول‌شده» تأیید نشده است؛ ابتدا چک را سرحساب و در سررسید وصول کنید.');
   }
   if(!bankEligible_(tx.obj))throw new Error('این تراکنش نقدی یا بدهی، قابل تطبیق بانکی نیست.');
-  if(bankAll.some(x=>String(x.obj.matched_transaction_id||'')===transactionId&&String(x.obj.id)!==String(hit.obj.id)))
+  const linkedElsewhere=bx
+    ?Array.from(bx.banksByTx.get(transactionId)||[]).some(x=>String(x.obj.id)!==String(hit.obj.id))
+    :bankAll.some(x=>String(x.obj.matched_transaction_id||'')===transactionId&&String(x.obj.id)!==String(hit.obj.id));
+  if(linkedElsewhere)
     throw new Error('این تراکنش به ردیف بانکی دیگری متصل است.');
   if(String(tx.obj.kind)==='debt') throw new Error('بدهی دانش‌آموز قابل تطبیق با بانک نیست.');
   if(String(hit.obj.school_id||'').trim()!==''&&String(hit.obj.school_id)!==String(tx.obj.school_id)) throw new Error('تراکنش بانکی و تراکنش نرم‌افزار باید متعلق به یک مدرسه باشند.');
@@ -1669,11 +1725,16 @@ function bankMatch_(b) {
   if(bankAmount!==txAmount) throw new Error('مبلغ تراکنش بانکی با مبلغ تراکنش نرم‌افزار برابر نیست.');
   if(String(hit.obj.matched)==='true' && String(hit.obj.matched_transaction_id)!==transactionId) throw new Error('این ردیف بانکی قبلاً به تراکنش دیگری متصل شده است.');
   if(String(tx.obj.reconciled)==='true' && String(tx.obj.approved)==='true' && String(hit.obj.matched_transaction_id)!==transactionId) throw new Error('این تراکنش قبلاً تطبیق و تأیید شده است.');
+  const prevLinkedTx=String(hit.obj.matched_transaction_id||'');
   updateRow_('Bank',hit.row,[
     hit.obj.id,hit.obj.date,String(hit.obj.school_id||'').trim()===''?tx.obj.school_id:hit.obj.school_id,hit.obj.amount,hit.obj.description,
     hit.obj.tracking_code,hit.obj.bank_account,hit.obj.created_at,transactionId,
     true,hit.obj.approved
   ]);
+  if(bx){ // keep the per-batch "bank row -> linked transaction" index in step with the cached row that was just patched
+    const prev=bx.banksByTx.get(prevLinkedTx);if(prev)prev.delete(hit);
+    bankBatchLink_(bx,transactionId,hit);
+  }
   updateRow_('Transactions',tx.row,[
     tx.obj.id,tx.obj.date,tx.obj.school_id,tx.obj.kind,tx.obj.amount,tx.obj.description,
     tx.obj.tracking_code,tx.obj.image_url,tx.obj.created_by,tx.obj.created_at,
@@ -3306,6 +3367,20 @@ function appendObj_(name,obj){
 }
 /** Update only the given keys of an existing row, by header name (adds missing canonical columns). */
 function patchRow_(name,row,obj){
+  if(deferredWrites_){
+    // Inside bank_batch: collect the cell changes like updateRow_ does (written column-wide at the end) instead of
+    // 1 header read + 1 setValue per key for every cheque item. Falls through to the slow path for anything unusual.
+    const list=syncRowsCache_[name+':0']||syncRowsCache_[name+':1']||[];
+    const cached=list.find(x=>x.row===row);
+    let hd=deferredHeaders_[name];
+    if(cached&&!hd){const s0=sheet_(name);hd=s0.getRange(1,1,1,Math.max(1,s0.getLastColumn())).getDisplayValues()[0].map(h=>String(h||'').trim());deferredHeaders_[name]=hd;}
+    if(cached&&hd&&Object.keys(obj).every(k=>hd.indexOf(k)>=0)&&obj.voided===undefined){
+      const dw=deferredWrites_[name]=deferredWrites_[name]||{};
+      Object.keys(obj).forEach(k=>{(dw[hd.indexOf(k)]=dw[hd.indexOf(k)]||{})[row]=obj[k];});
+      rowsCachePatch_(name,row,obj);
+      return;
+    }
+  }
   const sh=sheet_(name);
   const headers=sh.getRange(1,1,1,Math.max(1,sh.getLastColumn())).getDisplayValues()[0].map(h=>String(h||'').trim());
   Object.keys(obj).forEach(k=>{
