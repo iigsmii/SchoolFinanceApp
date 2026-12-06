@@ -3643,21 +3643,32 @@ function sheet_(name) {
  * which can shift a calendar date to the previous day (Iran: UTC+03:30).
  * Keep date-only columns as local calendar strings before any JSON serialization.
  */
+// The spreadsheet time zone is read ONCE per execution. This function runs for every Date cell of every row that
+// rows_() reads (the Bank sheet alone has >13,000 of them); calling getActiveSs_() -> openById() and
+// getSpreadsheetTimeZone() for each cell made reading "bank" take minutes and hit the app's 60 s timeout.
+var spreadsheetTzCache_ = null;
+function spreadsheetTz_() {
+  if (spreadsheetTzCache_) return spreadsheetTzCache_;
+  let tz = '';
+  try {
+    const ss = getActiveSs_();
+    if (ss && typeof ss.getSpreadsheetTimeZone === 'function') tz = ss.getSpreadsheetTimeZone();
+  } catch (_) {}
+  if (!tz) tz = Session.getScriptTimeZone() || 'Asia/Tehran';
+  spreadsheetTzCache_ = tz;
+  return tz;
+}
+var DATE_ONLY_COLS_ = {
+  date:1, due_date:1, issue_date:1, payment_date:1, birth_date:1,
+  settlement_date:1, cleared_date:1, return_date:1, on_account_date:1, bank_date:1
+};
 function normalizeSheetDate_(table, header, value) {
   if (!(value instanceof Date) || !Number.isFinite(value.getTime())) return value;
   const key = String(header || '').trim().toLowerCase();
-  const ss = getActiveSs_();
-  const tz = ss && typeof ss.getSpreadsheetTimeZone === 'function'
-    ? ss.getSpreadsheetTimeZone()
-    : (Session.getScriptTimeZone() || 'Asia/Tehran');
   const timestamp = (key === 'date' && table === 'ActivityLogs') ||
     /(?:_at|_time|timestamp)$/.test(key);
-  if (timestamp) return Utilities.formatDate(value, tz, 'yyyy-MM-dd HH:mm:ss');
-  const dateOnly = new Set([
-    'date','due_date','issue_date','payment_date','birth_date',
-    'settlement_date','cleared_date','return_date','on_account_date','bank_date'
-  ]);
-  if (dateOnly.has(key)) return Utilities.formatDate(value, tz, 'yyyy-MM-dd');
+  if (timestamp) return Utilities.formatDate(value, spreadsheetTz_(), 'yyyy-MM-dd HH:mm:ss');
+  if (DATE_ONLY_COLS_[key] === 1) return Utilities.formatDate(value, spreadsheetTz_(), 'yyyy-MM-dd');
   return value;
 }
 
