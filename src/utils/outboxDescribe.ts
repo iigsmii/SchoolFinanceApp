@@ -106,7 +106,7 @@ export function describeFailedItem(item: FailedItemInput, d: DescribeData): Desc
     const tx = item.entity?.id != null ? d.transactions.find((t) => String(t.id) === String(item.entity!.id)) : undefined;
     if (bank) records.push(bankRecord(bank, d));
     if (tx) records.push(txRecord(tx, d));
-    if (bank && tx && String(bank.school_id) !== String(tx.school_id)) {
+    if (bank && tx && String(bank.school_id ?? '').trim() !== '' && String(bank.school_id) !== String(tx.school_id)) {
       const mismatch = `مدرسهٔ تراکنش بانکی (${schoolName(d, bank.school_id)}) با مدرسهٔ تراکنش نرم‌افزار (${schoolName(d, tx.school_id)}) یکی نیست.`;
       records.push({ title: 'علت احتمالی', fields: [{ label: 'ناهماهنگی', value: mismatch, warn: true }] });
     }
