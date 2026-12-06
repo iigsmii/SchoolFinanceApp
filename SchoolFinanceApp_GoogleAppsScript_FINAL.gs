@@ -1440,39 +1440,118 @@ function bankAnnotationKey_(x){
   if(tracking) return base.concat([tracking]).join('|');
   return base.concat([String(x.date||'').trim(),String(x.bank_account||'').replace(/\D/g,'')]).join('|');
 }
+function bankAnnotationAltKey_(x){
+  const tracking=String(x.tracking_code||'').trim();
+  const base=['',String(Number(x.amount)||0)];
+  if(tracking) return base.concat([tracking]).join('|');
+  return base.concat([String(x.date||'').trim(),String(x.bank_account||'').replace(/\D/g,'')]).join('|');
+}
 function bank_(b) {
   const u=auth_(b);
-  const ledgerToApp={};
-  rows_('Transactions').forEach(x=>{
-    const o=x.obj,k=String(o.kind||'');
-    if(k==='expense') ledgerToApp[String(o.id)]=100000+Number(o.source_id);
-    else if(k==='payment'||k==='debt') ledgerToApp[String(o.id)]=Number(o.source_id);
-    else ledgerToApp[String(o.id)]=200000000+Number(o.id);
-  });
-  let data=rows_('Bank').map(x=>Object.assign({},x.obj,{
-    reconciled:String(x.obj.matched)==='true',
-    matched_transaction_id:x.obj.matched_transaction_id?Number(x.obj.matched_transaction_id):undefined,
-    matched_app_transaction_id:x.obj.matched_transaction_id?ledgerToApp[String(x.obj.matched_transaction_id)]:undefined
-  }));
-  const detailById={}; rows_('BankDetails').forEach(x=>detailById[String(x.obj.bank_id)]=x.obj);
-  data=data.map(x=>{const d=detailById[String(x.id)];return d?Object.assign({},x,{
-    source_card_number:d.source_card_number||'',
-    destination_card_number:d.destination_card_number||'',
-    terminal_number:d.terminal_number||'',
-    direction:d.direction||'unknown',
-    balance:d.balance!==''&&d.balance!==undefined?Number(d.balance):undefined,
-    reference_number:d.reference_number||'',
-    pos_reference_code:d.pos_reference_code||'',
-    fee_amount:d.fee_amount!==''&&d.fee_amount!==undefined?Number(d.fee_amount):undefined,
-    account_suffix:d.account_suffix||'',
-    transaction_time:d.transaction_time||'',
-    settlement_date:d.settlement_date||''
-  }):x;});
-  const annotations=rows_('BankAnnotations').map(x=>x.obj);
-  const byKey={}; annotations.forEach(a=>byKey[bankAnnotationKey_(a)]=a);
-  data=data.map(x=>{const a=byKey[bankAnnotationKey_(x)];return a?Object.assign({},x,{assigned_student_id:a.student_id?Number(a.student_id):undefined,assigned_student_name:a.student_name||'',assigned_purpose:a.purpose||'',annotation_updated_at:a.updated_at,direction:a.direction||'unknown',balance:a.balance!==''&&a.balance!==undefined?Number(a.balance):undefined,card_number:a.card_number||a.bank_account||''}):x;});
-  if(u.role!=='senior' && u.role!=='admin') data=data.filter(x=>userCanAccessSchool_(u,x.school_id));
-  return {success:true,data:data};
+  const outerCache=syncRowsCacheEnabled_,outerCacheObj=syncRowsCache_;
+  if(!outerCache){syncRowsCache_=Object.create(null);syncRowsCacheEnabled_=true;}
+  try {
+    const ledgerToApp={};
+    const txByLedgerId={};
+    rows_('Transactions').forEach(x=>{
+      const o=x.obj,k=String(o.kind||'');
+      if(k==='expense') ledgerToApp[String(o.id)]=100000+Number(o.source_id);
+      else if(k==='payment'||k==='debt') ledgerToApp[String(o.id)]=Number(o.source_id);
+      else ledgerToApp[String(o.id)]=200000000+Number(o.id);
+      txByLedgerId[String(o.id)]=o;
+    });
+    const detailById={}; rows_('BankDetails').forEach(x=>{detailById[String(x.obj.bank_id)]=x.obj;});
+    const byKey={},byAltKey={};
+    rows_('BankAnnotations').forEach(x=>{
+      const a=x.obj;
+      byKey[bankAnnotationKey_(a)]=a;
+      byAltKey[bankAnnotationAltKey_(a)]=a;
+    });
+    const bankRows=rows_('Bank');
+    let needMatchEnrich=false;
+    for(let i=0;i<bankRows.length;i++){
+      const o=bankRows[i].obj;
+      if(o.matched_transaction_id){
+        const ann=byKey[bankAnnotationKey_(o)]||byAltKey[bankAnnotationAltKey_(o)];
+        if(!(ann && ann.purpose)){needMatchEnrich=true;break;}
+      }
+    }
+    const tuitionById={},expenseById={},studentById={};
+    if(needMatchEnrich){
+      rows_('Tuition').forEach(x=>{tuitionById[String(x.obj.id)]=x.obj;});
+      rows_('Expenses').forEach(x=>{expenseById[String(x.obj.id)]=x.obj;});
+      rows_('Students').forEach(x=>{studentById[String(x.obj.id)]=x.obj;});
+    }
+    const isSenior=u.role==='senior'||u.role==='admin';
+    const data=[];
+    for(let i=0;i<bankRows.length;i++){
+      const o=bankRows[i].obj;
+      const mid=o.matched_transaction_id?Number(o.matched_transaction_id):undefined;
+      const tx=mid?txByLedgerId[String(mid)]:null;
+      const effectiveSchoolId=(o.school_id && String(o.school_id)!=='0')?o.school_id:(tx&&tx.school_id?tx.school_id:o.school_id);
+      if(!isSenior && !userCanAccessSchool_(u,effectiveSchoolId)) continue;
+      const d=detailById[String(o.id)];
+      const a=byKey[bankAnnotationKey_(o)]||byAltKey[bankAnnotationAltKey_(o)];
+      const row=Object.assign({},o,{
+        school_id:effectiveSchoolId,
+        reconciled:String(o.matched)==='true',
+        matched_transaction_id:mid,
+        matched_app_transaction_id:mid?ledgerToApp[String(mid)]:undefined
+      });
+      if(d){
+        row.source_card_number=d.source_card_number||'';
+        row.destination_card_number=d.destination_card_number||'';
+        row.terminal_number=d.terminal_number||'';
+        row.direction=d.direction||'unknown';
+        row.balance=d.balance!==''&&d.balance!==undefined?Number(d.balance):undefined;
+        row.reference_number=d.reference_number||'';
+        row.pos_reference_code=d.pos_reference_code||'';
+        row.fee_amount=d.fee_amount!==''&&d.fee_amount!==undefined?Number(d.fee_amount):undefined;
+        row.account_suffix=d.account_suffix||'';
+        row.transaction_time=d.transaction_time||'';
+        row.settlement_date=d.settlement_date||'';
+      }
+      if(a){
+        if(a.student_id) row.assigned_student_id=Number(a.student_id);
+        if(a.student_name) row.assigned_student_name=a.student_name;
+        if(a.purpose && String(a.purpose).trim()!=='تطبیق خودکار') row.assigned_purpose=a.purpose;
+        row.annotation_updated_at=a.updated_at;
+        if(a.direction && String(a.direction)!=='unknown') row.direction=a.direction;
+        if(a.balance!==''&&a.balance!==undefined) row.balance=Number(a.balance);
+        if(a.card_number||a.bank_account) row.card_number=a.card_number||a.bank_account||'';
+      }
+      if(mid && !row.assigned_purpose){
+        if(tx){
+          const k=String(tx.kind||'');
+          if(k==='payment'||k==='debt'){
+            const q=tuitionById[String(tx.source_id)];
+            const st=q?studentById[String(q.student_id)]:null;
+            if(q&&q.student_id&&!row.assigned_student_id) row.assigned_student_id=Number(q.student_id);
+            if(st&&st.name&&!row.assigned_student_name) row.assigned_student_name=String(st.name);
+            row.assigned_purpose=st&&st.name?('شهریه دانش‌آموز: '+st.name):(tx.description||'پرداخت شهریه');
+          } else if(k==='expense'){
+            const e=expenseById[String(tx.source_id)];
+            const cat=e&&e.category?String(e.category):'';
+            const desc=String(tx.description||'');
+            row.assigned_purpose=cat?(desc&&desc!==cat?(cat+' — '+desc):cat):(desc||'هزینه');
+          } else if(tx.description){
+            row.assigned_purpose=String(tx.description);
+          }
+        }
+      }
+      data.push(row);
+    }
+    const total=data.length;
+    const limit=Number((b&&b.limit)||0);
+    const offset=Math.max(0,Number((b&&b.offset)||0));
+    if(limit>0){
+      return {success:true,data:data.slice(offset,offset+limit),total:total,offset:offset,has_more:offset+limit<total};
+    }
+    return {success:true,data:data};
+  } finally {
+    if(!outerCache){syncRowsCacheEnabled_=false;syncRowsCache_=Object.create(null);}
+    else{syncRowsCacheEnabled_=outerCache;syncRowsCache_=outerCacheObj;}
+  }
 }
 function bankAnnotationSave_(b){
   const u=auth_(b);
@@ -2668,9 +2747,9 @@ function syncPayload_(b){
   try {
     const managerData=isSenior_(u)?((managers_(b)||{}).data||[]):[];
     const bankData=(bank_(b)||{}).data||[];
-    return {
+    const payload={
       success:true,
-      backend_version:'2.25.7',
+      backend_version:'2.25.9',
       students:(students_(b)||{}).data||[],
       schools:(schools_(b)||{}).data||[],
       staff:(staff_(b)||{}).data||[],
@@ -2682,7 +2761,6 @@ function syncPayload_(b){
       categories:(categories_(b)||{}).data||[],
       managers:managerData,
       bank:bankData,
-      bankTransactions:bankData,
       transactions:(transactions_(b)||{}).data||[],
       messages:(messages_(b)||{}).data||[],
       staffWorkLogs:(staffWorkLogs_(b)||{}).data||[],
@@ -2691,6 +2769,8 @@ function syncPayload_(b){
       activityLogs:isSenior_(u)?((activityLogs_(Object.assign({},b,{all:true}))||{}).data||[]):[],
       smsLogs:(smsLogs_(b)||{}).data||[]
     };
+    if(!(b&&b.omit_dup_bank)) payload.bankTransactions=bankData;
+    return payload;
   } finally {
     syncRowsCacheEnabled_ = false;
     syncRowsCache_ = Object.create(null);
@@ -3643,21 +3723,25 @@ function sheet_(name) {
  * which can shift a calendar date to the previous day (Iran: UTC+03:30).
  * Keep date-only columns as local calendar strings before any JSON serialization.
  */
-function normalizeSheetDate_(table, header, value) {
+const DATE_ONLY_KEYS_ = new Set([
+  'date','due_date','issue_date','payment_date','birth_date',
+  'settlement_date','cleared_date','return_date','on_account_date','bank_date'
+]);
+function sheetTimeZone_() {
+  try {
+    const ss = getActiveSs_();
+    if (ss && typeof ss.getSpreadsheetTimeZone === 'function') return ss.getSpreadsheetTimeZone();
+  } catch(_) {}
+  return Session.getScriptTimeZone() || 'Asia/Tehran';
+}
+function normalizeSheetDate_(table, header, value, cachedTz) {
   if (!(value instanceof Date) || !Number.isFinite(value.getTime())) return value;
   const key = String(header || '').trim().toLowerCase();
-  const ss = getActiveSs_();
-  const tz = ss && typeof ss.getSpreadsheetTimeZone === 'function'
-    ? ss.getSpreadsheetTimeZone()
-    : (Session.getScriptTimeZone() || 'Asia/Tehran');
+  const tz = cachedTz || sheetTimeZone_();
   const timestamp = (key === 'date' && table === 'ActivityLogs') ||
     /(?:_at|_time|timestamp)$/.test(key);
   if (timestamp) return Utilities.formatDate(value, tz, 'yyyy-MM-dd HH:mm:ss');
-  const dateOnly = new Set([
-    'date','due_date','issue_date','payment_date','birth_date',
-    'settlement_date','cleared_date','return_date','on_account_date','bank_date'
-  ]);
-  if (dateOnly.has(key)) return Utilities.formatDate(value, tz, 'yyyy-MM-dd');
+  if (DATE_ONLY_KEYS_.has(key)) return Utilities.formatDate(value, tz, 'yyyy-MM-dd');
   return value;
 }
 
@@ -3674,11 +3758,35 @@ function rows_(name,includeVoided) {
   const lastRow=sh.getLastRow(), lastCol=sh.getLastColumn();
   const headers=sh.getRange(1,1,1,lastCol).getDisplayValues()[0].map(h=>String(h||'').trim());
   const values=sh.getRange(2,1,lastRow-1,lastCol).getValues();
-  const result=values.map((v,i)=>{
+  // Precompute header metadata and resolve spreadsheet timezone once per sheet read (not per cell).
+  const activeCols=[];
+  for(let j=0;j<headers.length;j++){
+    const h=headers[j];
+    if(!h) continue;
+    const key=h.toLowerCase();
+    const dateMode=(key==='date'&&name==='ActivityLogs')||/(?:_at|_time|timestamp)$/.test(key)?2:(DATE_ONLY_KEYS_.has(key)?1:0);
+    activeCols.push({j:j,h:h,dateMode:dateMode});
+  }
+  let tz='';
+  const result=[];
+  for(let i=0;i<values.length;i++){
+    const v=values[i];
     const obj={};
-    headers.forEach((h,j)=>{ if(h) obj[h]=normalizeSheetDate_(name,h,v[j]); });
-    return {row:i+2,obj:obj};
-  }).filter(x=>Object.keys(x.obj).some(k=>x.obj[k]!==''&&x.obj[k]!==undefined)&&(includeVoided||String(x.obj.voided)!=='true'));
+    let hasValue=false;
+    for(let c=0;c<activeCols.length;c++){
+      const col=activeCols[c];
+      let val=v[col.j];
+      if(col.dateMode!==0 && (val instanceof Date) && Number.isFinite(val.getTime())){
+        if(!tz) tz=sheetTimeZone_();
+        val=Utilities.formatDate(val,tz,col.dateMode===2?'yyyy-MM-dd HH:mm:ss':'yyyy-MM-dd');
+      }
+      obj[col.h]=val;
+      if(!hasValue && val!=='' && val!==undefined) hasValue=true;
+    }
+    if(!hasValue) continue;
+    if(!includeVoided && String(obj.voided)==='true') continue;
+    result.push({row:i+2,obj:obj});
+  }
   if(syncRowsCacheEnabled_) syncRowsCache_[cacheKey]=result;
   return result;
 }

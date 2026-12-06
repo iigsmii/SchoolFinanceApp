@@ -861,13 +861,63 @@ export const loadDataFromAppsScript = async (
     { key: 'bankAccounts', action: 'bank_accounts', label: 'حساب‌های بانکی', seniorOnly: true },
   ];
 
+  const fetchBankChunked = async (): Promise<{ data?: any[]; auth?: string; net?: { kind: NetErrorKind; message: string }; serverError?: string }> => {
+    const PAGE = 400;
+    const all: any[] = [];
+    let offset = 0;
+    for (let page = 0; page < 50; page++) {
+      const startedAt = Date.now();
+      try {
+        const r = await requestJson(cleanUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'bank', offset, limit: PAGE, token: authToken, owner: OWNER_EMAIL }),
+          mode: 'cors',
+        }, 60000);
+        const json = r.data;
+        if (r.ok && json && json.success !== false && Array.isArray(json.data)) {
+          all.push(...json.data);
+          if (json.total === undefined || !json.has_more || json.data.length === 0) {
+            return { data: all };
+          }
+          offset += json.data.length;
+          continue;
+        }
+        if (json && json.success === false && isAuthMessage(json.error)) {
+          return { auth: String(json.error) };
+        }
+        const errMsg = String(json?.error || (r.parseFailed ? 'پاسخ نامعتبر از سرور' : `خطای سرور (${r.status})`)).slice(0, 180);
+        diagnostics.push(`bank[${offset}]: HTTP ${r.status}, ${Date.now() - startedAt}ms, ${errMsg}`);
+        return { serverError: errMsg };
+      } catch (err: any) {
+        const net = classifyFetchError(err);
+        diagnostics.push(`bank[${offset}]: ${err?.name || 'Error'}؛ ${String(err?.message || net.message).slice(0, 140)}؛ ${Date.now() - startedAt}ms`);
+        return { net };
+      }
+    }
+    return { data: all };
+  };
+
   type PartOutcome = { key: string; label: string; core: boolean; data?: any[]; auth?: string; net?: { kind: NetErrorKind; message: string }; serverError?: string };
   const fetchPart = async (part: (typeof PARTS)[number]): Promise<PartOutcome> => {
     const out: PartOutcome = { key: part.key, label: part.label, core: !!part.core };
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt === 1 && part.key === 'bank') {
+        const chunked = await fetchBankChunked();
+        if (chunked.data) {
+          out.data = chunked.data;
+          out.net = undefined;
+          out.serverError = undefined;
+          return out;
+        }
+        if (chunked.auth) { out.auth = chunked.auth; return out; }
+        if (chunked.net) out.net = chunked.net;
+        if (chunked.serverError) out.serverError = chunked.serverError;
+        return out;
+      }
       const startedAt = Date.now();
       try {
-        const partTimeoutMs = part.key === 'transactions' ? 90000 : 60000;
+        const partTimeoutMs = (part.key === 'transactions' || part.key === 'bank') ? 90000 : 60000;
         const r = await requestJson(cleanUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -908,9 +958,9 @@ export const loadDataFromAppsScript = async (
       const r = await requestJson(cleanUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'sync', token: authToken, owner: OWNER_EMAIL }),
+        body: JSON.stringify({ action: 'sync', omit_dup_bank: true, token: authToken, owner: OWNER_EMAIL }),
         mode: 'cors',
-      }, 45000);
+      }, 60000);
       const json = r.data;
       if (r.ok && json && json.success === true && Array.isArray(json.students)) {
         rawData = json;
@@ -928,13 +978,13 @@ export const loadDataFromAppsScript = async (
   }
 
   if (!rawData) {
-    // Fallback / partial refresh (`only`): download tables with modest concurrency.
+    // Fallback / partial refresh (`only`): keep concurrency conservative to avoid starving mobile bandwidth or GAS.
     const queue = PARTS.filter((p) => (!p.seniorOnly || isSeniorRole) && (!onlySet || onlySet.has(p.key))).sort((a, b) => Number(!!b.core) - Number(!!a.core) || Number(a.key === 'bank') - Number(b.key === 'bank'));
     const outcomes: PartOutcome[] = [];
     const worker = async () => {
       for (let part = queue.shift(); part; part = queue.shift()) outcomes.push(await fetchPart(part));
     };
-    await Promise.all(Array.from({ length: Math.min(4, Math.max(1, queue.length)) }, worker));
+    await Promise.all(Array.from({ length: Math.min(2, Math.max(1, queue.length)) }, worker));
     const authFail = outcomes.find((o) => o.auth);
     if (authFail) return failResult(authFail.auth!, 'auth');
 
@@ -1219,34 +1269,58 @@ export const loadDataFromAppsScript = async (
     cheques,
     categories: Array.isArray(rawData.categories) ? rawData.categories.map((x: any) => ({ id: String(x.id), name: String(x.name || ''), active: x.active !== false && String(x.active) !== 'false' })).filter((x: ExpenseCategory) => x.name) : [],
     managers,
-    bankTransactions: rawBank.map((b: any, idx: number) => {
-      const bSchoolId = Number(b.school_id) || 0;
-      return {
-        id: Number(b.id) || idx + 1, date: dateFromExcelSerial(b.date) || todayGregorian(),
-        school_id: bSchoolId, school_name: bSchoolId ? schoolMap.get(bSchoolId) : undefined,
-        amount: Number(String(b.amount || 0).replace(/[^\d.-]/g, '')) || 0,
-        tracking_code: String(b.tracking_code || ''), bank_account: String(b.bank_account || ''),
-        description: String(b.description || ''), reconciled: b.matched === true || String(b.matched) === 'true' || b.reconciled === true,
-        matched_transaction_id: b.matched_transaction_id
+    bankTransactions: (() => {
+      const txById = new Map<number, Transaction>();
+      const txByBankId = new Map<number, Transaction>();
+      transactions.forEach((t) => {
+        txById.set(t.id, t);
+        if (t.bank_transaction_id) txByBankId.set(Number(t.bank_transaction_id), t);
+      });
+      return rawBank.map((b: any, idx: number) => {
+        const bid = Number(b.id) || idx + 1;
+        const matchedTxId = b.matched_transaction_id
           ? (ledgerToAppId.get(String(b.matched_transaction_id)) ?? (Number(b.matched_app_transaction_id) || (200000000 + Number(b.matched_transaction_id))))
-          : undefined,
-        direction: (b.direction || 'unknown') as BankTransaction['direction'],
-        balance: b.balance !== '' && b.balance !== undefined && b.balance !== null ? Number(b.balance) : undefined,
-        card_number: b.card_number || undefined,
-        source_card_number: b.source_card_number || undefined,
-        destination_card_number: b.destination_card_number || undefined,
-        terminal_number: b.terminal_number || undefined,
-        reference_number: b.reference_number || undefined,
-        pos_reference_code: b.pos_reference_code || undefined,
-        fee_amount: b.fee_amount !== '' && b.fee_amount !== undefined && b.fee_amount !== null ? Number(b.fee_amount) : undefined,
-        account_suffix: b.account_suffix || undefined,
-        transaction_time: b.transaction_time || undefined,
-        settlement_date: b.settlement_date || undefined,
-        assigned_student_id: b.assigned_student_id ? Number(b.assigned_student_id) : undefined,
-        assigned_student_name: b.assigned_student_name || undefined,
-        assigned_purpose: b.assigned_purpose || undefined,
-      };
-    }),
+          : undefined;
+        const linkedTx = (matchedTxId ? txById.get(matchedTxId) : undefined) || txByBankId.get(bid);
+        const bSchoolId = Number(b.school_id) || Number(linkedTx?.school_id) || 0;
+        const assignedStudentId = b.assigned_student_id ? Number(b.assigned_student_id) : linkedTx?.student_id;
+        const assignedStudentName = b.assigned_student_name || linkedTx?.student_name || undefined;
+        let assignedPurpose = String(b.assigned_purpose || '').trim();
+        if (!assignedPurpose && linkedTx) {
+          if (assignedStudentName) assignedPurpose = `شهریه دانش‌آموز: ${assignedStudentName}`;
+          else if (linkedTx.kind === 'هزینه') {
+            assignedPurpose = linkedTx.expense_category_name
+              ? (linkedTx.description && linkedTx.description !== linkedTx.expense_category_name ? `${linkedTx.expense_category_name} — ${linkedTx.description}` : linkedTx.expense_category_name)
+              : (linkedTx.description || 'هزینه');
+          } else if (linkedTx.description) {
+            assignedPurpose = linkedTx.description;
+          }
+        }
+        return {
+          id: bid, date: dateFromExcelSerial(b.date) || todayGregorian(),
+          school_id: bSchoolId, school_name: bSchoolId ? schoolMap.get(bSchoolId) : undefined,
+          amount: Number(String(b.amount || 0).replace(/[^\d.-]/g, '')) || 0,
+          tracking_code: String(b.tracking_code || ''), bank_account: String(b.bank_account || ''),
+          description: String(b.description || ''), reconciled: b.matched === true || String(b.matched) === 'true' || b.reconciled === true,
+          matched_transaction_id: matchedTxId ?? linkedTx?.id,
+          direction: (b.direction || 'unknown') as BankTransaction['direction'],
+          balance: b.balance !== '' && b.balance !== undefined && b.balance !== null ? Number(b.balance) : undefined,
+          card_number: b.card_number || undefined,
+          source_card_number: b.source_card_number || undefined,
+          destination_card_number: b.destination_card_number || undefined,
+          terminal_number: b.terminal_number || undefined,
+          reference_number: b.reference_number || undefined,
+          pos_reference_code: b.pos_reference_code || undefined,
+          fee_amount: b.fee_amount !== '' && b.fee_amount !== undefined && b.fee_amount !== null ? Number(b.fee_amount) : undefined,
+          account_suffix: b.account_suffix || undefined,
+          transaction_time: b.transaction_time || undefined,
+          settlement_date: b.settlement_date || undefined,
+          assigned_student_id: assignedStudentId,
+          assigned_student_name: assignedStudentName,
+          assigned_purpose: assignedPurpose || undefined,
+        };
+      });
+    })(),
     messages: (Array.isArray(rawData.messages) ? rawData.messages : []).map((m: any) => ({
       id: String(m.id), message: String(m.message || ''), created_at: String(m.created_at || ''), author_name: String(m.author_name || ''),
     })).filter((m: SeniorMessage) => m.message),

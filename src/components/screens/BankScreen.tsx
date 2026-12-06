@@ -321,20 +321,79 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   // Stream of a bank row: pos / petty / fees / other
   const getTransactionStream = (row: BankTransaction) => classifyStream(row, terminalRegistry, pettyCashCards, selectedBankAccount);
 
-  // Stream and responsible school/manager for every bank row. A row without a registered terminal or card
-  // stays unassigned (school 0) — there is no default school.
+  // Stream, matched book transaction, and responsible school/manager for every bank row.
+  // A row without a registered terminal or card stays unassigned (school 0) until matched.
   const enrichedBankRows = useMemo(() => {
+    const txById = new Map<number, Transaction>();
+    const txByBankId = new Map<number, Transaction>();
+    const reconciledByAmount = new Map<number, Transaction[]>();
+    transactions.forEach((t) => {
+      txById.set(t.id, t);
+      if (t.bank_transaction_id) txByBankId.set(Number(t.bank_transaction_id), t);
+      if (t.reconciled) {
+        const amt = Number(t.amount || 0);
+        const list = reconciledByAmount.get(amt);
+        if (list) list.push(t);
+        else reconciledByAmount.set(amt, [t]);
+      }
+    });
+    const studentById = new Map(students.map((s) => [s.id, s]));
+
     return bankTransactions.map((row) => {
       const owner = ownerOfRow(row, terminalRegistry, pettyCashCards, selectedBankAccount);
+      let matchedTx = (row.matched_transaction_id ? txById.get(row.matched_transaction_id) : undefined) || txByBankId.get(row.id);
+      if (row.reconciled && !matchedTx && !row.assigned_purpose) {
+        const pool = reconciledByAmount.get(Number(row.amount || 0)) || [];
+        const candidates = pool.filter((t) => {
+          if (owner.schoolId && Number(t.school_id) !== owner.schoolId) return false;
+          if (row.direction === 'withdrawal' && t.kind !== 'هزینه') return false;
+          if ((row.direction === 'deposit' || row.direction === 'pos_sale') && t.kind === 'هزینه') return false;
+          return bankMatchesTxCode(row, t.tracking_code);
+        });
+        if (candidates.length === 1) matchedTx = candidates[0];
+      }
+
+      const resolvedStudentId = row.assigned_student_id || matchedTx?.student_id;
+      const resolvedStudentName =
+        row.assigned_student_name ||
+        matchedTx?.student_name ||
+        (resolvedStudentId ? studentById.get(resolvedStudentId)?.name : undefined);
+      const rawPurpose = String(row.assigned_purpose || '').trim();
+      let resolvedPurpose = rawPurpose && rawPurpose !== 'تطبیق خودکار' ? rawPurpose : '';
+      if (!resolvedPurpose && resolvedStudentName) {
+        resolvedPurpose = `شهریه دانش‌آموز: ${resolvedStudentName}`;
+      } else if (!resolvedPurpose && matchedTx) {
+        if (matchedTx.kind === 'هزینه') {
+          resolvedPurpose = matchedTx.expense_category_name
+            ? (matchedTx.description && matchedTx.description !== matchedTx.expense_category_name
+                ? `${matchedTx.expense_category_name} — ${matchedTx.description}`
+                : matchedTx.expense_category_name)
+            : (matchedTx.description || 'هزینه ثبت‌شده');
+        } else {
+          resolvedPurpose = matchedTx.description || matchedTx.kind;
+        }
+      } else if (!resolvedPurpose) {
+        resolvedPurpose = rawPurpose;
+      }
+
+      const matchedSchoolId = owner.schoolId || (row.reconciled ? Number(matchedTx?.school_id || row.school_id || 0) : 0);
+      const matchedSchoolName = matchedSchoolId
+        ? (schools.find((s) => s.id === matchedSchoolId)?.name || matchedTx?.school_name || row.school_name || '')
+        : (matchedTx?.school_name || row.school_name || '');
+
       return {
         ...row,
         stream: classifyStream(row, terminalRegistry, pettyCashCards, selectedBankAccount),
-        matchedSchoolId: owner.schoolId,
-        matchedSchoolName: owner.schoolId ? (schools.find((s) => s.id === owner.schoolId)?.name || '') : '',
+        matchedSchoolId,
+        matchedSchoolName,
         matchedManagerName: owner.managerName,
+        matchedTx,
+        resolvedStudentId,
+        resolvedStudentName,
+        resolvedPurpose: resolvedPurpose || undefined,
       };
     });
-  }, [bankTransactions, terminalRegistry, pettyCashCards, schools, selectedBankAccount]);
+  }, [bankTransactions, transactions, students, terminalRegistry, pettyCashCards, schools, selectedBankAccount]);
 
   // Role-based visibility filter
   const visibleBankRows = useMemo(() => {
@@ -392,7 +451,11 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
           b.terminal_number,
           b.card_number,
           b.source_card_number,
-          b.assigned_student_name,
+          b.resolvedStudentName,
+          b.resolvedPurpose,
+          b.matchedTx?.tracking_code,
+          b.matchedTx?.description,
+          b.matchedTx?.expense_category_name,
           b.amount,
         ]
           .filter(Boolean)
@@ -581,7 +644,11 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         matched_transaction_id: m.txId,
         assigned_student_id: hit?.student_id,
         assigned_student_name: hit?.student_name,
-        assigned_purpose: hit?.description || hit?.expense_category_name || 'تطبیق خودکار',
+        assigned_purpose: hit?.student_name
+          ? `شهریه دانش‌آموز: ${hit.student_name}`
+          : hit?.expense_category_name
+            ? `${hit.expense_category_name}${hit.description && hit.description !== hit.expense_category_name ? ` — ${hit.description}` : ''}`
+            : (hit?.description || 'تطبیق خودکار'),
         school_id: m.schoolId || row?.school_id || 0,
       });
       updateTransaction(m.txId, { reconciled: true, bank_transaction_id: m.bankId });
@@ -652,7 +719,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
           return;
         }
 
-        addTuitionPayment({
+        const createdTuition = addTuitionPayment({
           student_id: resolveSelectedStudent.id,
           amount: amt,
           date,
@@ -664,6 +731,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
         updateBankTransaction(resolveRow.id, {
           reconciled: true,
+          matched_transaction_id: createdTuition?.id,
           assigned_student_id: resolveSelectedStudent.id,
           assigned_student_name: resolveSelectedStudent.name,
           assigned_purpose: `شهریه دانش‌آموز: ${resolveSelectedStudent.name}`,
@@ -1713,9 +1781,9 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                                   {row.tracking_code && <span>پیگیری: {row.tracking_code}</span>}
                                   {row.reference_number && <span>ارجاع: {row.reference_number}</span>}
                                   {row.pos_reference_code && <span>حواله: {row.pos_reference_code}</span>}
-                                  {row.assigned_purpose && (
+                                  {row.resolvedPurpose && (
                                     <span className="font-sans text-purple-700 font-bold">
-                                      بابت: {row.assigned_purpose}
+                                      بابت: {row.resolvedPurpose}
                                     </span>
                                   )}
                                 </div>
@@ -1818,8 +1886,8 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                         {row.reference_number && <span className="text-gray-400 font-mono">ارجاع: {row.reference_number}</span>}
                       </div>
                       <div className="font-bold text-gray-800">{row.description}</div>
-                      {row.assigned_purpose && (
-                        <div className="text-purple-700 font-medium">{row.assigned_purpose}</div>
+                      {row.resolvedPurpose && (
+                        <div className="text-purple-700 font-medium">{row.resolvedPurpose}</div>
                       )}
                     </div>
 
@@ -1864,19 +1932,40 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
               <div className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden divide-y divide-gray-100">
                 {matchedRows.slice(0, visibleCount).map((row) => (
                   <div key={row.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 font-black text-[11px] flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                           متناظر با دفاتر
                         </span>
-                        <span className="font-bold text-gray-700">{row.matchedSchoolName}</span>
+                        {row.matchedSchoolName && <span className="font-bold text-gray-700">{row.matchedSchoolName}</span>}
                         <span className="text-gray-400 font-mono">📅 {jalaliFromGregorian(row.date)}</span>
                       </div>
-                      <div className="font-bold text-gray-900">{row.description}</div>
-                      {row.assigned_purpose && (
-                        <div className="text-purple-700 font-bold">بابت: {row.assigned_purpose}</div>
+                      <div className="font-bold text-gray-900">{row.description || 'تراکنش بانکی'}</div>
+                      {row.resolvedPurpose ? (
+                        <div className="text-purple-700 font-bold">
+                          بابت: {row.resolvedPurpose}
+                          {row.matchedTx?.student_grade ? ` (${row.matchedTx.student_grade})` : ''}
+                        </div>
+                      ) : (
+                        <div className="text-amber-700 font-semibold text-[11px]">
+                          متناظر در سرور ثبت شده است؛ برای نمایش نام دانش‌آموز/شرح، یک بار همگام‌سازی را اجرا کنید.
+                        </div>
                       )}
+                      <div className="text-gray-400 font-mono text-[11px] flex flex-wrap gap-x-3 gap-y-1">
+                        {row.tracking_code && <span>پیگیری بانک: {row.tracking_code}</span>}
+                        {row.reference_number && <span>ارجاع: {row.reference_number}</span>}
+                        {row.pos_reference_code && <span>حواله: {row.pos_reference_code}</span>}
+                        {row.matchedTx && (
+                          <button
+                            type="button"
+                            onClick={() => openRelatedBookTransaction(row.matchedTx!.id)}
+                            className="font-sans text-purple-600 hover:text-purple-800 underline decoration-dotted font-bold"
+                          >
+                            مشاهده سند دفتری ({row.matchedTx.kind}{row.matchedTx.tracking_code ? ` · پیگیری ${row.matchedTx.tracking_code}` : ''})
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 font-mono">

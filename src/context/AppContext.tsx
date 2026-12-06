@@ -216,7 +216,7 @@ interface AppContextType {
       issuer_name?: string;
     };
     attachment_url?: string;
-  }) => void;
+  }) => Transaction | undefined;
   addBulkDebt: (data: { student_ids: number[]; amount: number; date: string; description: string; school_id: number }) => number;
   deleteTransaction: (id: number) => void;
   updateTransaction: (id: number, data: Partial<Transaction>) => void;
@@ -1719,7 +1719,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         { ...buildChequePayload(newCheque), in_favor_school: data.cheque_data.in_favor_school },
         { type: 'cheque', id: newChequeId, extra: txTempId ? { tx_temp_id: txTempId } : undefined }
       );
-      return;
+      return undefined;
     }
 
     const initReviewStatus: 'approved' | 'pending' = isSeniorUser ? 'approved' : 'pending';
@@ -1754,6 +1754,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       'transaction',
       newTxId
     );
+    return newTx;
   };
 
   const addBulkDebt = (data: { student_ids: number[]; amount: number; date: string; description: string; school_id: number }): number => {
@@ -2242,6 +2243,15 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         bt.reconciled = true;
         bt.matched_transaction_id = matchedTx.id;
         if (!bt.school_id && matchedTx.school_id) bt.school_id = matchedTx.school_id;
+        if (matchedTx.student_id && !bt.assigned_student_id) bt.assigned_student_id = matchedTx.student_id;
+        if (matchedTx.student_name && !bt.assigned_student_name) bt.assigned_student_name = matchedTx.student_name;
+        if (!bt.assigned_purpose) {
+          bt.assigned_purpose = matchedTx.student_name
+            ? `شهریه دانش‌آموز: ${matchedTx.student_name}`
+            : matchedTx.kind === 'هزینه'
+              ? (matchedTx.expense_category_name ? `${matchedTx.expense_category_name}${matchedTx.description ? ` — ${matchedTx.description}` : ''}` : (matchedTx.description || 'هزینه'))
+              : (matchedTx.description || 'تطبیق خودکار');
+        }
         matchedTx.reconciled = true;
         matchedTx.bank_transaction_id = bt.id;
         matchedCount++;
