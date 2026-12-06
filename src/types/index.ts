@@ -198,18 +198,27 @@ export interface ActivityLog {
 
 export interface SmsLog {
   id: string;
+  kind?: 'tuition' | 'announcement';
   student_id: number;
   student_name: string;
+  school_id?: number;
   school_name?: string;
+  grade?: string;
+  recipient?: 'mother' | 'father';
   phone: string;
   amount: number;
   overdue_days: number;
   message: string;
   sent_at: string;
+  sent_by?: string;
+  sent_by_id?: number;
   status: 'sent' | 'delivered' | 'failed';
+  error?: string;
 }
 
 export interface SmsConfig {
+  sendMethod?: 'sim' | 'panel';
+  defaultRecipient?: 'all' | 'mothers' | 'fathers' | 'both';
   provider: 'kavenegar' | 'faraz' | 'mellipayamak' | 'magfa' | 'custom';
   apiKey: string;
   senderNumber: string;
@@ -281,6 +290,7 @@ export interface AnnouncementSmsLog {
   campaign: string;
   phone: string;
   student_name: string;
+  school_id?: number;
   school_name: string;
   grade: string;
   recipient: 'mother' | 'father';
@@ -288,6 +298,7 @@ export interface AnnouncementSmsLog {
   error?: string;
   sent_at: string;
   sent_by: string;
+  sent_by_id?: number;
 }
 
 export type ScreenType =

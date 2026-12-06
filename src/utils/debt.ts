@@ -50,6 +50,9 @@ export interface OverdueStudentInfo {
   overdueDays: number;
   oldestDebtDate: string; // ISO
   oldestDebtJalali: string;
+  lastPaymentDate?: string; // ISO
+  lastPaymentJalali?: string;
+  usedLastPayment: boolean;
   isOverdue30Days: boolean;
   formattedMessage: string;
 }
@@ -117,23 +120,32 @@ export const formatSmsTemplate = (
   return msg;
 };
 
+const isoUtcMs = (iso: string): number => {
+  const m = String(iso || '').trim().slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return NaN;
+  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+};
+
 export function calculateStudentOverdue(
   student: Student,
   transactions: Transaction[],
-  template?: string
+  template?: string,
+  referenceTodayIso?: string
 ): OverdueStudentInfo {
   const ledger = calculateStudentTuitionBalance(student.id, transactions);
   const studentTxs = ledger.transactions;
   const totalCredit = ledger.totalCredit;
   const balance = ledger.balance;
+  const todayIso = (referenceTodayIso || todayGregorian()).slice(0, 10);
 
   if (balance <= 0) {
     return {
       student,
       balance: 0,
       overdueDays: 0,
-      oldestDebtDate: todayGregorian(),
-      oldestDebtJalali: jalaliFromGregorian(todayGregorian()),
+      oldestDebtDate: todayIso,
+      oldestDebtJalali: jalaliFromGregorian(todayIso),
+      usedLastPayment: false,
       isOverdue30Days: false,
       formattedMessage: '',
     };
@@ -141,27 +153,40 @@ export function calculateStudentOverdue(
 
   // Find tuition debts sorted by date ascending
   const debtTxs = studentTxs
-    .filter((t) => t.kind === 'شهریه_بدهی' && (t.debit || 0) > 0)
-    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    .filter((t) => t.kind === 'شهریه_بدهی' && toTuitionAmount(t.debit ?? t.amount) > 0)
+    .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
 
-  // Determine oldest unpaid debt
+  // Determine oldest unpaid debt (fallback when no payment has been recorded yet)
   let remainingCredit = totalCredit;
-  let oldestUnpaidDate = debtTxs.length > 0 ? debtTxs[0].date : todayGregorian();
+  let oldestUnpaidDate = debtTxs.length > 0 ? String(debtTxs[0].date || todayIso).slice(0, 10) : todayIso;
 
   for (const dt of debtTxs) {
-    const debtAmount = dt.debit || dt.amount || 0;
+    const debtAmount = toTuitionAmount(dt.debit ?? dt.amount);
     if (remainingCredit >= debtAmount) {
       remainingCredit -= debtAmount;
     } else {
-      oldestUnpaidDate = dt.date;
+      oldestUnpaidDate = String(dt.date || todayIso).slice(0, 10);
       break;
     }
   }
 
-  const now = new Date();
-  const debtDateObj = new Date(oldestUnpaidDate);
-  const diffTime = Math.max(0, now.getTime() - debtDateObj.getTime());
-  const overdueDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+  // Last approved payment date: overdue days are counted from the latest payment date.
+  const paymentTxs = studentTxs
+    .filter((t) => t.kind === 'شهریه' && toTuitionAmount(t.credit ?? t.amount) > 0 && !!String(t.date || '').trim())
+    .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+
+  const lastPaymentDate = paymentTxs.length > 0
+    ? String(paymentTxs[paymentTxs.length - 1].date).slice(0, 10)
+    : undefined;
+  const usedLastPayment = !!lastPaymentDate;
+  const baseDate = lastPaymentDate || oldestUnpaidDate;
+
+  const todayMs = isoUtcMs(todayIso);
+  const baseMs = isoUtcMs(baseDate);
+  const diffDays = Number.isFinite(todayMs) && Number.isFinite(baseMs)
+    ? Math.max(0, Math.floor((todayMs - baseMs) / 86400000))
+    : 0;
+  const overdueDays = diffDays;
   const isOverdue30Days = overdueDays >= 30;
 
   const tmpl = template || DEFAULT_SMS_TEMPLATE;
@@ -173,6 +198,9 @@ export function calculateStudentOverdue(
     overdueDays,
     oldestDebtDate: oldestUnpaidDate,
     oldestDebtJalali: jalaliFromGregorian(oldestUnpaidDate),
+    lastPaymentDate,
+    lastPaymentJalali: lastPaymentDate ? jalaliFromGregorian(lastPaymentDate) : undefined,
+    usedLastPayment,
     isOverdue30Days,
     formattedMessage,
   };

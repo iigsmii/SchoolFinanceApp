@@ -12,12 +12,14 @@ import {
   ScreenType,
   SmsLog,
   SmsConfig,
+  AnnouncementSmsLog,
   StaffMember,
   StaffWorkLog,
   PayrollPayment,
   BankAccount,
   ManagerFeedback,
 } from '../types';
+import { normalizeSmsPhone } from '../services/nativeSms';
 import {
   INITIAL_SCHOOLS,
   INITIAL_USERS,
@@ -130,15 +132,32 @@ interface AppContextType {
   updateFeedbackStatus: (id: string, status: ManagerFeedback['status'], reply?: string) => void;
   deleteFeedback: (id: string) => void;
   smsLogs: SmsLog[];
+  announcementSmsLogs: AnnouncementSmsLog[];
   smsConfig: SmsConfig;
   setSmsConfig: (cfg: Partial<SmsConfig>) => void;
   autoSmsEnabled: boolean;
   setAutoSmsEnabled: (enabled: boolean) => void;
   smsTemplate: string;
   setSmsTemplate: (t: string) => void;
-  sendSmsReminder: (studentId: number, customMessage?: string) => { success: boolean; message: string; log: SmsLog };
+  recordSmsLog: (entry: {
+    kind?: 'tuition' | 'announcement';
+    student_id?: number;
+    student_name: string;
+    school_id?: number;
+    school_name?: string;
+    grade?: string;
+    recipient?: 'mother' | 'father';
+    phone: string;
+    amount?: number;
+    overdue_days?: number;
+    message: string;
+    status: 'sent' | 'accepted' | 'delivered' | 'failed';
+    error?: string;
+  }) => SmsLog;
+  sendSmsReminder: (studentId: number, customMessage?: string, targetPhone?: string, recipient?: 'mother' | 'father') => { success: boolean; message: string; log: SmsLog };
   sendBatchSmsReminders: (studentIds?: number[]) => { sentCount: number; failedCount: number };
-  clearSmsLogs: () => void;
+  clearSmsLogs: (kind?: 'tuition' | 'announcement') => void;
+  clearAnnouncementSmsLogs: () => void;
 
   // Google Sheets & Cloud Connection
   googleUser: any;
@@ -309,6 +328,8 @@ const THEME_ACCENTS = [
 ];
 
 export const DEFAULT_SMS_CONFIG: SmsConfig = {
+  sendMethod: 'sim',
+  defaultRecipient: 'all',
   provider: 'kavenegar',
   apiKey: '',
   senderNumber: '10008585',
@@ -328,7 +349,7 @@ const AppContext = createContext<AppContextType | null>(null);
 // localStorage copy. AppProvider renders only after they were read, so state starts from stored data.
 const DATA_TABLES = [
   'students', 'schools', 'transactions', 'cheques', 'bank_txs', 'bank_accounts', 'categories', 'users',
-  'staff_members', 'staff_work_logs', 'payroll_payments', 'senior_msgs', 'manager_feedbacks', 'sms_logs', 'activity_logs',
+  'staff_members', 'staff_work_logs', 'payroll_payments', 'senior_msgs', 'manager_feedbacks', 'sms_logs', 'announcement_sms_logs', 'activity_logs',
 ];
 const BIG_KEYS = new Set<string>([...DATA_TABLES, ...DATA_TABLES.map((t) => `synced_ids_${t}`)]);
 const bigCache = new Map<string, any>();
@@ -456,6 +477,7 @@ const ACTION_LABELS: Record<string, string> = {
   bank_upload: 'ورود صورتحساب بانک', bank_reconcile: 'تطبیق بانکی', bank_annotation: 'تخصیص تراکنش بانکی', bank_match: 'تطبیق دستی بانک',
   manager_add: 'ثبت مدیر', manager_update: 'ویرایش مدیر', manager_delete: 'حذف مدیر', school_add: 'ثبت مدرسه', school_update: 'ویرایش مدرسه', school_delete: 'حذف مدرسه',
   category_add: 'ثبت سرفصل هزینه', category_update: 'ویرایش سرفصل هزینه', message_add: 'ارسال پیام', message_delete: 'حذف پیام',
+  sms_log_add: 'ثبت سابقه پیامک', sms_logs_clear: 'پاک‌سازی سابقه پیامک‌ها',
 };
 
 /**
@@ -590,9 +612,25 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>(() => loadFromStorage('activity_logs', INITIAL_ACTIVITY_LOGS));
   const [feedbacks, setFeedbacks] = useState<ManagerFeedback[]>(() => loadFromStorage('manager_feedbacks', INITIAL_FEEDBACKS));
   const [smsLogs, setSmsLogs] = useState<SmsLog[]>(() => loadFromStorage('sms_logs', INITIAL_SMS_LOGS));
+  const [announcementSmsLogs, setAnnouncementSmsLogs] = useState<AnnouncementSmsLog[]>(() => {
+    const stored = loadFromStorage<AnnouncementSmsLog[]>('announcement_sms_logs', []);
+    try {
+      const legacyRaw = localStorage.getItem('school_finance_announcement_sms_logs');
+      const legacy: AnnouncementSmsLog[] = legacyRaw ? JSON.parse(legacyRaw) : [];
+      if (Array.isArray(legacy) && legacy.length > 0) {
+        const seen = new Set(stored.map((x) => String(x.id)));
+        const extra = legacy.filter((x) => x?.id && !seen.has(String(x.id)));
+        return [...extra, ...stored].slice(0, 1500);
+      }
+    } catch { /* ignore */ }
+    return stored;
+  });
   const [autoSmsEnabled, setAutoSmsEnabledState] = useState<boolean>(() => loadFromStorage('auto_sms_enabled', true));
   const [smsTemplate, setSmsTemplateState] = useState<string>(() => loadFromStorage('sms_template', DEFAULT_SMS_TEMPLATE));
-  const [smsConfig, setSmsConfigState] = useState<SmsConfig>(() => loadFromStorage('sms_config', DEFAULT_SMS_CONFIG));
+  const [smsConfig, setSmsConfigState] = useState<SmsConfig>(() => ({
+    ...DEFAULT_SMS_CONFIG,
+    ...loadFromStorage<Partial<SmsConfig>>('sms_config', {}),
+  }));
 
   // Staff, Teachers & Payroll State
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>(() => loadFromStorage('staff_members', INITIAL_STAFF));
@@ -642,6 +680,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   useEffect(() => saveToStorage('activity_logs', activityLogs), [activityLogs]);
   useEffect(() => saveToStorage('manager_feedbacks', stripInlineImages(feedbacks)), [feedbacks]);
   useEffect(() => saveToStorage('sms_logs', smsLogs), [smsLogs]);
+  useEffect(() => saveToStorage('announcement_sms_logs', announcementSmsLogs), [announcementSmsLogs]);
   useEffect(() => saveToStorage('auto_sms_enabled', autoSmsEnabled), [autoSmsEnabled]);
   useEffect(() => saveToStorage('sms_template', smsTemplate), [smsTemplate]);
   useEffect(() => saveToStorage('sms_config', smsConfig), [smsConfig]);
@@ -893,6 +932,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     student: 'students', tuition: 'transactions', expense: 'transactions', petty_income: 'transactions', tx: 'transactions',
     cheque: 'cheques', category: 'categories', manager: 'users', school: 'schools', bank_account: 'bank_accounts',
     message: 'senior_msgs', staff: 'staff_members', worklog: 'staff_work_logs', payroll: 'payroll_payments', bank: 'bank_txs',
+    sms_log: 'sms_logs', announcement_sms_log: 'announcement_sms_logs',
   };
   // bank:match carries the matched transaction's id (the bank row is protected explicitly), so it maps to nothing here.
   const tableOf = (type: string): string | undefined => (type === 'bank:match' ? undefined : ENTITY_TABLE[type.split(':')[0]]);
@@ -904,6 +944,10 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     if (action === 'bank_reconcile') {
       wholeTableJournal.current.set('bank_txs', Date.now());
       wholeTableJournal.current.set('transactions', Date.now());
+    }
+    if (action === 'sms_logs_clear') {
+      wholeTableJournal.current.set('sms_logs', Date.now());
+      wholeTableJournal.current.set('announcement_sms_logs', Date.now());
     }
     if (!entity || entity.id == null) return;
     touchLocal(tableOf(entity.type), entity.id, /_delete$/.test(action));
@@ -926,7 +970,10 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const tableProtected = (table: string): boolean => {
     const at = wholeTableJournal.current.get(table);
     if (at && Date.now() - at < LOCAL_GRACE_MS) return true;
-    return outboxSnapshot().some((e) => e.action === 'bank_reconcile' && (table === 'bank_txs' || table === 'transactions'));
+    return outboxSnapshot().some((e) =>
+      (e.action === 'bank_reconcile' && (table === 'bank_txs' || table === 'transactions'))
+      || (e.action === 'sms_logs_clear' && (table === 'sms_logs' || table === 'announcement_sms_logs'))
+    );
   };
 
   const onOutboxSuccess = async (entry: OutboxEntry, res: any) => {
@@ -1117,6 +1164,10 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     if (!anyFailed('staffWorkLogs')) put('staff_work_logs', res.staffWorkLogs, setStaffWorkLogs);
     if (!anyFailed('payroll')) put('payroll_payments', res.payroll, setPayrollPayments);
     if (!anyFailed('bankAccounts')) put('bank_accounts', res.bankAccounts, setBankAccounts);
+    if (!anyFailed('smsLogs')) {
+      put('sms_logs', res.smsLogs, setSmsLogs, { allowEmpty: true });
+      put('announcement_sms_logs', res.announcementSmsLogs, setAnnouncementSmsLogs, { allowEmpty: true });
+    }
     // تازه‌سازی سبک (فقط بانک): آمار و زمان آخرین همگام‌سازی کامل را تغییر نمی‌دهد.
     if (applyOpts.light) return;
     if (res.stats) {
@@ -1899,7 +1950,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       bank_transaction_id: data.bank_transaction_id,
       comment: data.comment,
       description: data.comment || `هزینه ${cat?.name || 'مدرسه'}`,
-      reconciled: true,
+      reconciled: Boolean(data.bank_transaction_id) || ['پول نقد', 'نقدی', 'cash', 'personal', 'own'].includes(String(data.payment_source || '').trim().toLowerCase()),
       review_status: initReviewStatus,
       registered_by: currentUser?.id,
       attachment_url: data.attachment_url,
@@ -2483,7 +2534,92 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const getStudentBalance = (studentId: number) =>
     calculateStudentTuitionBalance(studentId, transactions);
 
-  const sendSmsReminder = (studentId: number, customMessage?: string) => {
+  const recordSmsLog: AppContextType['recordSmsLog'] = (entry) => {
+    const kind: 'tuition' | 'announcement' = entry.kind === 'announcement' ? 'announcement' : 'tuition';
+    const id = `sms_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    const sentAt = new Date().toISOString();
+    const school = schools.find((sc) => Number(sc.id) === Number(entry.school_id));
+    const schoolId = entry.school_id ?? currentUser?.school_id;
+    const schoolName = entry.school_name || school?.name || currentUser?.school_name || '';
+    const phone = normalizeSmsPhone(entry.phone) || String(entry.phone || '').trim();
+    const normalizedStatus: SmsLog['status'] =
+      entry.status === 'failed' ? 'failed' : entry.status === 'delivered' ? 'delivered' : 'sent';
+
+    if (kind === 'announcement') {
+      const annLog: AnnouncementSmsLog = {
+        id,
+        campaign: entry.message,
+        phone,
+        student_name: entry.student_name,
+        school_id: schoolId,
+        school_name: schoolName,
+        grade: entry.grade || '',
+        recipient: entry.recipient === 'father' ? 'father' : 'mother',
+        status: entry.status === 'failed' ? 'failed' : 'accepted',
+        error: entry.error,
+        sent_at: sentAt,
+        sent_by: currentUser?.name || '',
+        sent_by_id: currentUser?.id,
+      };
+      setAnnouncementSmsLogs((prev) => [annLog, ...prev].slice(0, 1500));
+    }
+
+    const smsEntry: SmsLog = {
+      id,
+      kind,
+      student_id: Number(entry.student_id || 0),
+      student_name: entry.student_name,
+      school_id: schoolId,
+      school_name: schoolName,
+      grade: entry.grade,
+      recipient: entry.recipient,
+      phone,
+      amount: Number(entry.amount || 0),
+      overdue_days: Number(entry.overdue_days || 0),
+      message: entry.message,
+      sent_at: sentAt,
+      sent_by: currentUser?.name || '',
+      sent_by_id: currentUser?.id,
+      status: normalizedStatus,
+      error: entry.error,
+    };
+
+    if (kind === 'tuition') {
+      setSmsLogs((prev) => [smsEntry, ...prev].slice(0, 2000));
+    }
+
+    void queue(
+      'sms_log_add',
+      {
+        id,
+        kind,
+        student_id: smsEntry.student_id || '',
+        student_name: smsEntry.student_name,
+        school_id: schoolId ?? '',
+        school_name: schoolName,
+        grade: smsEntry.grade || '',
+        recipient: smsEntry.recipient || '',
+        phone,
+        amount: smsEntry.amount,
+        overdue_days: smsEntry.overdue_days,
+        message: smsEntry.message,
+        status: kind === 'announcement' ? (entry.status === 'failed' ? 'failed' : 'accepted') : normalizedStatus,
+        error: smsEntry.error || '',
+        sent_at: sentAt,
+        sent_by: smsEntry.sent_by || '',
+      },
+      { type: kind === 'announcement' ? 'announcement_sms_log' : 'sms_log', id }
+    );
+
+    return smsEntry;
+  };
+
+  const sendSmsReminder = (
+    studentId: number,
+    customMessage?: string,
+    targetPhone?: string,
+    recipient?: 'mother' | 'father'
+  ) => {
     const student = students.find((s) => s.id === studentId);
     if (!student) {
       return {
@@ -2508,26 +2644,33 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const finalMsg =
       customMessage ||
       formatSmsTemplate(smsConfig.smsTemplate || smsTemplate, student, debt, overdue.overdueDays);
+    const resolvedPhone = normalizeSmsPhone(targetPhone || student.mother_phone || student.father_phone || student.phone);
+    const resolvedRecipient: 'mother' | 'father' | undefined = recipient
+      || (resolvedPhone && resolvedPhone === normalizeSmsPhone(student.mother_phone) ? 'mother'
+        : resolvedPhone ? 'father' : undefined);
+    const valid = /^0\d{10}$/.test(resolvedPhone);
 
-    const newLog: SmsLog = {
-      id: 'sms_' + Date.now() + Math.random().toString(36).substring(2, 5),
+    const newLog = recordSmsLog({
+      kind: 'tuition',
       student_id: student.id,
       student_name: student.name,
+      school_id: student.school_id,
       school_name: student.school_name,
-      phone: student.phone,
+      grade: student.grade,
+      recipient: resolvedRecipient,
+      phone: resolvedPhone || student.phone || '',
       amount: debt,
       overdue_days: overdue.overdueDays,
       message: finalMsg,
-      sent_at: jalaliFromGregorian(new Date().toISOString()) + ' ' + new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }),
-      status: student.phone && /^0\d{10}$/.test(student.phone) ? 'sent' : 'failed',
-    };
+      status: valid ? 'sent' : 'failed',
+      error: valid ? undefined : 'شماره تماس دانش‌آموز نامعتبر است.',
+    });
 
-    setSmsLogs((prev) => [newLog, ...prev]);
-    logActivity('ارسال پیامک یادآوری بدهی', `ارسال به ${student.name} (${student.phone})`, 'student', student.id);
+    logActivity('ارسال پیامک یادآوری بدهی', `ثبت پیامک برای ${student.name} (${resolvedPhone || student.phone})`, 'student', student.id);
 
     return {
-      success: newLog.status === 'sent',
-      message: newLog.status === 'sent' ? `پیامک یادآوری با موفقیت برای شماره ${student.phone} ارسال شد.` : 'شماره تماس دانش‌آموز نامعتبر است.',
+      success: valid,
+      message: valid ? `پیامک یادآوری برای شماره ${resolvedPhone} ثبت شد.` : 'شماره تماس دانش‌آموز نامعتبر است.',
       log: newLog,
     };
   };
@@ -2544,9 +2687,18 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     return { sentCount, failedCount };
   };
 
-  const clearSmsLogs = () => {
-    setSmsLogs([]);
+  const clearSmsLogs = (kind?: 'tuition' | 'announcement') => {
+    if (!kind || kind === 'tuition') setSmsLogs([]);
+    if (!kind || kind === 'announcement') {
+      setAnnouncementSmsLogs([]);
+      try { localStorage.removeItem('school_finance_announcement_sms_logs'); } catch { /* ignore */ }
+    }
+    if (currentUser?.role === 'senior' || currentUser?.role === 'admin') {
+      void queue('sms_logs_clear', kind ? { kind } : {});
+    }
   };
+
+  const clearAnnouncementSmsLogs = () => clearSmsLogs('announcement');
 
   // Staff & Teachers operations
   const addStaffMember = (staffData: Omit<StaffMember, 'id'>): StaffMember => {
@@ -2822,15 +2974,18 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         updateFeedbackStatus,
         deleteFeedback,
         smsLogs,
+        announcementSmsLogs,
         smsConfig,
         setSmsConfig,
         autoSmsEnabled,
         setAutoSmsEnabled,
         smsTemplate,
         setSmsTemplate,
+        recordSmsLog,
         sendSmsReminder,
         sendBatchSmsReminders,
         clearSmsLogs,
+        clearAnnouncementSmsLogs,
         googleUser,
         googleAccessToken,
         isConnectedToGoogleSheets,

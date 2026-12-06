@@ -24,10 +24,21 @@ import {
   Pencil,
   Lock,
   Info,
+  Landmark,
 } from 'lucide-react';
 import { Transaction } from '../../types';
 import { AttachmentImg } from '../AttachmentImg';
 import { openAttachment } from '../../services/attachments';
+
+const NON_BANK_SOURCES = new Set(['پول نقد', 'نقدی', 'تخفیف / بورسیه', 'cash', 'personal', 'own']);
+const isBankEligibleTx = (t: Transaction): boolean => {
+  if (!['شهریه', 'هزینه', 'دریافت متفرقه'].includes(String(t.kind || ''))) return false;
+  const st = t.review_status || 'approved';
+  if (st === 'rejected' || st === 'delete_pending') return false;
+  const pm = String(t.payment_method || '').trim().toLowerCase();
+  const ps = String(t.payment_source || '').trim().toLowerCase();
+  return !NON_BANK_SOURCES.has(pm) && !NON_BANK_SOURCES.has(ps);
+};
 
 export const TransactionsScreen: React.FC = () => {
   const {
@@ -49,7 +60,7 @@ export const TransactionsScreen: React.FC = () => {
   const [focusTransactionId, setFocusTransactionId] = useState<number | null>(initialTransactionId && Number.isFinite(initialTransactionId) ? initialTransactionId : null);
 
   const [filterKind, setFilterKind] = useState<'all' | 'debt' | 'payment' | 'expense'>('all');
-  const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'delete_pending'>(() => (initialTransactionHint === 'rejected' ? 'rejected' : 'all'));
+  const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'delete_pending' | 'bank_reconciled' | 'bank_pending'>(() => (initialTransactionHint === 'rejected' ? 'rejected' : 'all'));
   const [searchQuery, setSearchQuery] = useState('');
   const deferredQuery = useDeferredValue(searchQuery);
   const [filterAccount, setFilterAccount] = useState('all');
@@ -86,14 +97,20 @@ export const TransactionsScreen: React.FC = () => {
     let approved = 0;
     let rejected = 0;
     let deletePending = 0;
+    let bankReconciled = 0;
+    let bankPending = 0;
     scopedTxs.forEach((t) => {
       const st = t.review_status || 'approved';
       if (st === 'pending') pending++;
       else if (st === 'approved') approved++;
       else if (st === 'rejected') rejected++;
       else if (st === 'delete_pending') deletePending++;
+      if (isBankEligibleTx(t)) {
+        if (t.reconciled) bankReconciled++;
+        else bankPending++;
+      }
     });
-    return { pending, approved, rejected, deletePending, total: scopedTxs.length };
+    return { pending, approved, rejected, deletePending, bankReconciled, bankPending, total: scopedTxs.length };
   }, [scopedTxs]);
 
   const linkedAccounts = useMemo(() => {
@@ -111,7 +128,13 @@ export const TransactionsScreen: React.FC = () => {
       if (filterKind === 'expense' && t.kind !== 'هزینه') return false;
 
       const st = t.review_status || 'approved';
-      if (filterStatus !== 'all' && st !== filterStatus) return false;
+      if (filterStatus === 'bank_reconciled') {
+        if (!(isBankEligibleTx(t) && Boolean(t.reconciled))) return false;
+      } else if (filterStatus === 'bank_pending') {
+        if (!(isBankEligibleTx(t) && !t.reconciled)) return false;
+      } else if (filterStatus !== 'all' && st !== filterStatus) {
+        return false;
+      }
 
       if (deferredQuery.trim()) {
         const combined = [
@@ -230,7 +253,7 @@ export const TransactionsScreen: React.FC = () => {
           <div className="flex items-center justify-between pb-2 border-b border-gray-100">
             <span className="text-xs font-bold text-[#341648] flex items-center gap-1.5">
               <Filter className="w-4 h-4 text-purple-700" />
-              وضعیت تأیید مدیریت ارشد:
+              وضعیت تراکنش و تطبیق با بانک:
             </span>
             {isSenior && counts.pending + counts.deletePending > 0 && (
               <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 animate-pulse">
@@ -239,12 +262,14 @@ export const TransactionsScreen: React.FC = () => {
             )}
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             {[
               { id: 'all', label: 'همه تراکنش‌ها', count: counts.total, color: 'gray' },
               { id: 'pending', label: 'در انتظار تأیید', count: counts.pending, color: 'amber' },
               { id: 'approved', label: 'تأیید شده (سبز)', count: counts.approved, color: 'emerald' },
               { id: 'rejected', label: 'رد شده (قرمز)', count: counts.rejected, color: 'rose' },
+              { id: 'bank_reconciled', label: 'تطبیق یافته با بانک', count: counts.bankReconciled, color: 'teal' },
+              { id: 'bank_pending', label: 'در انتظار تطبیق', count: counts.bankPending, color: 'indigo' },
               ...(counts.deletePending > 0 ? [{ id: 'delete_pending', label: 'درخواست حذف', count: counts.deletePending, color: 'orange' }] : []),
             ].map((st) => {
               const active = filterStatus === st.id;
@@ -261,6 +286,10 @@ export const TransactionsScreen: React.FC = () => {
                         ? 'bg-rose-600 text-white shadow-xs'
                         : st.id === 'pending'
                         ? 'bg-amber-500 text-white shadow-xs'
+                        : st.id === 'bank_reconciled'
+                        ? 'bg-teal-600 text-white shadow-xs'
+                        : st.id === 'bank_pending'
+                        ? 'bg-indigo-600 text-white shadow-xs'
                         : st.id === 'delete_pending'
                         ? 'bg-orange-600 text-white shadow-xs'
                         : 'bg-[#341648] text-white shadow-xs'
@@ -397,8 +426,21 @@ export const TransactionsScreen: React.FC = () => {
                         </h4>
                       </div>
 
-                      {/* Approval Status Badge */}
-                      <div>
+                      {/* Approval & Bank Reconciliation Status Badges */}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {isBankEligibleTx(t) && (
+                          t.reconciled ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-bold bg-teal-50 text-teal-800 border border-teal-200 shadow-2xs">
+                              <Landmark className="w-3 h-3 text-teal-700" />
+                              تطبیق یافته با بانک
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 shadow-2xs">
+                              <Clock className="w-3 h-3 text-indigo-600" />
+                              در انتظار تطبیق
+                            </span>
+                          )
+                        )}
                         {isApproved && (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-2xs">
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />

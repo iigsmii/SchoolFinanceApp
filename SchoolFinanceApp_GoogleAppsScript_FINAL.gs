@@ -19,7 +19,7 @@ const CFG = {
   SHEETS: [
     'Managers','Schools','Students','Tuition','Expenses','Transactions',
     'Bank','BankDetails','ExpenseCategories','Messages','Attachments','ParsianAccounts','Settings','ActivityLogs','Cheques','Requests','Staff',
-    'StaffWorkLogs','PayrollPayments','BankAccounts','ClaimSettlements'
+    'StaffWorkLogs','PayrollPayments','BankAccounts','ClaimSettlements','SmsLogs'
   ]
 };
 
@@ -46,6 +46,7 @@ const HEADERS = {
   ParsianAccounts: ['id','account_name','account_code','school_id','category','active'],
   Settings: ['key','value','updated_at'],
   ActivityLogs: ['id','date','user_id','username','user_name','role','school_id','action','entity_type','entity_id','description','details'],
+  SmsLogs: ['id','kind','student_id','student_name','school_id','school_name','grade','recipient','phone','amount','overdue_days','message','status','error','sent_at','sent_by','sent_by_id','created_at'],
   Cheques: ['id','date','student_id','school_id','amount','sayad_id','due_date','description','created_by','created_at','payment_method','received_confirmed','in_favor_confirmed','status','approved_at','approved_by','bank_reconciled','bank_status','bank_date','image_url','bank_name','cheque_type','cheque_number','issuer_name','cheque_purpose','collection_status','on_account_date','on_account_by','deposit_bank_account_id','cleared_date','cleared_by','tuition_id','transaction_id','return_date','returned_by','return_reason','return_reversed']
 };
 
@@ -201,14 +202,15 @@ function doGet(e) {
     if(action==='my_claim') return json_(myClaim_(b));
     if(action==='app_version') return json_(appVersion_(b));
     if(action==='activity_logs')return json_(activityLogs_(b));
-    return json_({success:true,service:'SchoolFinanceApp Google Backend',version:'2.25.7',time:now_()});
+    if(action==='sms_logs') return json_(smsLogs_(b));
+    return json_({success:true,service:'SchoolFinanceApp Google Backend',version:'2.25.8',time:now_()});
   } catch(err) { return json_({success:false,error:String(err.message||err)}); }
 }
 
 function ensureStructure_() {
   const cache=CacheService.getScriptCache();
   const ss = SpreadsheetApp.openById(CFG.SPREADSHEET_ID);
-  if(cache.get('structure_ready_v221')==='1' && ss.getSheetByName('Requests')) return;
+  if(cache.get('structure_ready_v226')==='1' && ss.getSheetByName('Requests') && ss.getSheetByName('SmsLogs')) return;
   CFG.SHEETS.forEach(name => {
     let sh = ss.getSheetByName(name);
     if (!sh) sh = ss.insertSheet(name);
@@ -220,7 +222,7 @@ function ensureStructure_() {
     }
     sh.setFrozenRows(1);
   });
-  cache.put('structure_ready_v221','1',300);
+  cache.put('structure_ready_v226','1',300);
 }
 
 let writeLockHeld_=false;
@@ -241,7 +243,7 @@ function doPost(e) {
     if (action === 'sync' || action === 'all') return json_(syncPayload_(body));
 
     // POST carries tokens in its body, but read-only actions do not need a write lock.
-    const reads={alerts_register:alertsRegister_,alerts_unregister:alertsUnregister_,alerts_summary:alertsSummary_,sync_stamp:syncStamp_,claim_settlements:claimSettlements_,cheques_all:chequesAll_,staff_worklogs:staffWorkLogs_,payroll:payroll_,bank_accounts:bankAccounts_,schools:schools_,staff:staff_,students:students_,tuition:tuition_,expenses:expenses_,transactions:transactions_,bank:bank_,bank_review:bankReview_,bank_rules_get:bankRulesGet_,bank_todo:bankTodo_,my_petty_cash_cards:myPettyCashCards_,categories:categories_,messages:messages_,managers:managers_,cheques:cheques_,cheque_list:chequeList_,cheque_alerts:chequeAlerts_,summary:summary_,my_claim:myClaim_,app_version:appVersion_,activity_logs:activityLogs_,parsian_export:parsianExport_,parsian_school_map:parsianSchoolMap_,parsian_student_accounts:parsianStudentAccounts_,attachment_read:attachmentRead_};
+    const reads={alerts_register:alertsRegister_,alerts_unregister:alertsUnregister_,alerts_summary:alertsSummary_,sync_stamp:syncStamp_,claim_settlements:claimSettlements_,cheques_all:chequesAll_,staff_worklogs:staffWorkLogs_,payroll:payroll_,bank_accounts:bankAccounts_,schools:schools_,staff:staff_,students:students_,tuition:tuition_,expenses:expenses_,transactions:transactions_,bank:bank_,bank_review:bankReview_,bank_rules_get:bankRulesGet_,bank_todo:bankTodo_,my_petty_cash_cards:myPettyCashCards_,categories:categories_,messages:messages_,managers:managers_,cheques:cheques_,cheque_list:chequeList_,cheque_alerts:chequeAlerts_,summary:summary_,my_claim:myClaim_,app_version:appVersion_,activity_logs:activityLogs_,sms_logs:smsLogs_,parsian_export:parsianExport_,parsian_school_map:parsianSchoolMap_,parsian_student_accounts:parsianStudentAccounts_,attachment_read:attachmentRead_};
     if(reads[action])return json_(reads[action](body));
     lock.waitLock(30000);locked=true;writeLockHeld_=true;
     ensureStructure_();
@@ -346,6 +348,9 @@ function doPost(e) {
       case 'parsian_student_accounts': result=parsianStudentAccounts_(body); break;
       case 'parsian_allocate': result=parsianAllocate_(body); break;
       case 'activity_logs': result=activityLogs_(body); break;
+      case 'sms_logs': result=smsLogs_(body); break;
+      case 'sms_log_add': result=smsLogAdd_(body); break;
+      case 'sms_logs_clear': result=smsLogsClear_(body); break;
       case 'summary': result=summary_(body); break;
       case 'my_claim': result=myClaim_(body); break;
       case 'app_version': result=appVersion_(body); break;
@@ -1548,7 +1553,7 @@ function outboxBatch_(b) {
   outboxBatchAuth_={token:String(b.token||b.authToken||''),user:batchUser};
   const items=Array.isArray(b.items)?b.items:[];
   if(!items.length || items.length>100) throw new Error('تعداد موارد دسته باید بین ۱ تا ۱۰۰ باشد.');
-  const allowed=['tuition_add','tuition_update','tuition_delete','expense_add','expense_update','expense_delete','finance_transaction','transaction_delete','transaction_delete_request','transaction_delete_review','transaction_update','transaction_review'];
+  const allowed=['tuition_add','tuition_update','tuition_delete','expense_add','expense_update','expense_delete','finance_transaction','transaction_delete','transaction_delete_request','transaction_delete_review','transaction_update','transaction_review','sms_log_add'];
   const results=[];
   const startedAt=Date.now();
   // Read the Requests ledger once per batch instead of rereading the whole sheet for every item.
@@ -1611,6 +1616,7 @@ function outboxBatch_(b) {
         else if(action==='transaction_delete_review') result=transactionDeleteReview_(item);
         else if(action==='transaction_update') result=transactionUpdate_(item);
         else if(action==='transaction_review') result=transactionReview_(item);
+        else if(action==='sms_log_add') result=smsLogAdd_(item);
         else result=financeTransactionAdd_(item);
         if(result && result.success) {
           try { auditAfterAction_(action,item,result); } catch(_) {}
@@ -2660,7 +2666,8 @@ function syncPayload_(b){
       staffWorkLogs:(staffWorkLogs_(b)||{}).data||[],
       payroll:(payroll_(b)||{}).data||[],
       bankAccounts:isSenior_(u)?((bankAccounts_(b)||{}).data||[]):[],
-      activityLogs:isSenior_(u)?((activityLogs_(Object.assign({},b,{all:true}))||{}).data||[]):[]
+      activityLogs:isSenior_(u)?((activityLogs_(Object.assign({},b,{all:true}))||{}).data||[]):[],
+      smsLogs:(smsLogs_(b)||{}).data||[]
     };
   } finally {
     syncRowsCacheEnabled_ = false;
@@ -3260,6 +3267,57 @@ function activityLogs_(b){
   else if(!String(b.all||'').toLowerCase().match(/^(1|true|yes)$/)) data=data.filter(x=>String(x.user_id)===String(u.id));
   if(b.user_id) data=data.filter(x=>String(x.user_id)===String(b.user_id));
   return {success:true,data:data.slice(0,500)};
+}
+
+function smsLogs_(b){
+  const u=auth_(b);
+  let data=rows_('SmsLogs').map(x=>x.obj).reverse();
+  if(!isSenior_(u)) data=data.filter(x=>userCanAccessSchool_(u,x.school_id)||String(x.sent_by_id||'')===String(u.id));
+  return {success:true,data:data.slice(0,2000)};
+}
+
+function smsLogAdd_(b){
+  const u=auth_(b);
+  const id=String(b.id||'').trim()||('sms_'+Utilities.getUuid());
+  const existing=rows_('SmsLogs').find(x=>String(x.obj.id)===id);
+  if(existing) return {success:true,id:id,duplicate:true};
+  const kind=String(b.kind||'tuition')==='announcement'?'announcement':'tuition';
+  const studentId=String(b.student_id||'').trim();
+  const schoolId=String(b.school_id||(userSchoolIds_(u).length===1?userSchoolIds_(u)[0]:(u.school_id||''))).trim();
+  if(!isSenior_(u) && schoolId && !userCanAccessSchool_(u,schoolId)) throw new Error('دسترسی به مدرسه مجاز نیست.');
+  let schoolName=String(b.school_name||'').trim();
+  if(!schoolName && schoolId){
+    const sc=findRow_('Schools',schoolId);
+    if(sc) schoolName=String(sc.obj.name||'');
+  }
+  const phone=String(b.phone||'').trim();
+  const msg=String(b.message||'').slice(0,1000);
+  const status=String(b.status||'sent').trim();
+  const err=String(b.error||'').slice(0,300);
+  const sentAt=String(b.sent_at||now_()).trim();
+  const sentBy=String(b.sent_by||u.name||u.username||'').trim();
+  appendByHeaders_('SmsLogs',[
+    id,kind,studentId,String(b.student_name||''),schoolId,schoolName,String(b.grade||''),
+    String(b.recipient||''),phone,Number(b.amount||0),Number(b.overdue_days||0),
+    msg,status,err,sentAt,sentBy,String(u.id),now_()
+  ]);
+  return {success:true,id:id};
+}
+
+function smsLogsClear_(b){
+  auth_(b,['senior','admin']);
+  const sh=sheet_('SmsLogs');
+  const kind=String(b.kind||'').trim();
+  const cols=HEADERS.SmsLogs.length;
+  if(!kind){
+    const last=sh.getLastRow();
+    if(last>1) sh.getRange(2,1,last-1,cols).clearContent();
+    return {success:true};
+  }
+  rows_('SmsLogs').forEach(x=>{
+    if(String(x.obj.kind||'tuition')===kind) sh.getRange(x.row,1,1,cols).clearContent();
+  });
+  return {success:true};
 }
 
 function saveSetting_(key,value){

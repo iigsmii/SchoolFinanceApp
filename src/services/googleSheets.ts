@@ -12,6 +12,8 @@ import {
   BankAccount,
   SeniorMessage,
   ClaimSettlement,
+  SmsLog,
+  AnnouncementSmsLog,
 } from '../types';
 import { buildParsianCode } from '../utils/parsian';
 import { jalaliFromGregorian, todayGregorian } from '../utils/jalali';
@@ -36,6 +38,8 @@ export interface SheetLoadResult {
   payroll?: PayrollPayment[];
   bankAccounts?: BankAccount[];
   activityLogs?: any[];
+  smsLogs?: SmsLog[];
+  announcementSmsLogs?: AnnouncementSmsLog[];
   stats: {
     studentsCount: number;
     transactionsCount: number;
@@ -852,6 +856,7 @@ export const loadDataFromAppsScript = async (
     { key: 'staffWorkLogs', action: 'staff_worklogs', label: 'کارکرد پرسنل' },
     { key: 'payroll', action: 'payroll', label: 'حقوق' },
     { key: 'bank', action: 'bank', label: 'بانک' },
+    { key: 'smsLogs', action: 'sms_logs', label: 'سابقه پیامک‌ها' },
     { key: 'managers', action: 'managers', label: 'مدیران', seniorOnly: true },
     { key: 'bankAccounts', action: 'bank_accounts', label: 'حساب‌های بانکی', seniorOnly: true },
   ];
@@ -1268,6 +1273,50 @@ export const loadDataFromAppsScript = async (
       notes: a.notes || undefined, created_at: a.created_at || undefined,
     })),
     activityLogs: Array.isArray(rawData.activityLogs) ? rawData.activityLogs : undefined,
+    smsLogs: Array.isArray(rawData.smsLogs)
+      ? rawData.smsLogs
+          .filter((r: any) => String(r.kind || 'tuition') !== 'announcement')
+          .map((r: any): SmsLog => ({
+            id: String(r.id || ''),
+            kind: 'tuition',
+            student_id: Number(r.student_id) || 0,
+            student_name: String(r.student_name || 'دانش‌آموز'),
+            school_id: Number(r.school_id) || undefined,
+            school_name: String(r.school_name || '') || (Number(r.school_id) ? schoolMap.get(Number(r.school_id)) : undefined),
+            grade: r.grade ? String(r.grade) : undefined,
+            recipient: r.recipient === 'mother' || r.recipient === 'father' ? r.recipient : undefined,
+            phone: String(r.phone || ''),
+            amount: Number(r.amount || 0),
+            overdue_days: Number(r.overdue_days || 0),
+            message: String(r.message || ''),
+            sent_at: String(r.sent_at || r.created_at || ''),
+            sent_by: r.sent_by ? String(r.sent_by) : undefined,
+            sent_by_id: r.sent_by_id ? Number(r.sent_by_id) : undefined,
+            status: r.status === 'failed' ? 'failed' : r.status === 'delivered' ? 'delivered' : 'sent',
+            error: r.error ? String(r.error) : undefined,
+          }))
+          .filter((r: SmsLog) => !!r.id)
+      : undefined,
+    announcementSmsLogs: Array.isArray(rawData.smsLogs)
+      ? rawData.smsLogs
+          .filter((r: any) => String(r.kind || '') === 'announcement')
+          .map((r: any): AnnouncementSmsLog => ({
+            id: String(r.id || ''),
+            campaign: String(r.message || ''),
+            phone: String(r.phone || ''),
+            student_name: String(r.student_name || ''),
+            school_id: Number(r.school_id) || undefined,
+            school_name: String(r.school_name || '') || (Number(r.school_id) ? (schoolMap.get(Number(r.school_id)) || '') : ''),
+            grade: String(r.grade || ''),
+            recipient: r.recipient === 'father' ? 'father' : 'mother',
+            status: r.status === 'failed' ? 'failed' : 'accepted',
+            error: r.error ? String(r.error) : undefined,
+            sent_at: String(r.sent_at || r.created_at || ''),
+            sent_by: String(r.sent_by || ''),
+            sent_by_id: r.sent_by_id ? Number(r.sent_by_id) : undefined,
+          }))
+          .filter((r: AnnouncementSmsLog) => !!r.id)
+      : undefined,
     staff: rawStaff.map((st: any, idx: number) => ({
       id: Number(st.id) || idx + 1,
       school_id: Number(st.school_id) || 1,
