@@ -1748,7 +1748,29 @@ function bankMatch_(b) {
       :rows_('Transactions').find(x=>String(x.obj.source_id)===String(b.source_id)&&kinds.indexOf(String(x.obj.kind))>=0);
     if(led) transactionId=String(led.obj.id);
   }
-  const tx=bx?(bx.txById.get(transactionId)||null):findRow_('Transactions',transactionId);
+  const txById_=id=>bx?(bx.txById.get(String(id))||null):findRow_('Transactions',id);
+  let tx=txById_(transactionId);
+  if(!tx){
+    // The id the phone sent did not resolve (stale/mapped id). Resolve the ledger row from the bank row itself, by
+    // tracking/reference code + amount. The school is NOT required: card-to-card statement rows often have no school.
+    const hc=bx?bx.codes.get(hit):(()=>{const d=rows_('BankDetails').find(x=>String(x.obj.bank_id)===String(hit.obj.id));const o=d?d.obj:{};return [hit.obj.tracking_code,o.reference_number,o.pos_reference_code].map(bankCodeNorm_);})();
+    const codeHit=t=>{const tc=bankCodeNorm_(t.tracking_code);return tc!==''&&hc.some(c=>c!==''&&bankSameCode_(c,tc));};
+    const bAmt=bankAmount_(hit.obj.amount);
+    const linkedId=String(hit.obj.matched_transaction_id||'');
+    const linked=linkedId!==''?txById_(linkedId):null;
+    if(linked&&bankAmount_(linked.obj.amount)===bAmt&&codeHit(linked.obj)){
+      tx=linked;transactionId=linkedId; // the server already holds this exact link: treat the queued item as done (idempotent)
+    } else {
+      const cands=rows_('Transactions').filter(x=>{
+        const t=x.obj;
+        return String(t.kind)!=='debt'&&bankEligible_(t)&&String(t.payment_source)!=='چک'&&bankAmount_(t.amount)===bAmt&&codeHit(t)
+          &&!(bx?Array.from(bx.banksByTx.get(String(t.id))||[]):rows_('Bank').filter(z=>String(z.obj.matched_transaction_id||'')===String(t.id))).some(z=>String(z.obj.id)!==String(hit.obj.id));
+      });
+      const near=cands.filter(x=>bankDayDiff_(x.obj.date,hit.obj.date)<=5);
+      const pick=near.length===1?near[0]:(near.length===0&&cands.length===1?cands[0]:null);
+      if(pick){tx=pick;transactionId=String(pick.obj.id);}
+    }
+  }
   if(!tx) throw new Error('تراکنش اپ یافت نشد.');
   let chequeRow=null;
   if(String(tx.obj.payment_source)==='چک'){
