@@ -37,6 +37,7 @@ import {
 } from '../data/initialData';
 import { buildParsianCode, setSchoolRegistry } from '../utils/parsian';
 import { isUncollectedChequeTx } from '../utils/cheques';
+import { bankMatchesTxCode, safeDayDiff } from '../utils/bankReconcile';
 import { jalaliFromGregorian, todayGregorian, todayJalali, latinDigits } from '../utils/jalali';
 import { calculateStudentOverdue, calculateStudentTuitionBalance, DEFAULT_SMS_TEMPLATE, formatSmsTemplate } from '../utils/debt';
 import {
@@ -1002,8 +1003,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const queue = (action: string, payload: Record<string, any>, entity?: OutboxEntity) => {
     touchEntry(action, entity);
     return enqueue({ action, payload, entity, owner_username: currentUser?.username }).then(() => {
-      // Only skip the pull when this entire collected group consists of delete approvals.
-      queuedSyncPull.current = queuedSyncPull.current || action !== 'transaction_delete_review';
+      // Push-only (`pull: false`) for routine optimistic mutations; full pull only when server bulk-generates state.
+      const needsPull = action === 'bank_upload' || action === 'bank_reconcile';
+      queuedSyncPull.current = queuedSyncPull.current || needsPull;
       if (queuedSyncTimer.current) clearTimeout(queuedSyncTimer.current);
       queuedSyncTimer.current = setTimeout(() => {
         const pull = queuedSyncPull.current;
@@ -1287,27 +1289,29 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         setSyncProgress(90);
         setSyncStageText('بروزرسانی داده‌ها و ثبت در حافظه...');
         applyRemoteData(gasResult);
-        // Pull complete audit history for the senior manager. The backend requires all=true
-        // to bypass the default current-user filter.
+        const mapRemoteLogs = (rows: any[]): ActivityLog[] => rows.map((row: any) => ({
+          id: String(row.id || ''),
+          user_id: Number(row.user_id || 0),
+          user_name: String(row.user_name || row.username || ''),
+          school_id: row.school_id === '' || row.school_id == null ? undefined : (Number(String(row.school_id).split(/[;,،；]/)[0]) || undefined),
+          school_name: row.school_name || gasResult.schools.find(s => String(s.id) === String(row.school_id))?.name || schools.find(s => String(s.id) === String(row.school_id))?.name,
+          action: String(row.action || ''),
+          description: String(row.description || ''),
+          entity_type: row.entity_type || undefined,
+          entity_id: row.entity_id || undefined,
+          date: String(row.date || ''),
+        }));
         if (currentUser?.role === 'senior' || currentUser?.role === 'admin') {
-          try {
-            const audit: any = await postToAppsScript({ action: 'activity_logs', all: true }, DEFAULT_WEBAPP_URL);
-            if (audit?.success && Array.isArray(audit.data)) {
-              const remoteLogs: ActivityLog[] = audit.data.map((row: any) => ({
-                id: String(row.id || ''),
-                user_id: Number(row.user_id || 0),
-                user_name: String(row.user_name || row.username || ''),
-                school_id: row.school_id === '' || row.school_id == null ? undefined : (Number(String(row.school_id).split(/[;,،；]/)[0]) || undefined),
-                school_name: row.school_name || schools.find(s => String(s.id) === String(row.school_id))?.name,
-                action: String(row.action || ''),
-                description: String(row.description || ''),
-                entity_type: row.entity_type || undefined,
-                entity_id: row.entity_id || undefined,
-                date: String(row.date || ''),
-              }));
-              setActivityLogs(remoteLogs);
-            }
-          } catch (auditError) { console.warn('Activity log refresh failed:', auditError); }
+          if (Array.isArray(gasResult.activityLogs)) {
+            setActivityLogs(mapRemoteLogs(gasResult.activityLogs));
+          } else {
+            // Fallback for older deployments: refresh audit logs without blocking sync completion.
+            void postToAppsScript({ action: 'activity_logs', all: true }, DEFAULT_WEBAPP_URL)
+              .then((audit: any) => {
+                if (audit?.success && Array.isArray(audit.data)) setActivityLogs(mapRemoteLogs(audit.data));
+              })
+              .catch((auditError) => console.warn('Activity log refresh failed:', auditError));
+          }
         }
         logActivity('همگام‌سازی ابری گوگل شیت', `دریافت ${gasResult.students.length} دانش‌آموز و ${gasResult.transactions.length} تراکنش`);
         if (drain && drain.sent > 0) refreshOutboxInfo();
@@ -2143,7 +2147,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
     updatedBank.forEach((bt) => {
       if (bt.reconciled) return;
-      const bankCard = latinDigits(String(bt.card_number || bt.bank_account || '')).replace(/\D/g, '');
+      const bankCard = latinDigits(String(bt.source_card_number || bt.card_number || bt.bank_account || '')).replace(/\D/g, '');
       const cardManager = bankCard.length >= 4
         ? users.find((u) => {
             const managerCard = latinDigits(String(u.petty_cash_card || '')).replace(/\D/g, '');
@@ -2151,29 +2155,44 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
               (bankCard.endsWith(managerCard) || managerCard.endsWith(bankCard));
           })
         : undefined;
-      const matchIndex = updatedTxs.findIndex((t) => {
+      const codeHits = updatedTxs.filter((t) => {
         if (t.reconciled || Number(t.amount) !== Number(bt.amount)) return false;
-        if (isUncollectedChequeTx(t, cheques)) return false; // چک تا تأیید وصول با بانک تطبیق نمی‌خورد
-        const sameReference = Boolean(t.tracking_code && bt.tracking_code &&
-          t.tracking_code.trim() === bt.tracking_code.trim());
-        if (sameReference) return true;
-        // A card-number match is strong enough for petty-cash matching only when
-        // school, manager card, transaction type and amount also agree.
-        const managerOwnsSchool = !!cardManager && (
-          Number(t.school_id) === Number(cardManager.school_id) ||
-          (cardManager.school_ids || []).map(Number).includes(Number(t.school_id))
-        );
-        if (!cardManager || t.payment_source !== 'petty_cash' ||
-            !managerOwnsSchool ||
-            (bt.school_id && Number(t.school_id) !== Number(bt.school_id))) return false;
+        if (t.review_status === 'rejected' || t.review_status === 'delete_pending') return false;
+        if (isUncollectedChequeTx(t, cheques)) return false;
         if (bt.direction === 'withdrawal' && t.kind !== 'هزینه') return false;
-        if (bt.direction === 'deposit' && t.kind === 'هزینه') return false;
-        return true;
+        if ((bt.direction === 'deposit' || bt.direction === 'pos_sale') && t.kind === 'هزینه') return false;
+        if (bt.school_id && Number(t.school_id) !== Number(bt.school_id)) return false;
+        return bankMatchesTxCode(bt, t.tracking_code);
       });
-      if (matchIndex !== -1) {
+      // Prefer unique exact-code match (within ±45 days or closest date), then petty-cash card + amount fallback.
+      let matchedTx = codeHits.length === 1 && safeDayDiff(bt.date, codeHits[0].date) <= 45 ? codeHits[0] : undefined;
+      if (!matchedTx && codeHits.length > 1) {
+        const near = codeHits.filter((t) => safeDayDiff(bt.date, t.date) <= 5);
+        if (near.length === 1) matchedTx = near[0];
+      }
+      if (!matchedTx) {
+        const pettyHits = updatedTxs.filter((t) => {
+          if (t.reconciled || Number(t.amount) !== Number(bt.amount)) return false;
+          if (isUncollectedChequeTx(t, cheques)) return false;
+          const managerOwnsSchool = !!cardManager && (
+            Number(t.school_id) === Number(cardManager.school_id) ||
+            (cardManager.school_ids || []).map(Number).includes(Number(t.school_id))
+          );
+          if (!cardManager || t.payment_source !== 'petty_cash' ||
+              !managerOwnsSchool ||
+              (bt.school_id && Number(t.school_id) !== Number(bt.school_id))) return false;
+          if (bt.direction === 'withdrawal' && t.kind !== 'هزینه') return false;
+          if ((bt.direction === 'deposit' || bt.direction === 'pos_sale') && t.kind === 'هزینه') return false;
+          return safeDayDiff(bt.date, t.date) <= 5;
+        });
+        if (pettyHits.length === 1) matchedTx = pettyHits[0];
+      }
+      if (matchedTx) {
         bt.reconciled = true;
-        bt.matched_transaction_id = updatedTxs[matchIndex].id;
-        updatedTxs[matchIndex].reconciled = true;
+        bt.matched_transaction_id = matchedTx.id;
+        if (!bt.school_id && matchedTx.school_id) bt.school_id = matchedTx.school_id;
+        matchedTx.reconciled = true;
+        matchedTx.bank_transaction_id = bt.id;
         matchedCount++;
       }
     });
@@ -2260,7 +2279,12 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         touchLocal('transactions', matchedTx.id);
         queue('bank_match', {
           ...(isTempId(id) ? {} : { id }),
-          school_id: merged.school_id, date: merged.date, amount: merged.amount, tracking_code: merged.tracking_code,
+          school_id: merged.school_id,
+          date: merged.date,
+          amount: merged.amount,
+          tracking_code: merged.tracking_code || merged.reference_number || merged.pos_reference_code || matchedTx.tracking_code || '',
+          reference_number: merged.reference_number || '',
+          pos_reference_code: merged.pos_reference_code || '',
           source_type: route.base === 'expense' ? 'expense' : 'tuition',
           source_id: txServerId(matchedTx.id),
         }, { type: 'bank:match', id: matchedTx.id });

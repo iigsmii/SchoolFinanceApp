@@ -1,0 +1,339 @@
+/* Node-only unit & VM verification for reference-number bank reconciliation, Excel parsing, and fast sync. */
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const crypto = require('crypto');
+const assert = require('assert/strict');
+const { execFileSync } = require('child_process');
+
+process.env.NODE_PATH = path.join(process.cwd(), 'node_modules');
+require('module').Module._initPaths();
+
+// ---------------------------------------------------------------------------
+// Part 1: Compile client TS utils (bankReconcile.ts & bankExcel.ts) to /tmp/tsc_test
+// ---------------------------------------------------------------------------
+const outDir = '/tmp/tsc_test_' + process.pid;
+fs.rmSync(outDir, { recursive: true, force: true });
+execFileSync(
+  path.join(process.cwd(), 'node_modules/.bin/tsc'),
+  [
+    'src/utils/bankReconcile.ts',
+    'src/utils/bankExcel.ts',
+    '--outDir', outDir,
+    '--module', 'commonjs',
+    '--moduleResolution', 'node',
+    '--target', 'ES2020',
+    '--esModuleInterop',
+    '--skipLibCheck',
+  ],
+  { cwd: process.cwd(), stdio: 'pipe' },
+);
+
+const XLSX = require('xlsx');
+const {
+  autoMatchBankRows,
+  buildTerminalRegistry,
+  bankMatchesTxCode,
+  extractBankCodes,
+  codeOf,
+  sameBankCode,
+} = require(path.join(outDir, 'utils/bankReconcile.js'));
+const { parseBankExcel } = require(path.join(outDir, 'utils/bankExcel.js'));
+
+try {
+  // Normalization checks
+  assert.equal(codeOf('۱۲۳۴۵.۰'), '12345');
+  assert.equal(codeOf('0083363'), '83363');
+  assert.deepEqual(extractBankCodes('111222 / ۹۹۹۸۸۸۷۷۷۶۶۶'), ['111222999888777666', '111222', '999888777666']);
+  assert.equal(sameBankCode('999888777666', '777666'), true);
+  assert.equal(sameBankCode('999888777666', '666'), false);
+  assert.equal(
+    bankMatchesTxCode(
+      { tracking_code: '4455', reference_number: '009876543210.0', pos_reference_code: 'HAV-77' },
+      '۹۸۷۶۵۴۳۲۱۰',
+    ),
+    true,
+  );
+  assert.equal(
+    bankMatchesTxCode(
+      { tracking_code: '', reference_number: '', pos_reference_code: 'FSH-889911' },
+      'FSH889911',
+    ),
+    true,
+  );
+
+  // Client autoMatchBankRows scenarios
+  const registry = buildTerminalRegistry([], [{ id: 1, pos_terminal_number: '123456' }], []);
+  const tx = (id, overrides = {}) => ({
+    id,
+    date: '2026-10-15',
+    school_id: 1,
+    kind: 'شهریه',
+    amount: 5000000,
+    description: 'test',
+    tracking_code: '',
+    reconciled: false,
+    approved: true,
+    review_status: 'approved',
+    ...overrides,
+  });
+  const bank = (id, overrides = {}) => ({
+    id,
+    date: '2026-10-15',
+    school_id: 0,
+    amount: 5000000,
+    description: 'بانکی',
+    tracking_code: '',
+    bank_account: '6037',
+    reconciled: false,
+    direction: 'deposit',
+    ...overrides,
+  });
+
+  const clientMatches = autoMatchBankRows(
+    [
+      // 1) Manager typed reference_number with Persian digits & no tracking_code on bank
+      bank(101, { tracking_code: '1001', reference_number: '009876543210.0' }),
+      // 2) Manager typed 6-digit RRN suffix, 20 days apart (<= 45d wide window), direction unknown
+      bank(102, { date: '2026-10-25', tracking_code: '2002', reference_number: '612345789012', direction: 'unknown', amount: 4200000 }),
+      // 3) Compound voucher/pos_reference_code on withdrawal expense
+      bank(103, { tracking_code: '', pos_reference_code: '5511 / 992200', direction: 'withdrawal', amount: 1800000 }),
+      // 4) Ambiguous bank row with two matching txs on the same date -> should NOT auto-pick arbitrarily
+      bank(104, { date: '2026-10-15', tracking_code: '333444', amount: 3000000 }),
+    ],
+    [
+      tx(1, { tracking_code: '۹۸۷۶۵۴۳۲۱۰' }),
+      tx(2, { date: '2026-10-05', tracking_code: '789012', amount: 4200000 }),
+      tx(3, { kind: 'هزینه', tracking_code: '992200', amount: 1800000 }),
+      tx(4, { date: '2026-10-15', tracking_code: '333444', amount: 3000000 }),
+      tx(5, { date: '2026-10-15', tracking_code: '333444', amount: 3000000 }),
+    ],
+    [],
+    { registry, cards: [], account: null },
+  );
+
+  assert.deepEqual(
+    clientMatches.map((m) => [m.bankId, m.txId]),
+    [[101, 1], [103, 3], [102, 2]],
+  );
+
+  // Client Excel parsing: generic Excel with reference & voucher & .0 suffixes
+  const makeXlsxBuffer = (aoa) => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+    return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+  };
+  const account = { id: 1, name: 'صادرات', bank_name: 'صادرات', account_number: '0109988776601', active: true };
+
+  const genericBuf = makeXlsxBuffer([
+    ['تاریخ', 'شرح', 'واریز', 'برداشت', 'شماره پیگیری', 'کد مرجع', 'شماره حواله'],
+    ['1405/07/23', 'حواله پایا', 2500000, 0, '112233.0', '998877665544.0', 'HAV-441.0'],
+  ]);
+  const parsedGeneric = parseBankExcel(genericBuf, 'statement', account);
+  assert.equal(parsedGeneric.format, 'generic');
+  assert.equal(parsedGeneric.rows.length, 1);
+  assert.equal(parsedGeneric.rows[0].tracking_code, '112233');
+  assert.equal(parsedGeneric.rows[0].reference_number, '998877665544');
+  assert.equal(parsedGeneric.rows[0].pos_reference_code, 'HAV-441');
+
+  const saderatBuf = makeXlsxBuffer([
+    ['ردیف', 'تاریخ', 'شرح تراکنش', 'برداشت', 'واریز', 'مانده', 'شماره پیگیری', 'شماره مرجع/قرارداد', 'فیش / حواله'],
+    ['1', '1405/07/23', 'انتقال پایا', 0, 5000000, 15000000, '550011.0', '008877665544', '900123'],
+  ]);
+  const parsedSaderat = parseBankExcel(saderatBuf, 'statement', account);
+  assert.equal(parsedSaderat.format, 'saderat_statement');
+  assert.equal(parsedSaderat.rows[0].tracking_code, '550011');
+  assert.equal(parsedSaderat.rows[0].reference_number, '008877665544');
+  assert.equal(parsedSaderat.rows[0].pos_reference_code, '900123');
+
+  const posBuf = makeXlsxBuffer([
+    ['ردیف', 'تاریخ تراکنش', 'شماره پایانه', 'مبلغ', 'کارمزد', 'شماره پیگیری', 'شماره ارجاع'],
+    ['1', '1405/07/23', '123456', 3200000, 0, '441122.0', '009911223344.0'],
+  ]);
+  const parsedPos = parseBankExcel(posBuf, 'pos', account);
+  assert.equal(parsedPos.format, 'pos_shaparak');
+  assert.equal(parsedPos.rows[0].tracking_code, '441122');
+  assert.equal(parsedPos.rows[0].reference_number, '009911223344');
+} finally {
+  fs.rmSync(outDir, { recursive: true, force: true });
+}
+
+// ---------------------------------------------------------------------------
+// Part 2: Apps Script VM tests for bankReconcile_, bankMatch_, bankReview_, bankUpload_, bank_, syncPayload_
+// ---------------------------------------------------------------------------
+const gsSource = fs.readFileSync(path.join(process.cwd(), 'SchoolFinanceApp_GoogleAppsScript_FINAL.gs'), 'utf8');
+const store = {};
+const cache = new Map();
+const props = new Map();
+let uuid = 0;
+let held = false;
+
+class Sheet {
+  constructor(name, headers) {
+    this.name = name;
+    this.cells = [headers.slice()];
+  }
+  getLastRow() {
+    let n = this.cells.length;
+    while (n > 0 && this.cells[n - 1].every((v) => v === '' || v === undefined)) n--;
+    return n;
+  }
+  getLastColumn() {
+    return Math.max(1, ...this.cells.map((r) => r.length));
+  }
+  getMaxRows() {
+    return 10000;
+  }
+  appendRow(row) {
+    this.cells[this.getLastRow()] = row.slice();
+    return this;
+  }
+  setFrozenRows() {}
+  getRange(r, c, n = 1, m = 1) {
+    const sh = this;
+    return {
+      getValues: () => Array.from({ length: n }, (_, i) => Array.from({ length: m }, (__, j) => sh.cells[r - 1 + i]?.[c - 1 + j] ?? '')),
+      getDisplayValues() { return this.getValues().map((row) => row.map(String)); },
+      setValues(values) {
+        for (let i = 0; i < n; i++) {
+          for (let j = 0; j < m; j++) {
+            sh.cells[r - 1 + i] ??= [];
+            sh.cells[r - 1 + i][c - 1 + j] = values[i][j];
+          }
+        }
+        return this;
+      },
+      setValue(v) {
+        sh.cells[r - 1] ??= [];
+        sh.cells[r - 1][c - 1] = v;
+        return this;
+      },
+      setNumberFormat() { return this; },
+      clearContent() { return this.setValues(Array.from({ length: n }, () => Array(m).fill(''))); },
+    };
+  }
+}
+
+const context = vm.createContext({
+  console, Date, JSON, Math,
+  SpreadsheetApp: { openById: () => ({ getSheetByName: (n) => store[n], insertSheet: (n) => (store[n] = new Sheet(n, [])) }), flush() {} },
+  LockService: { getScriptLock: () => ({ waitLock() { if (held) throw Error('Nested write lock'); held = true; }, releaseLock() { held = false; } }) },
+  CacheService: { getScriptCache: () => ({ get: (k) => cache.get(k) || null, put: (k, v) => cache.set(k, v), remove: (k) => cache.delete(k) }) },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props.get(k) || null, setProperty: (k, v) => props.set(k, v), deleteProperty: (k) => props.delete(k) }) },
+  Utilities: {
+    getUuid: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, '0')}`,
+    DigestAlgorithm: { SHA_256: 'sha256' },
+    Charset: { UTF_8: 'utf8' },
+    computeDigest: (_, s) => Array.from(crypto.createHash('sha256').update(String(s)).digest()),
+    formatDate: (d, _tz, format) => {
+      const local = new Date(d.getTime() + 210 * 60000);
+      return format === 'yyyy-MM-dd' ? local.toISOString().slice(0, 10) : local.toISOString().replace('T', ' ').slice(0, 19);
+    },
+    base64Decode: (s) => Array.from(Buffer.from(s, 'base64')),
+    base64Encode: (s) => Buffer.from(s).toString('base64'),
+    newBlob: () => ({}),
+  },
+  Session: { getScriptTimeZone: () => 'Asia/Tehran' },
+  ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (s) => ({ setMimeType: () => s }) },
+  DriveApp: { getFileById: () => ({ getSize: () => 1 }), getFoldersByName: () => ({ hasNext: () => true, next: () => ({ createFile: () => ({ getUrl: () => 'https://example.invalid', getId: () => 'f1' }) }) }) },
+});
+
+vm.runInContext(gsSource, context);
+const run = (code) => vm.runInContext(code, context);
+const H = run('HEADERS');
+for (const [name, h] of Object.entries(H)) store[name] = new Sheet(name, h);
+const rowOf = (name, obj) => H[name].map((h) => (obj[h] === undefined ? '' : obj[h]));
+
+store.Managers.appendRow([1, 'Senior', 'admin', run("sha256_('test-password-long')"), '', 'senior', true, '']);
+store.Managers.appendRow([2, 'Manager', 'manager', run("sha256_('manager-password')"), '1', 'manager', true, '']);
+store.Schools.appendRow([1, 'School 1', 'S1', true, '']);
+store.Students.appendRow([1, 'Student 1', 'اول', '09120000000', '0012345678', '1', '67', '3', '0012345678', true, '']);
+
+const senior = run("login_({username:'admin',password:'test-password-long'})").token;
+const post = (b) => JSON.parse(vm.runInContext('doPost(input)', Object.assign(context, { input: { postData: { contents: JSON.stringify(b) } } })));
+
+// Upload rows: one has ONLY reference_number (no tracking_code), one has ONLY pos_reference_code, one has both tracking & ref
+const upRes = post({
+  action: 'bank_upload',
+  token: senior,
+  rows: [
+    { date: '2026-10-15', amount: 5000000, tracking_code: '', reference_number: '009876543210.0', direction: 'deposit', bank_account: '6037', description: 'حواله بانکی' },
+    { date: '2026-10-25', amount: 4200000, tracking_code: '2002', reference_number: '612345789012', direction: 'unknown', bank_account: '6037', description: 'واریزی' },
+    { date: '2026-10-16', amount: 1800000, tracking_code: '', pos_reference_code: '5511 / 992200', direction: 'withdrawal', bank_account: '6037', description: 'برداشت هزینه' },
+    { date: '2026-10-17', amount: 2600000, tracking_code: '440011', reference_number: '777111222333', pos_reference_code: 'HAV-909', direction: 'deposit', bank_account: '6037', description: 'واریزی شهریه' },
+  ],
+});
+assert.equal(upRes.success, true);
+assert.equal(upRes.count, 4, 'bankUpload_ must accept rows that only carry reference_number or pos_reference_code');
+
+// Create matching app transactions using reference/voucher codes & Persian digits & 6-digit RRN suffix & 20-day gap
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 1, date: '2026-10-15', school_id: '1', kind: 'payment', amount: 5000000,
+  tracking_code: '۹۸۷۶۵۴۳۲۱۰', created_by: 2, reconciled: false, approved: true, source_id: 301, payment_source: 'کارت به کارت',
+}));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 2, date: '2026-10-05', school_id: '1', kind: 'payment', amount: 4200000,
+  tracking_code: '789012', created_by: 2, reconciled: false, approved: true, source_id: 302, payment_source: 'کارت به کارت',
+}));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 3, date: '2026-10-16', school_id: '1', kind: 'expense', amount: 1800000,
+  tracking_code: '992200', created_by: 2, reconciled: false, approved: true, source_id: 401, payment_source: '',
+}));
+// Transaction 4 intentionally waits for manual bankReview_ / bankMatch_ using pos_reference_code
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 4, date: '2026-10-17', school_id: '1', kind: 'payment', amount: 2600000,
+  tracking_code: 'HAV-909', created_by: 2, reconciled: false, approved: true, source_id: 304, payment_source: 'کارت به کارت',
+}));
+
+// Check bankReview_ sees #4 via pos_reference_code even though Bank row #4 has empty school_id
+const revBefore = post({ action: 'bank_review', token: senior });
+assert.equal(revBefore.success, true);
+const rev4 = revBefore.data.find((x) => String(x.id) === '4');
+assert.equal(Boolean(rev4 && rev4.bank_found), true, 'bankReview_ should suggest bank row via pos_reference_code');
+assert.equal(String(rev4.bank_id), '4');
+
+// Reset #4 tracking briefly? Actually let bankReconcile_ match 1..3 first while #4 temporarily has non-matching code, then restore #4 and test bankMatch_ with reference_number only
+const recRes = post({ action: 'bank_reconcile', token: senior });
+assert.equal(recRes.success, true);
+assert.equal(recRes.matched, 4, 'bankReconcile_ must match reference_number, 6-digit RRN <=45d, compound pos_reference_code, and HAV code');
+
+// Verify Bank sheet rows now have matched=true and school_id='1'
+const bankRes = post({ action: 'bank', token: senior });
+assert.equal(bankRes.success, true);
+assert.equal(bankRes.data.length, 4);
+assert.equal(bankRes.data[0].matched_app_transaction_id, 301);
+assert.equal(bankRes.data[2].matched_app_transaction_id, 100401);
+assert.equal(bankRes.data[3].matched_app_transaction_id, 304);
+
+// Test manual bankMatch_ triggered ONLY by reference_number (no tracking_code, no bank id)
+store.Bank.appendRow(rowOf('Bank', {
+  id: 5, date: '2026-10-18', school_id: '', amount: 7100000, description: 'پایا',
+  tracking_code: '9001', bank_account: '6037', created_at: '2026-10-18 10:00:00', matched_transaction_id: '', matched: false, approved: false,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: 5, reference_number: 'RRN5544332211', direction: 'deposit' }));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 5, date: '2026-10-18', school_id: '1', kind: 'payment', amount: 7100000,
+  tracking_code: '5544332211', created_by: 2, reconciled: false, approved: true, source_id: 305, payment_source: 'کارت به کارت',
+}));
+
+const matchByRefRes = post({
+  action: 'bank_match',
+  token: senior,
+  reference_number: '5544332211',
+  amount: 7100000,
+  date: '2026-10-18',
+  school_id: '1',
+  source_type: 'payment',
+  source_id: 305,
+});
+assert.equal(matchByRefRes.success, true, 'bankMatch_ must resolve by reference_number even when tracking_code is omitted');
+
+// Test syncPayload_ includes activityLogs for senior and bankTransactions with matched_app_transaction_id
+store.ActivityLogs.appendRow(rowOf('ActivityLogs', { id: 1, date: '2026-10-18 11:00:00', user_id: 1, user_name: 'Senior', role: 'senior', action: 'login', description: 'ok' }));
+const syncRes = post({ action: 'sync', token: senior });
+assert.equal(syncRes.success, true);
+assert.ok(Array.isArray(syncRes.activityLogs) && syncRes.activityLogs.some((x) => x.description === 'ok'), 'syncPayload_ must include activityLogs for senior');
+assert.equal(syncRes.bankTransactions.find((x) => Number(x.id) === 5).matched_app_transaction_id, 305);
+
+console.log('reconcile_sync_fixes.test.cjs: ALL ASSERTIONS PASSED');

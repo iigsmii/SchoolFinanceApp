@@ -182,16 +182,69 @@ export interface AutoMatch {
 
 /** Date window for a code match: the manager may record the payment a few days off the bank date. */
 export const CODE_MATCH_DAYS = 5;
+export const WIDE_CODE_MATCH_DAYS = 45;
 const MATCHABLE_KINDS = new Set(['شهریه', 'هزینه', 'دریافت متفرقه']);
-const dayDiff = (a: string, b: string) => Math.abs((new Date(a).getTime() - new Date(b).getTime()) / 86400000);
-/** Digits/letters only and no leading zeros: managers type "83363" for the receipt's "083363". */
-const codeOf = (v: unknown) => toLatinDigits(v).replace(/[^0-9A-Za-z]/g, '').replace(/^0+(?=.)/, '');
 
-const sameCode = (a: string, b: string) => {
+export const safeDayDiff = (a: string, b: string): number => {
+  const x = new Date(String(a || '').slice(0, 10)).getTime();
+  const y = new Date(String(b || '').slice(0, 10)).getTime();
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return 0;
+  return Math.abs((x - y) / 86400000);
+};
+
+/** Digits/letters only, trailing float `.0` removed, no leading zeros: managers type "83363" for "083363". */
+export const codeOf = (v: unknown): string =>
+  toLatinDigits(v)
+    .trim()
+    .replace(/\.0+$/, '')
+    .replace(/[^0-9A-Za-z]/g, '')
+    .replace(/^0+(?=.)/, '');
+
+/** Extracts all candidate codes from a raw field (handles compound strings like "123456 / 987654321012"). */
+export const extractBankCodes = (v: unknown): string[] => {
+  const raw = toLatinDigits(v).trim();
+  if (!raw) return [];
+  const out: string[] = [];
+  const add = (part: string) => {
+    const c = codeOf(part);
+    if (c && c !== 'بانکی' && !out.includes(c)) out.push(c);
+  };
+  add(raw);
+  raw.split(/[/\\|،,;؛\s\-–—]+/).forEach((part) => {
+    if (part && part.trim().length >= 2) add(part);
+  });
+  return out;
+};
+
+export const sameBankCode = (a: string, b: string): boolean => {
   if (!a || !b) return false;
   if (a === b) return true;
-  // Only long codes (reference numbers) may match partially; short tracking codes must be equal.
-  return a.length >= 8 && b.length >= 8 && (a.endsWith(b) || b.endsWith(a));
+  // Managers sometimes type only the trailing 6+ digits of a 12-digit RRN / reference number.
+  const minLen = Math.min(a.length, b.length);
+  const maxLen = Math.max(a.length, b.length);
+  return minLen >= 6 && maxLen >= 8 && (a.endsWith(b) || b.endsWith(a));
+};
+
+export const bankRowCodes = (
+  b: Pick<BankTransaction, 'tracking_code' | 'reference_number' | 'pos_reference_code'>,
+): string[] => {
+  const out: string[] = [];
+  [b.tracking_code, b.reference_number, b.pos_reference_code].forEach((val) => {
+    extractBankCodes(val).forEach((c) => {
+      if (!out.includes(c)) out.push(c);
+    });
+  });
+  return out;
+};
+
+export const bankMatchesTxCode = (
+  b: Pick<BankTransaction, 'tracking_code' | 'reference_number' | 'pos_reference_code'>,
+  txTrackingCode: unknown,
+): boolean => {
+  const bankCodes = bankRowCodes(b);
+  const txCodes = extractBankCodes(txTrackingCode);
+  if (!bankCodes.length || !txCodes.length) return false;
+  return bankCodes.some((bc) => txCodes.some((tc) => sameBankCode(bc, tc)));
 };
 
 export function autoMatchBankRows(
@@ -211,8 +264,10 @@ export function autoMatchBankRows(
     Number(t.amount) > 0 &&
     !isUncollectedChequeTx(t, cheques));
 
-  const compatible = (b: BankTransaction, t: Transaction) =>
-    b.direction === 'withdrawal' ? t.kind === 'هزینه' : t.kind !== 'هزینه';
+  const compatible = (b: BankTransaction, t: Transaction) => {
+    if (!b.direction || b.direction === 'unknown') return true;
+    return b.direction === 'withdrawal' ? t.kind === 'هزینه' : t.kind !== 'هزینه';
+  };
 
   const out: AutoMatch[] = [];
   const open = bankRows.filter((b) => !b.reconciled && Number(b.amount) > 0);
@@ -223,10 +278,9 @@ export function autoMatchBankRows(
   };
   const done = new Set<number>();
 
-  // Tier 1 — the same code + amount + date. The code the manager typed may be the receipt's tracking number OR its
-  // reference number (many card-reader slips only show the reference), so both bank codes are tried.
+  // Tier 1a — same code (tracking_code OR reference_number OR pos_reference_code) + exact amount within ±5 days.
   open.forEach((b) => {
-    const codes = [b.tracking_code, b.reference_number].map(codeOf).filter((c) => c && c !== 'بانکی');
+    const codes = bankRowCodes(b);
     if (!codes.length) return;
     const owner = ownerOfRow(b, ctx.registry, ctx.cards, ctx.account);
     const bankSchool = owner.schoolId;
@@ -235,8 +289,25 @@ export function autoMatchBankRows(
       Number(t.amount) === Number(b.amount) &&
       compatible(b, t) &&
       (!owner.candidateSchoolIds.length || owner.candidateSchoolIds.includes(Number(t.school_id))) &&
-      dayDiff(b.date, t.date) <= CODE_MATCH_DAYS &&
-      codes.some((c) => sameCode(c, codeOf(t.tracking_code))));
+      safeDayDiff(b.date, t.date) <= CODE_MATCH_DAYS &&
+      bankMatchesTxCode(b, t.tracking_code));
+    if (hits.length === 1) { take(b, hits[0], 'reference', bankSchool); done.add(b.id); }
+  });
+
+  // Tier 1b — wider date window (±45 days) when exact amount + >=4-char unique tracking/reference code agrees.
+  open.forEach((b) => {
+    if (done.has(b.id)) return;
+    const codes = bankRowCodes(b).filter((c) => c.length >= 4);
+    if (!codes.length) return;
+    const owner = ownerOfRow(b, ctx.registry, ctx.cards, ctx.account);
+    const bankSchool = owner.schoolId;
+    const hits = eligible.filter((t) => {
+      if (used.has(t.id) || Number(t.amount) !== Number(b.amount) || !compatible(b, t)) return false;
+      if (owner.candidateSchoolIds.length && !owner.candidateSchoolIds.includes(Number(t.school_id))) return false;
+      if (safeDayDiff(b.date, t.date) > WIDE_CODE_MATCH_DAYS) return false;
+      const txCodes = extractBankCodes(t.tracking_code).filter((c) => c.length >= 4);
+      return txCodes.length > 0 && codes.some((bc) => txCodes.some((tc) => sameBankCode(bc, tc)));
+    });
     if (hits.length === 1) { take(b, hits[0], 'reference', bankSchool); done.add(b.id); }
   });
 
@@ -252,7 +323,7 @@ export function autoMatchBankRows(
       const tCard = normalizeCard(t.petty_cash_card);
       if (!tCard || !(cardNo.endsWith(tCard.slice(-4)) || tCard.endsWith(cardNo.slice(-4)))) return false;
       if (Number(card.schoolId) > 0 && Number(t.school_id) !== Number(card.schoolId)) return false;
-      return dayDiff(b.date, t.date) <= 4;
+      return safeDayDiff(b.date, t.date) <= 4;
     });
     if (hits.length === 1) { take(b, hits[0], 'petty_card', Number(card.schoolId) || 0); done.add(b.id); }
   });
@@ -267,7 +338,7 @@ export function autoMatchBankRows(
       if (used.has(t.id) || t.kind === 'هزینه' || !schoolIds.includes(Number(t.school_id))) return false;
       if (Number(t.amount) !== Number(b.amount)) return false;
       const viaPos = normalizeTerminal(t.pos_terminal_number) === terminal || /کارت\s*خوان|پوز|pos/i.test(String(t.payment_method || ''));
-      return viaPos && dayDiff(b.date, t.date) <= 3;
+      return viaPos && safeDayDiff(b.date, t.date) <= 3;
     });
     if (hits.length === 1) { take(b, hits[0], 'pos_terminal', schoolIds.length === 1 ? schoolIds[0] : 0); done.add(b.id); }
   });

@@ -516,12 +516,13 @@ function schoolDelete_(b){ auth_(b,['senior','admin']); const hit=findRow_('Scho
 function staff_(b){
   ensureStructure_();
   const u=auth_(b);
+  const schoolById={};rows_('Schools').forEach(s=>{schoolById[String(s.obj.id)]=String(s.obj.name||s.obj.id);});
   const data=rows_('Staff').map(x=>x.obj).filter(x=>String(x.active)!=='false').map(x=>{
     x.id=Number(x.id);x.school_id=Number(x.school_id);
     ['hourly_rate','base_salary','insurance_employer_share','insurance_employee_share'].forEach(k=>x[k]=Number(x[k]||0));
     x.active=x.active!==false && String(x.active)!=='false';
     if(u.role!=='senior' && u.role!=='admin' && !userCanAccessSchool_(u,x.school_id)) return null;
-    x.school_name=x.school_name||schoolName_(x.school_id);
+    x.school_name=x.school_name||schoolById[String(x.school_id)]||String(x.school_id);
     return x;
   }).filter(Boolean);
   return {success:true,data:data};
@@ -1436,9 +1437,17 @@ function bankAnnotationKey_(x){
 }
 function bank_(b) {
   const u=auth_(b);
+  const ledgerToApp={};
+  rows_('Transactions').forEach(x=>{
+    const o=x.obj,k=String(o.kind||'');
+    if(k==='expense') ledgerToApp[String(o.id)]=100000+Number(o.source_id);
+    else if(k==='payment'||k==='debt') ledgerToApp[String(o.id)]=Number(o.source_id);
+    else ledgerToApp[String(o.id)]=200000000+Number(o.id);
+  });
   let data=rows_('Bank').map(x=>Object.assign({},x.obj,{
     reconciled:String(x.obj.matched)==='true',
-    matched_transaction_id:x.obj.matched_transaction_id?Number(x.obj.matched_transaction_id):undefined
+    matched_transaction_id:x.obj.matched_transaction_id?Number(x.obj.matched_transaction_id):undefined,
+    matched_app_transaction_id:x.obj.matched_transaction_id?ledgerToApp[String(x.obj.matched_transaction_id)]:undefined
   }));
   const detailById={}; rows_('BankDetails').forEach(x=>detailById[String(x.obj.bank_id)]=x.obj);
   data=data.map(x=>{const d=detailById[String(x.id)];return d?Object.assign({},x,{
@@ -1496,11 +1505,24 @@ function bankAnnotationSave_(b){
 function bankReview_(b) {
   const u=auth_(b,['senior','admin']);
   const banks=rows_('Bank').map(x=>x.obj);
+  const detailById={};rows_('BankDetails').forEach(x=>{detailById[String(x.obj.bank_id)]=x.obj;});
   const tx=rows_('Transactions').map(x=>x.obj);
   const schools={}; rows_('Schools').forEach(x=>schools[String(x.obj.id)]=x.obj.name);
   const data=tx.filter(bankEligible_).map(t=>{
     const linked=banks.find(x=>String(x.matched_transaction_id||'')===String(t.id));
-    const candidates=banks.filter(x=>!String(x.matched_transaction_id||'')&&String(x.matched)!=='true'&&Number(x.amount)===Number(t.amount)&&String(x.school_id)===String(t.school_id)&&String(t.tracking_code||'')!==''&&String(x.tracking_code)===String(t.tracking_code));
+    const txCodes=bankExtractCodes_(t.tracking_code);
+    const candidates=txCodes.length?banks.filter(x=>{
+      if(String(x.matched_transaction_id||'')||String(x.matched)==='true')return false;
+      if(Number(x.amount)!==Number(t.amount))return false;
+      const sid=String(x.school_id||'').trim();
+      if(sid!==''&&sid!==String(t.school_id))return false;
+      const d=detailById[String(x.id)]||{};
+      const rowCodes=[x.tracking_code,d.reference_number,d.pos_reference_code].reduce(function(acc,v){
+        bankExtractCodes_(v).forEach(function(c){if(acc.indexOf(c)<0)acc.push(c);});
+        return acc;
+      },[]);
+      return rowCodes.some(function(c){return txCodes.some(function(tc){return bankSameCode_(c,tc);});});
+    }):[];
     const hit=linked||(candidates.length===1?candidates[0]:null);
     const o=Object.assign({},t);
     o.school_name=schools[String(t.school_id)]||'';
@@ -1629,7 +1651,11 @@ function bankBatchIndex_(){
     const id=String(x.obj.id);if(!mi.bankById.has(id))mi.bankById.set(id,x);
     const amt=bankAmount_(x.obj.amount);let l=mi.byAmount.get(amt);if(!l){l=[];mi.byAmount.set(amt,l);}l.push(x);
     const d=detailByBank[id]||{};
-    mi.codes.set(x,[x.obj.tracking_code,d.reference_number,d.pos_reference_code].map(bankCodeNorm_)); // normalised once per row, not once per queued item
+    const rowCodes=[x.obj.tracking_code,d.reference_number,d.pos_reference_code].reduce(function(acc,v){
+      bankExtractCodes_(v).forEach(function(code){if(acc.indexOf(code)<0)acc.push(code);});
+      return acc;
+    },[]);
+    mi.codes.set(x,rowCodes); // normalised once per row, not once per queued item
     bankBatchLink_(mi,String(x.obj.matched_transaction_id||''),x);
   });
   rows_('Transactions').forEach(x=>{
@@ -1672,25 +1698,37 @@ function bankMatch_(b) {
   const bankAll=rows_('Bank'); // read once: each full-sheet read is slow and the script lock is held meanwhile
   const bx=bankBatchCtx_?bankBatchIndex_():null; // inside bank_batch: Map lookups instead of a full scan per item
   let hit=(bx?bx.bankById.get(String(b.id)):bankAll.find(x=>String(x.obj.id)===String(b.id)))||null;
-  if(!hit&&b.tracking_code!==undefined&&b.amount!==undefined){
+  const reqCodes=[b.tracking_code,b.reference_number,b.pos_reference_code].reduce(function(acc,val){
+    bankExtractCodes_(val).forEach(function(c){if(acc.indexOf(c)<0)acc.push(c);});
+    return acc;
+  },[]);
+  if(!hit&&reqCodes.length&&b.amount!==undefined){
     // Rows imported from the app are identified by their content until the app learns the sheet ids.
-    const amt=bankAmount_(b.amount),tr=bankCodeNorm_(b.tracking_code);
-    // The code a manager typed may be the bank's short tracking code OR the long reference number (BankDetails).
+    const amt=bankAmount_(b.amount);
+    // The code a manager typed may be the bank's short tracking code OR the reference/POS number (BankDetails).
     let codeOk,pool=bankAll;
     if(bx){
       pool=bx.byAmount.get(amt)||[];
-      codeOk=x=>tr!==''&&bx.codes.get(x).some(c=>bankSameCode_(c,tr));
+      codeOk=x=>bx.codes.get(x).some(c=>reqCodes.some(rc=>bankSameCode_(c,rc)));
     } else {
       const detailByBank={};rows_('BankDetails').forEach(x=>{detailByBank[String(x.obj.bank_id)]=x.obj;});
-      codeOk=x=>{const d=detailByBank[String(x.obj.id)]||{};return tr!==''&&[x.obj.tracking_code,d.reference_number,d.pos_reference_code].map(bankCodeNorm_).some(c=>bankSameCode_(c,tr));};
+      codeOk=x=>{
+        const d=detailByBank[String(x.obj.id)]||{};
+        const rowCodes=[x.obj.tracking_code,d.reference_number,d.pos_reference_code].reduce(function(acc,val){
+          bankExtractCodes_(val).forEach(function(c){if(acc.indexOf(c)<0)acc.push(c);});
+          return acc;
+        },[]);
+        return rowCodes.some(c=>reqCodes.some(rc=>bankSameCode_(c,rc)));
+      };
     }
     // A statement row has NO school until its terminal/card is registered, while the app already knows the school of
     // the payment it matched: accept an empty school, prefer the same school, then still-unmatched rows, then the lowest id.
     const schoolOk=x=>!b.school_id||String(x.obj.school_id||'').trim()===''||String(x.obj.school_id)===String(b.school_id);
     const base=pool.filter(x=>bankAmount_(x.obj.amount)===amt&&codeOk(x)&&schoolOk(x));
-    // Prefer the exact date; otherwise accept a close date (the bank may post a day or two after the receipt).
+    // Prefer the exact date; otherwise accept a close date (<= 5 days) and finally any matching row by exact amount+code.
     let cands=b.date?base.filter(x=>String(x.obj.date).slice(0,10)===String(b.date).slice(0,10)):base;
     if(!cands.length&&b.date) cands=base.filter(x=>bankDayDiff_(x.obj.date,b.date)<=5);
+    if(!cands.length&&b.date) cands=base;
     const rank=x=>(String(x.obj.matched_transaction_id||'')!==''?4:0)+(b.school_id&&String(x.obj.school_id)===String(b.school_id)?0:1);
     cands.sort((p,q)=>rank(p)-rank(q)||Number(p.obj.id)-Number(q.obj.id));
     hit=cands[0]||null;
@@ -1774,102 +1812,176 @@ function transactionReview_(b){
   }
   return {success:true,approved:approved,review_status:status,updated_rows:touched};
 }
-function bankCodeNorm_(v){return digits_(v==null?'':v).replace(/[^0-9A-Za-z]/g,'').replace(/^0+(?=.)/,'');}
-function bankSameCode_(a,b){if(!a||!b)return false;if(a===b)return true;return a.length>=8&&b.length>=8&&(a.endsWith(b)||b.endsWith(a));}
+function bankCodeNorm_(v){
+  var s=String(v==null?'':v)
+    .replace(/[۰-۹]/g,function(c){return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c));})
+    .replace(/[٠-٩]/g,function(c){return String('٠١٢٣٤٥٦٧٨٩'.indexOf(c));})
+    .trim()
+    .replace(/\.0+$/,'');
+  return s.replace(/[^0-9A-Za-z]/g,'').replace(/^0+(?=.)/,'');
+}
+function bankExtractCodes_(v){
+  var raw=String(v==null?'':v)
+    .replace(/[۰-۹]/g,function(c){return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c));})
+    .replace(/[٠-٩]/g,function(c){return String('٠١٢٣٤٥٦٧٨٩'.indexOf(c));})
+    .trim();
+  if(!raw) return [];
+  var seen={},out=[];
+  var add=function(p){
+    var c=bankCodeNorm_(p);
+    if(c && c!=='بانکی' && !seen[c]){seen[c]=true;out.push(c);}
+  };
+  add(raw);
+  raw.split(/[/\\|،,;؛\s\-–—]+/).forEach(function(part){
+    if(part && part.trim().length>=2) add(part);
+  });
+  return out;
+}
+function bankSameCode_(a,b){
+  if(!a||!b)return false;
+  if(a===b)return true;
+  var minLen=Math.min(a.length,b.length),maxLen=Math.max(a.length,b.length);
+  return minLen>=6&&maxLen>=8&&(a.endsWith(b)||b.endsWith(a));
+}
 function bankDayDiff_(a,b){const x=new Date(String(a||'').slice(0,10)),y=new Date(String(b||'').slice(0,10));if(isNaN(x.getTime())||isNaN(y.getTime()))return 0;return Math.abs((x.getTime()-y.getTime())/86400000);}
 function bankReconcile_(b){
   auth_(b,['senior','admin']);
-  const bankRows=rows_('Bank');
-  const bankDetailById={};rows_('BankDetails').forEach(x=>{bankDetailById[String(x.obj.bank_id)]=x.obj;});
-  const reconcileTermMap=bankTerminalMap_(bankRulesLoad_());
-  const banks=bankRows.map(x=>x.obj);
-  const txRows=rows_('Transactions'); let matched=0,unmatched=0;
-  const usedBankIds={};
-  // Reserve bank rows that are already linked, so one deposit cannot match multiple app transactions.
-  bankRows.forEach(x=>{
-    const z=x.obj;
-    if(String(z.matched)==='true' || String(z.matched_transaction_id||'')!=='') usedBankIds[String(z.id)]=true;
-  });
-  txRows.forEach(x=>{
-    const t=x.obj;
-    // Student debts are accounting obligations, not bank deposits and must never be reconciled with Bank.
-    if(String(t.kind)==='debt'){
-      const linked=bankRows.find(z=>String(z.obj.matched_transaction_id||'')===String(t.id));
-      if(linked){
-        const z=linked.obj;
-        updateRow_('Bank',linked.row,[z.id,z.date,z.school_id,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,'',false,z.approved]);
-        delete usedBankIds[String(z.id)];
-      }
-      if(String(t.reconciled)==='true') updateRow_('Transactions',x.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,false,t.approved,t.source_id,t.payment_source||'']);
-      return;
-    }
-    if(!bankEligible_(t)||String(t.payment_source)==='چک')return;
-    // Keep a previously saved link stable on subsequent reconciliation runs.
-    const existing=bankRows.find(z=>String(z.obj.matched_transaction_id||'')===String(t.id));
-    if(existing){
-      usedBankIds[String(existing.obj.id)]=true;
-      matched++;
-      if(String(t.reconciled)!=='true') updateRow_('Transactions',x.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,true,t.approved,t.source_id,t.payment_source||'']);
-      return;
-    }
-    // A bank row without a school (unregistered / shared POS terminal) may only match a payment of one of its terminal's schools.
-    const schoolOk=z=>{
+  const outerCache=syncRowsCacheEnabled_,outerCacheObj=syncRowsCache_,outerDeferred=deferredWrites_,outerDeferredHeaders=deferredHeaders_;
+  if(!outerCache){syncRowsCache_=Object.create(null);syncRowsCacheEnabled_=true;}
+  if(!outerDeferred){deferredWrites_={};deferredHeaders_={};}
+  try {
+    const bankRows=rows_('Bank');
+    const bankDetailById={};rows_('BankDetails').forEach(x=>{bankDetailById[String(x.obj.bank_id)]=x.obj;});
+    const reconcileTermMap=bankTerminalMap_(bankRulesLoad_());
+    const txRows=rows_('Transactions'); let matched=0,unmatched=0;
+    const usedBankIds={},bankByMatchedTx={},bankByAmount={},bankCodesById={},bankById={};
+    // Index bank rows once to avoid O(T*B) scans while preserving linked rows.
+    bankRows.forEach(x=>{
+      const z=x.obj,idStr=String(z.id);
+      bankById[idStr]=x;
+      if(String(z.matched)==='true' || String(z.matched_transaction_id||'')!=='') usedBankIds[idStr]=true;
+      const mtx=String(z.matched_transaction_id||'');
+      if(mtx&&!bankByMatchedTx[mtx]) bankByMatchedTx[mtx]=x;
+      const amtKey=String(bankAmount_(z.amount));
+      if(!bankByAmount[amtKey]) bankByAmount[amtKey]=[];
+      bankByAmount[amtKey].push(x);
+      const d=bankDetailById[idStr]||{};
+      const codes=[z.tracking_code,d.reference_number,d.pos_reference_code].reduce(function(acc,val){
+        bankExtractCodes_(val).forEach(function(c){if(acc.indexOf(c)<0)acc.push(c);});
+        return acc;
+      },[]);
+      bankCodesById[idStr]=codes;
+    });
+    const dirCompatible=function(d,t){
+      const dir=String(d&&d.direction||'unknown');
+      if(!dir||dir==='unknown') return true;
+      return dir==='withdrawal'?String(t.kind)==='expense':String(t.kind)!=='expense';
+    };
+    const schoolOk=function(z,t){
       const sid=String(z.school_id||'').trim();
       if(sid!=='')return sid===String(t.school_id);
       const d=bankDetailById[String(z.id)]||{};
       const list=bankTermNorm_(d.terminal_number)?(reconcileTermMap[bankTermNorm_(d.terminal_number)]||[]):[];
       return !list.length||list.indexOf(String(t.school_id))>=0;
     };
-    const available=z=>!usedBankIds[String(z.id)] && schoolOk(z) && Number(z.amount)===Number(t.amount);
-    // The code the manager typed may be the receipt's tracking number OR its reference number; the date must be close.
-    const txCode=bankCodeNorm_(t.tracking_code);
-    const codeOk=z=>{const d=bankDetailById[String(z.id)]||{};return [z.tracking_code,d.reference_number].map(bankCodeNorm_).some(c=>bankSameCode_(c,txCode));};
-    const exact=bankRows.filter(z=>txCode!==''&&available(z.obj)&&bankDayDiff_(z.obj.date,t.date)<=5&&codeOk(z.obj));
-    // Amount alone cannot identify a deposit. Ambiguous/no-reference entries stay manual.
-    const hitRow=exact.length===1?exact[0]:null;
-    if(hitRow){
-      const z=hitRow.obj;
-      usedBankIds[String(z.id)]=true;
-      updateRow_('Bank',hitRow.row,[z.id,z.date,String(z.school_id||'').trim()===''?t.school_id:z.school_id,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,String(t.id),true,z.approved]);
-      matched++;
-      updateRow_('Transactions',x.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,true,t.approved,t.source_id,t.payment_source||'']);
-    } else {
-      unmatched++;
-      if(String(t.reconciled)==='true') updateRow_('Transactions',x.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,false,t.approved,t.source_id,t.payment_source||'']);
-    }
-  });
-  // Resolve cheques from bank rows: approved cheques the bank shows as paid/returned, and cheques the senior
-  // already marked as collected (status paid) that still wait for their bank statement row.
-  const chequeRows=rows_('Cheques');
-  chequeRows.forEach(x=>{
-    const c=x.obj;
-    const clearedByUser=String(c.status)==='paid'&&String(c.collection_status)==='cleared';
-    if((String(c.status)!=='approved'&&!clearedByUser) || String(c.bank_reconciled)==='true') return;
-    const hits=banks.filter(z=>!usedBankIds[String(z.id)] && String(z.tracking_code||'')===String(c.sayad_id||'') && String(z.school_id)===String(c.school_id) && Number(z.amount)===Number(c.amount));
-    const hit=hits.length===1?hits[0]:null;
-    if(!hit) return;
-    usedBankIds[String(hit.id)]=true;
-    const ledger=chequeLedger_(c).ledger||rows_('Transactions').find(z=>String(z.obj.kind)==='payment'&&String(z.obj.payment_source)==='چک'&&String(z.obj.tracking_code)===String(c.sayad_id)&&String(z.obj.school_id)===String(c.school_id));
-    const bankRecord=bankRows.find(z=>String(z.obj.id)===String(hit.id));
-    if(bankRecord&&ledger){
-      const z=bankRecord.obj,t=ledger.obj;
-      updateRow_('Bank',bankRecord.row,[z.id,z.date,z.school_id,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,String(t.id),true,z.approved]);
-      updateRow_('Transactions',ledger.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,true,t.approved,t.source_id,t.payment_source]);
-    }
-    const desc=String(hit.description||''); const bounced=/(برگشت|برگشتی|بلامحل|پاس نشده|پاس نشد|عدم پرداخت|عودت)/i.test(desc);
-    if(bounced&&ledger){
-      const tuition=findRow_('Tuition',ledger.obj.source_id);
-      if(tuition)voidRecord_('Tuition',tuition.row);
-      const t=ledger.obj;
-      updateRow_('Transactions',ledger.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,false,t.approved,t.source_id,t.payment_source]);
-      voidRecord_('Transactions',ledger.row);
-    }
-    const patch={status:bounced?'bounced':'paid',bank_reconciled:true,bank_status:bounced?'bounced':'paid',bank_date:hit.date,collection_status:bounced?'not_cleared':'cleared'};
-    if(!String(c.cleared_date||'')) patch.cleared_date=hit.date;
-    patchRow_('Cheques',x.row,patch);
-    if(bounced) addSystemMessage_('⚠️ چک صیادی '+c.sayad_id+' دانش‌آموز با سررسید '+c.due_date+' پاس نشده/برگشت خورده است. مدیر مدرسه و کاربر ارشد باید پیگیری کنند.',c.school_id);
-  });
-  return {success:true,matched:matched,unmatched:unmatched};
+    txRows.forEach(x=>{
+      const t=x.obj,tIdStr=String(t.id);
+      // Student debts are accounting obligations, not bank deposits and must never be reconciled with Bank.
+      if(String(t.kind)==='debt'){
+        const linked=bankByMatchedTx[tIdStr]||null;
+        if(linked){
+          const z=linked.obj;
+          updateRow_('Bank',linked.row,[z.id,z.date,z.school_id,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,'',false,z.approved]);
+          delete usedBankIds[String(z.id)];
+          delete bankByMatchedTx[tIdStr];
+        }
+        if(String(t.reconciled)==='true') updateRow_('Transactions',x.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,false,t.approved,t.source_id,t.payment_source||'']);
+        return;
+      }
+      if(!bankEligible_(t)||String(t.payment_source)==='چک')return;
+      // Keep a previously saved link stable on subsequent reconciliation runs.
+      const existing=bankByMatchedTx[tIdStr]||null;
+      if(existing){
+        usedBankIds[String(existing.obj.id)]=true;
+        matched++;
+        if(String(t.reconciled)!=='true') updateRow_('Transactions',x.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,true,t.approved,t.source_id,t.payment_source||'']);
+        return;
+      }
+      const amtPool=bankByAmount[String(bankAmount_(t.amount))]||[];
+      const txCodes=bankExtractCodes_(t.tracking_code);
+      let hitRow=null;
+      if(txCodes.length && amtPool.length){
+        const candidates=amtPool.filter(z=>{
+          const zo=z.obj,zid=String(zo.id),d=bankDetailById[zid]||{};
+          if(usedBankIds[zid]||!schoolOk(zo,t)||!dirCompatible(d,t)) return false;
+          const bCodes=bankCodesById[zid]||[];
+          return bCodes.some(c=>txCodes.some(tc=>bankSameCode_(c,tc)));
+        });
+        const near5=candidates.filter(z=>bankDayDiff_(z.obj.date,t.date)<=5);
+        if(near5.length===1) hitRow=near5[0];
+        else if(near5.length===0 && txCodes.some(tc=>tc.length>=4)){
+          const wide45=candidates.filter(z=>bankDayDiff_(z.obj.date,t.date)<=45);
+          if(wide45.length===1) hitRow=wide45[0];
+        }
+      }
+      if(hitRow){
+        const z=hitRow.obj;
+        usedBankIds[String(z.id)]=true;
+        updateRow_('Bank',hitRow.row,[z.id,z.date,String(z.school_id||'').trim()===''?t.school_id:z.school_id,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,tIdStr,true,z.approved]);
+        matched++;
+        updateRow_('Transactions',x.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,true,t.approved,t.source_id,t.payment_source||'']);
+      } else {
+        unmatched++;
+        if(String(t.reconciled)==='true') updateRow_('Transactions',x.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,false,t.approved,t.source_id,t.payment_source||'']);
+      }
+    });
+    // Resolve cheques from bank rows: approved cheques the bank shows as paid/returned, and cheques the senior
+    // already marked as collected (status paid) that still wait for their bank statement row.
+    const chequeRows=rows_('Cheques');
+    chequeRows.forEach(x=>{
+      const c=x.obj;
+      const clearedByUser=String(c.status)==='paid'&&String(c.collection_status)==='cleared';
+      if((String(c.status)!=='approved'&&!clearedByUser) || String(c.bank_reconciled)==='true') return;
+      const sayadNorm=bankCodeNorm_(c.sayad_id||'');
+      if(!sayadNorm) return;
+      const amtPool=bankByAmount[String(bankAmount_(c.amount))]||[];
+      const hits=amtPool.filter(zr=>{
+        const z=zr.obj,zid=String(z.id);
+        if(usedBankIds[zid]) return false;
+        const sid=String(z.school_id||'').trim();
+        if(sid!==''&&sid!==String(c.school_id)) return false;
+        return (bankCodesById[zid]||[]).some(bc=>bankSameCode_(bc,sayadNorm));
+      });
+      const hitRec=hits.length===1?hits[0]:null;
+      if(!hitRec) return;
+      const hit=hitRec.obj;
+      usedBankIds[String(hit.id)]=true;
+      const ledger=chequeLedger_(c).ledger||txRows.find(z=>String(z.obj.kind)==='payment'&&String(z.obj.payment_source)==='چک'&&bankSameCode_(bankCodeNorm_(z.obj.tracking_code),sayadNorm)&&String(z.obj.school_id)===String(c.school_id));
+      if(ledger){
+        const z=hit,t=ledger.obj;
+        updateRow_('Bank',hitRec.row,[z.id,z.date,String(z.school_id||'').trim()===''?c.school_id:z.school_id,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,String(t.id),true,z.approved]);
+        updateRow_('Transactions',ledger.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,true,t.approved,t.source_id,t.payment_source]);
+      }
+      const desc=String(hit.description||''); const bounced=/(برگشت|برگشتی|بلامحل|پاس نشده|پاس نشد|عدم پرداخت|عودت)/i.test(desc);
+      if(bounced&&ledger){
+        const tuition=findRow_('Tuition',ledger.obj.source_id);
+        if(tuition)voidRecord_('Tuition',tuition.row);
+        const t=ledger.obj;
+        updateRow_('Transactions',ledger.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,false,t.approved,t.source_id,t.payment_source]);
+        voidRecord_('Transactions',ledger.row);
+      }
+      const patch={status:bounced?'bounced':'paid',bank_reconciled:true,bank_status:bounced?'bounced':'paid',bank_date:hit.date,collection_status:bounced?'not_cleared':'cleared'};
+      if(!String(c.cleared_date||'')) patch.cleared_date=hit.date;
+      patchRow_('Cheques',x.row,patch);
+      if(bounced) addSystemMessage_('⚠️ چک صیادی '+c.sayad_id+' دانش‌آموز با سررسید '+c.due_date+' پاس نشده/برگشت خورده است. مدیر مدرسه و کاربر ارشد باید پیگیری کنند.',c.school_id);
+    });
+    if(!outerDeferred) flushDeferredWrites_();
+    return {success:true,matched:matched,unmatched:unmatched};
+  } finally {
+    if(!outerDeferred){deferredWrites_=null;deferredHeaders_={};}
+    if(!outerCache){syncRowsCacheEnabled_=false;syncRowsCache_=Object.create(null);}
+    else{syncRowsCacheEnabled_=outerCache;syncRowsCache_=outerCacheObj;}
+  }
 }
 function defaultBankRules_(){
   return {
@@ -2241,12 +2353,13 @@ function bankUpload_(b){
     // file then used to create a second copy of every row.
     const dupKey=(amount,track,date,direction,card)=>[Number(amount),String(track||'').trim(),String(date||'').slice(0,10),String(direction||'unknown'),String(card||'').replace(/\D/g,'')].join('|');
     const detailOf={};rows_('BankDetails').forEach(x=>{detailOf[String(x.obj.bank_id)]=x.obj;});
-    const seen={};rows_('Bank').forEach(x=>{const o=x.obj,d=detailOf[String(o.id)]||{};seen[dupKey(o.amount,o.tracking_code,o.date,d.direction,d.source_card_number)]=true;});
+    const seen={};rows_('Bank').forEach(x=>{const o=x.obj,d=detailOf[String(o.id)]||{};const code=String(o.tracking_code||'').trim()||String(d.reference_number||'').trim()||String(d.pos_reference_code||'').trim();seen[dupKey(o.amount,code,o.date,d.direction,d.source_card_number)]=true;});
     let nextBankId=nextId_('Bank');
     const bankList=[],detailList=[];
     b.rows.forEach(r=>{
-      const amount=Number(r.amount)||0,track=String(r.tracking_code||'').trim();
-      if(!amount||(!track&&!String(r.description||'').trim())){skipped++;return;}
+      const amount=Number(r.amount)||0,track=String(r.tracking_code||'').trim(),refCode=String(r.reference_number||'').trim(),posCode=String(r.pos_reference_code||'').trim();
+      const anyCode=track||refCode||posCode;
+      if(!amount||(!anyCode&&!String(r.description||'').trim())){skipped++;return;}
       const terminal=bankTermNorm_(r.terminal_number);
       // School comes ONLY from a registered POS terminal or a registered petty card. No default school.
       let schoolId='';
@@ -2259,15 +2372,15 @@ function bankUpload_(b){
       }
       const direction=String(r.direction||'unknown');
       const sourceCard=String(r.source_card_number||'').replace(/\D/g,'');
-      const key=dupKey(amount,track,r.date,direction,sourceCard);
+      const key=dupKey(amount,anyCode,r.date,direction,sourceCard);
       if(seen[key]){skipped++;return;}
       seen[key]=true;
       const bankId=nextBankId++;
       bankList.push([bankId,String(r.date||''),schoolId,amount,String(r.description||''),track,String(r.bank_account||r.card_number||''),now_(),'','false','false']);
       detailList.push([
         bankId,String(r.source_card_number||''),String(r.destination_card_number||''),String(r.terminal_number||''),
-        String(r.direction||'unknown'),r.balance===''?'':Number(r.balance||0),String(r.reference_number||''),
-        String(r.pos_reference_code||''),r.fee_amount===''?'':Number(r.fee_amount||0),String(r.account_suffix||''),
+        String(r.direction||'unknown'),r.balance===''?'':Number(r.balance||0),refCode,
+        posCode,r.fee_amount===''?'':Number(r.fee_amount||0),String(r.account_suffix||''),
         String(r.transaction_time||''),String(r.settlement_date||'')
       ]);
       addedBankIds.push(bankId);added++;
@@ -2546,7 +2659,8 @@ function syncPayload_(b){
       messages:(messages_(b)||{}).data||[],
       staffWorkLogs:(staffWorkLogs_(b)||{}).data||[],
       payroll:(payroll_(b)||{}).data||[],
-      bankAccounts:isSenior_(u)?((bankAccounts_(b)||{}).data||[]):[]
+      bankAccounts:isSenior_(u)?((bankAccounts_(b)||{}).data||[]):[],
+      activityLogs:isSenior_(u)?((activityLogs_(Object.assign({},b,{all:true}))||{}).data||[]):[]
     };
   } finally {
     syncRowsCacheEnabled_ = false;

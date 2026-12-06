@@ -56,6 +56,7 @@ import { postToAppsScript } from '../../services/googleSheets';
 import { BankAccount, BankTransaction, Transaction, Student } from '../../types';
 import {
   autoMatchBankRows,
+  bankMatchesTxCode,
   buildAccountReport,
   buildTerminalRegistry,
   classifyStream,
@@ -64,6 +65,7 @@ import {
   ownerOfRow,
   type PosAccountRule,
   rowBelongsToAccount,
+  safeDayDiff,
 } from '../../utils/bankReconcile';
 import { parseBankExcel, sameAccountNumber, type BankExcelKind } from '../../utils/bankExcel';
 import { BankTodoPanel } from '../bank/BankTodoPanel';
@@ -385,6 +387,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         const combined = [
           b.tracking_code,
           b.reference_number,
+          b.pos_reference_code,
           b.description,
           b.terminal_number,
           b.card_number,
@@ -792,8 +795,8 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         if (parsed.fileAccount && account.account_number && !sameAccountNumber(parsed.fileAccount, account.account_number)) {
           throw new Error(`این فایل مربوط به حساب ${parsed.fileAccount} است، ولی شما در صفحه‌ی «${account.name}» (${account.account_number}) هستید. فایل را در صفحه‌ی حساب درست وارد کنید.`);
         }
-        const keyOf = (b: { date: string; amount: number; tracking_code?: string; reference_number?: string; terminal_number?: string; direction?: string; source_card_number?: string }) =>
-          [b.date, b.amount, b.tracking_code || b.reference_number || '', normalizeTerminal(b.terminal_number), b.direction || '', normalizeCard(b.source_card_number)].join('|');
+        const keyOf = (b: { date: string; amount: number; tracking_code?: string; reference_number?: string; pos_reference_code?: string; terminal_number?: string; direction?: string; source_card_number?: string }) =>
+          [b.date, b.amount, b.tracking_code || '', b.reference_number || '', b.pos_reference_code || '', normalizeTerminal(b.terminal_number), b.direction || '', normalizeCard(b.source_card_number)].join('|');
         const existing = new Set(bankTransactions.filter((b) => rowBelongsToAccount(b, account)).map(keyOf));
         const fresh = parsed.rows.filter((r) => !existing.has(keyOf(r)));
         const duplicates = parsed.rows.length - fresh.length;
@@ -884,18 +887,24 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     return pool.filter((s) => matchesStudentSearch(s, resolveStudentSearch)).slice(0, 15);
   }, [students, resolveRow, resolveSchoolId, resolveStudentSearch]);
 
-  // Candidate book transactions for manual link
+  // Candidate book transactions for manual link (code-matching candidates sorted first, then nearest date)
   const candidateBookTxs = useMemo(() => {
     if (!resolveRow) return [];
-    return transactions.filter((t) => {
-      if (t.reconciled) return false;
-      // چک تا وقتی مدیر ارشد «وصول» را تأیید نکرده با بانک تطبیق داده نمی‌شود.
-      if (isUncollectedChequeTx(t, cheques)) return false;
-      if (resolveSchoolId && t.school_id !== resolveSchoolId) return false;
-      // Proximity or amount
-      if (Number(t.amount) === Number(resolveRow.amount)) return true;
-      return false;
-    }).slice(0, 10);
+    return transactions
+      .filter((t) => {
+        if (t.reconciled) return false;
+        // چک تا وقتی مدیر ارشد «وصول» را تأیید نکرده با بانک تطبیق داده نمی‌شود.
+        if (isUncollectedChequeTx(t, cheques)) return false;
+        if (resolveSchoolId && t.school_id !== resolveSchoolId) return false;
+        return Number(t.amount) === Number(resolveRow.amount);
+      })
+      .sort((a, b) => {
+        const aCode = bankMatchesTxCode(resolveRow, a.tracking_code) ? 0 : 1;
+        const bCode = bankMatchesTxCode(resolveRow, b.tracking_code) ? 0 : 1;
+        if (aCode !== bCode) return aCode - bCode;
+        return safeDayDiff(resolveRow.date, a.date) - safeDayDiff(resolveRow.date, b.date);
+      })
+      .slice(0, 30);
   }, [transactions, cheques, resolveRow, resolveSchoolId]);
 
   // Same-amount records from another school are shown as blocked, not silently hidden.
@@ -1515,7 +1524,8 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                         <span className="font-sans">📅 {jalaliFromGregorian(row.date)}</span>
                         {row.transaction_time && <span>⏰ {row.transaction_time}</span>}
                         {row.tracking_code && <span>پیگیری: {row.tracking_code}</span>}
-                        {row.reference_number && <span>مرجع RRN: {row.reference_number}</span>}
+                        {row.reference_number && <span>ارجاع / مرجع: {row.reference_number}</span>}
+                        {row.pos_reference_code && <span>فیش / حواله: {row.pos_reference_code}</span>}
                         {row.terminal_number && <span>پایانه: {row.terminal_number}</span>}
                         {row.card_number && <span>کارت: {row.card_number}</span>}
                       </div>
@@ -1701,6 +1711,8 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                                 <div className="text-gray-400 font-mono text-[11px] flex flex-wrap gap-2">
                                   {row.transaction_time && <span>زمان: {row.transaction_time}</span>}
                                   {row.tracking_code && <span>پیگیری: {row.tracking_code}</span>}
+                                  {row.reference_number && <span>ارجاع: {row.reference_number}</span>}
+                                  {row.pos_reference_code && <span>حواله: {row.pos_reference_code}</span>}
                                   {row.assigned_purpose && (
                                     <span className="font-sans text-purple-700 font-bold">
                                       بابت: {row.assigned_purpose}
@@ -1803,6 +1815,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                         )}
                         <span className="text-gray-400 font-mono">📅 {jalaliFromGregorian(row.date)}</span>
                         {row.tracking_code && <span className="text-gray-400 font-mono">پیگیری: {row.tracking_code}</span>}
+                        {row.reference_number && <span className="text-gray-400 font-mono">ارجاع: {row.reference_number}</span>}
                       </div>
                       <div className="font-bold text-gray-800">{row.description}</div>
                       {row.assigned_purpose && (
@@ -2192,7 +2205,11 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
               {/* Row Context */}
               <div className="p-3 rounded-2xl bg-purple-50 text-xs text-purple-950 space-y-1">
                 <div>📅 تاریخ: <span className="font-mono font-bold">{jalaliFromGregorian(resolveRow.date)}</span></div>
-                <div>پیگیری / ارجاع: <span className="font-mono font-bold">{resolveRow.tracking_code || resolveRow.reference_number || '—'}</span></div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1">
+                  <span>پیگیری: <span className="font-mono font-bold">{resolveRow.tracking_code || '—'}</span></span>
+                  {resolveRow.reference_number && <span>ارجاع / مرجع: <span className="font-mono font-bold">{resolveRow.reference_number}</span></span>}
+                  {resolveRow.pos_reference_code && <span>فیش / حواله: <span className="font-mono font-bold">{resolveRow.pos_reference_code}</span></span>}
+                </div>
                 <div>شرح صورتحساب: <span>{resolveRow.description || '—'}</span></div>
               </div>
 
@@ -2355,26 +2372,38 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                   </div>
 
                   <div className="max-h-52 overflow-y-auto space-y-1.5 border border-gray-100 rounded-2xl p-2 bg-gray-50/50">
-                    {candidateBookTxs.map((tx) => (
-                      <div
-                        key={tx.id}
-                        onClick={() => handleLinkExistingTx(tx)}
-                        className="p-3 rounded-xl bg-white hover:bg-purple-50 border border-gray-200 cursor-pointer flex items-center justify-between text-xs"
-                      >
-                        <div>
-                          <div className="font-bold text-gray-800">
-                            سند #{tx.id} · {tx.kind} {tx.student_name ? `(${tx.student_name})` : ''}
+                    {candidateBookTxs.map((tx) => {
+                      const codeMatches = bankMatchesTxCode(resolveRow, tx.tracking_code);
+                      return (
+                        <div
+                          key={tx.id}
+                          onClick={() => handleLinkExistingTx(tx)}
+                          className={`p-3 rounded-xl cursor-pointer flex items-center justify-between text-xs border ${
+                            codeMatches
+                              ? 'bg-emerald-50/70 hover:bg-emerald-100/70 border-emerald-300'
+                              : 'bg-white hover:bg-purple-50 border-gray-200'
+                          }`}
+                        >
+                          <div>
+                            <div className="font-bold text-gray-800 flex flex-wrap items-center gap-1.5">
+                              <span>سند #{tx.id} · {tx.kind} {tx.student_name ? `(${tx.student_name})` : ''}</span>
+                              {codeMatches && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-black">
+                                  کد منطبق
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-gray-400 text-[10px]">
+                              تاریخ: {jalaliFromGregorian(tx.date)} · پیگیری/ارجاع: {tx.tracking_code || '—'}
+                            </div>
                           </div>
-                          <div className="text-gray-400 text-[10px]">
-                            تاریخ: {jalaliFromGregorian(tx.date)} · پیگیری: {tx.tracking_code || '—'}
+                          <div className="text-purple-700 font-bold flex items-center gap-1 shrink-0">
+                            <span>پیوند با این سند</span>
+                            <Link2 className="w-3.5 h-3.5" />
                           </div>
                         </div>
-                        <div className="text-purple-700 font-bold flex items-center gap-1">
-                          <span>پیوند با این سند</span>
-                          <Link2 className="w-3.5 h-3.5" />
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                     {candidateBookTxs.length === 0 && (
                       <div className="text-center text-xs text-gray-400 py-4">
                         هیچ سند ثبت‌شده با این مبلغ دقیق در دفاتر یافت نشد. می‌توانید از گزینه‌های ثبت شهریه یا ثبت هزینه استفاده کنید.

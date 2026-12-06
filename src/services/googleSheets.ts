@@ -35,6 +35,7 @@ export interface SheetLoadResult {
   staffWorkLogs?: StaffWorkLog[];
   payroll?: PayrollPayment[];
   bankAccounts?: BankAccount[];
+  activityLogs?: any[];
   stats: {
     studentsCount: number;
     transactionsCount: number;
@@ -890,38 +891,65 @@ export const loadDataFromAppsScript = async (
     return out;
   };
 
-  // Apps Script allows only a limited number of simultaneous executions (shared by all users),
-  // so run a few parts at a time: the important ones first, the big bank table last.
+  // Full sync: try the single-shot atomic `sync` endpoint first (1 HTTP round-trip + shared server sheet cache).
+  // Only fall back to per-table requests if single-shot fails or times out on a very large sheet.
   const onlySet = options.only && options.only.length ? new Set(options.only) : null;
-  const queue = PARTS.filter((p) => (!p.seniorOnly || isSeniorRole) && (!onlySet || onlySet.has(p.key))).sort((a, b) => Number(!!b.core) - Number(!!a.core) || Number(a.key === 'bank') - Number(b.key === 'bank'));
-  const outcomes: PartOutcome[] = [];
-  // Keep Apps Script concurrency modest; the transaction reader has a larger budget
-  // because it enriches each ledger row with student/expense metadata.
-  const worker = async () => {
-    for (let part = queue.shift(); part; part = queue.shift()) outcomes.push(await fetchPart(part));
-  };
-  await Promise.all(Array.from({ length: 3 }, worker));
-  const authFail = outcomes.find((o) => o.auth);
-  if (authFail) return failResult(authFail.auth!, 'auth');
+  let failedParts: Array<{ key: string; label: string; net?: { kind: NetErrorKind; message: string }; serverError?: string }> = [];
+  let notRequestedKeys: string[] = onlySet ? PARTS.filter((p) => !onlySet.has(p.key)).map((p) => p.key) : [];
 
-  const byKey: Record<string, PartOutcome> = {};
-  outcomes.forEach((o) => (byKey[o.key] = o));
-  const studentsPart = byKey.students;
-  if (!onlySet && !studentsPart?.data) {
-    // Without the student list there is nothing trustworthy to apply.
-    if (studentsPart?.net) return failResult(studentsPart.net.message, studentsPart.net.kind);
-    return failResult(`دریافت دانش‌آموزان انجام نشد: ${studentsPart?.serverError || 'پاسخ سرور دریافت نشد.'}`, 'server');
+  if (!onlySet) {
+    const startedAt = Date.now();
+    try {
+      const r = await requestJson(cleanUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'sync', token: authToken, owner: OWNER_EMAIL }),
+        mode: 'cors',
+      }, 45000);
+      const json = r.data;
+      if (r.ok && json && json.success === true && Array.isArray(json.students)) {
+        rawData = json;
+        rawData.bankTransactions = rawData.bank || rawData.bankTransactions || [];
+      } else if (json && json.success === false && isAuthMessage(json.error)) {
+        return failResult(String(json.error), 'auth');
+      } else {
+        diagnostics.push(`sync: HTTP ${r.status}, ${Date.now() - startedAt}ms, ${String(json?.error || (r.parseFailed ? 'invalid json' : 'fallback')).slice(0, 140)}`);
+      }
+    } catch (err: any) {
+      const c = classifyFetchError(err);
+      if (c.kind === 'offline') return failResult(c.message, 'offline');
+      diagnostics.push(`sync: ${err?.name || 'Error'}; ${String(err?.message || c.message).slice(0, 120)}; ${Date.now() - startedAt}ms`);
+    }
   }
 
-  rawData = { success: true } as any;
-  PARTS.forEach((p) => {
-    const o = byKey[p.key];
-    if (o?.data) rawData[p.key] = o.data;
-  });
-  rawData.bankTransactions = rawData.bank;
-  const failedParts = outcomes.filter((o) => !o.data && !o.auth);
-  // جدول‌هایی که اصلاً درخواست نشدند هم «دریافت‌نشده» هستند تا روی گوشی پاک/بازنویسی نشوند.
-  const notRequestedKeys = onlySet ? PARTS.filter((p) => !onlySet.has(p.key)).map((p) => p.key) : [];
+  if (!rawData) {
+    // Fallback / partial refresh (`only`): download tables with modest concurrency.
+    const queue = PARTS.filter((p) => (!p.seniorOnly || isSeniorRole) && (!onlySet || onlySet.has(p.key))).sort((a, b) => Number(!!b.core) - Number(!!a.core) || Number(a.key === 'bank') - Number(b.key === 'bank'));
+    const outcomes: PartOutcome[] = [];
+    const worker = async () => {
+      for (let part = queue.shift(); part; part = queue.shift()) outcomes.push(await fetchPart(part));
+    };
+    await Promise.all(Array.from({ length: Math.min(4, Math.max(1, queue.length)) }, worker));
+    const authFail = outcomes.find((o) => o.auth);
+    if (authFail) return failResult(authFail.auth!, 'auth');
+
+    const byKey: Record<string, PartOutcome> = {};
+    outcomes.forEach((o) => (byKey[o.key] = o));
+    const studentsPart = byKey.students;
+    if (!onlySet && !studentsPart?.data) {
+      if (studentsPart?.net) return failResult(studentsPart.net.message, studentsPart.net.kind);
+      return failResult(`دریافت دانش‌آموزان انجام نشد: ${studentsPart?.serverError || 'پاسخ سرور دریافت نشد.'}`, 'server');
+    }
+
+    rawData = { success: true } as any;
+    PARTS.forEach((p) => {
+      const o = byKey[p.key];
+      if (o?.data) rawData[p.key] = o.data;
+    });
+    rawData.bankTransactions = rawData.bank;
+    failedParts = outcomes.filter((o) => !o.data && !o.auth);
+  }
+
   const partialError = failedParts.length
     ? `بخشی از اطلاعات دریافت نشد (${failedParts.map((o) => `${o.label}: ${o.net?.message || o.serverError || 'نامشخص'}`).join('، ')}). سایر بخش‌ها بروزرسانی شد.`
     : undefined;
@@ -1186,29 +1214,34 @@ export const loadDataFromAppsScript = async (
     cheques,
     categories: Array.isArray(rawData.categories) ? rawData.categories.map((x: any) => ({ id: String(x.id), name: String(x.name || ''), active: x.active !== false && String(x.active) !== 'false' })).filter((x: ExpenseCategory) => x.name) : [],
     managers,
-    bankTransactions: rawBank.map((b: any, idx: number) => ({
-      id: Number(b.id) || idx + 1, date: dateFromExcelSerial(b.date) || todayGregorian(),
-      school_id: Number(b.school_id) || 1, school_name: schoolMap.get(Number(b.school_id) || 1),
-      amount: Number(String(b.amount || 0).replace(/[^\d.-]/g, '')) || 0,
-      tracking_code: String(b.tracking_code || ''), bank_account: String(b.bank_account || ''),
-      description: String(b.description || ''), reconciled: b.matched === true || String(b.matched) === 'true' || b.reconciled === true,
-      matched_transaction_id: b.matched_transaction_id ? (ledgerToAppId.get(String(b.matched_transaction_id)) ?? 200000000 + Number(b.matched_transaction_id)) : undefined,
-      direction: (b.direction || 'unknown') as BankTransaction['direction'],
-      balance: b.balance !== '' && b.balance !== undefined && b.balance !== null ? Number(b.balance) : undefined,
-      card_number: b.card_number || undefined,
-      source_card_number: b.source_card_number || undefined,
-      destination_card_number: b.destination_card_number || undefined,
-      terminal_number: b.terminal_number || undefined,
-      reference_number: b.reference_number || undefined,
-      pos_reference_code: b.pos_reference_code || undefined,
-      fee_amount: b.fee_amount !== '' && b.fee_amount !== undefined && b.fee_amount !== null ? Number(b.fee_amount) : undefined,
-      account_suffix: b.account_suffix || undefined,
-      transaction_time: b.transaction_time || undefined,
-      settlement_date: b.settlement_date || undefined,
-      assigned_student_id: b.assigned_student_id ? Number(b.assigned_student_id) : undefined,
-      assigned_student_name: b.assigned_student_name || undefined,
-      assigned_purpose: b.assigned_purpose || undefined,
-    })),
+    bankTransactions: rawBank.map((b: any, idx: number) => {
+      const bSchoolId = Number(b.school_id) || 0;
+      return {
+        id: Number(b.id) || idx + 1, date: dateFromExcelSerial(b.date) || todayGregorian(),
+        school_id: bSchoolId, school_name: bSchoolId ? schoolMap.get(bSchoolId) : undefined,
+        amount: Number(String(b.amount || 0).replace(/[^\d.-]/g, '')) || 0,
+        tracking_code: String(b.tracking_code || ''), bank_account: String(b.bank_account || ''),
+        description: String(b.description || ''), reconciled: b.matched === true || String(b.matched) === 'true' || b.reconciled === true,
+        matched_transaction_id: b.matched_transaction_id
+          ? (ledgerToAppId.get(String(b.matched_transaction_id)) ?? (Number(b.matched_app_transaction_id) || (200000000 + Number(b.matched_transaction_id))))
+          : undefined,
+        direction: (b.direction || 'unknown') as BankTransaction['direction'],
+        balance: b.balance !== '' && b.balance !== undefined && b.balance !== null ? Number(b.balance) : undefined,
+        card_number: b.card_number || undefined,
+        source_card_number: b.source_card_number || undefined,
+        destination_card_number: b.destination_card_number || undefined,
+        terminal_number: b.terminal_number || undefined,
+        reference_number: b.reference_number || undefined,
+        pos_reference_code: b.pos_reference_code || undefined,
+        fee_amount: b.fee_amount !== '' && b.fee_amount !== undefined && b.fee_amount !== null ? Number(b.fee_amount) : undefined,
+        account_suffix: b.account_suffix || undefined,
+        transaction_time: b.transaction_time || undefined,
+        settlement_date: b.settlement_date || undefined,
+        assigned_student_id: b.assigned_student_id ? Number(b.assigned_student_id) : undefined,
+        assigned_student_name: b.assigned_student_name || undefined,
+        assigned_purpose: b.assigned_purpose || undefined,
+      };
+    }),
     messages: (Array.isArray(rawData.messages) ? rawData.messages : []).map((m: any) => ({
       id: String(m.id), message: String(m.message || ''), created_at: String(m.created_at || ''), author_name: String(m.author_name || ''),
     })).filter((m: SeniorMessage) => m.message),
@@ -1234,6 +1267,7 @@ export const loadDataFromAppsScript = async (
       tafsili_code: a.tafsili_code || undefined, initial_balance: Number(a.initial_balance || 0), is_active: a.is_active !== false && String(a.is_active) !== 'false',
       notes: a.notes || undefined, created_at: a.created_at || undefined,
     })),
+    activityLogs: Array.isArray(rawData.activityLogs) ? rawData.activityLogs : undefined,
     staff: rawStaff.map((st: any, idx: number) => ({
       id: Number(st.id) || idx + 1,
       school_id: Number(st.school_id) || 1,

@@ -228,7 +228,7 @@ export const BankAccountsScreen: React.FC = () => {
         direction: isDeposit ? 'deposit' : 'withdrawal',
         title: bt.description || (isDeposit ? 'واریز تطبیق‌یافته بانکی' : 'برداشت بانکی'),
         party_name: bt.assigned_student_name || 'تراکنش تطبیق‌یافته',
-        tracking_code: bt.tracking_code || bt.pos_reference_code || '',
+        tracking_code: bt.tracking_code || bt.reference_number || bt.pos_reference_code || '',
         pos_terminal: bt.terminal_number || matchedAccount?.pos_terminal_number,
         amount: Math.abs(bt.amount),
         school_id: bt.school_id,

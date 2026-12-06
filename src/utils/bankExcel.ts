@@ -86,7 +86,7 @@ const toTime = (val: unknown): string => {
   return '';
 };
 
-const codeText = (val: unknown) => toLatinDigits(val).replace(/\s+/g, ' ').trim();
+const codeText = (val: unknown) => toLatinDigits(val).replace(/\s+/g, ' ').trim().replace(/\.0+$/, '');
 
 /** Header cells and the account number printed above the table. */
 function locateTable(matrix: unknown[][]): { headerIdx: number; headers: string[]; fileAccount: string } | null {
@@ -111,7 +111,8 @@ function locateTable(matrix: unknown[][]): { headerIdx: number; headers: string[
 
 export function detectFormat(headers: string[]): BankExcelFormat {
   const h = new Set(headers.map(normalizeHeader));
-  if (h.has('کدپایانه') && h.has('کدارجاع') && h.has('مبلغ') && h.has('شمارهپیگیری')) return 'pos_shaparak';
+  const hasAny = (names: string[]) => names.some((n) => h.has(n));
+  if (hasAny(['کدپایانه', 'شمارهپایانه']) && hasAny(['کدارجاع', 'شمارهارجاع']) && h.has('مبلغ') && hasAny(['شمارهپیگیری', 'کدپیگیری'])) return 'pos_shaparak';
   if (h.has('شرحتراکنش') && h.has('برداشت') && h.has('واریز')) return 'saderat_statement';
   return 'generic';
 }
@@ -176,14 +177,14 @@ export function parseBankExcel(data: ArrayBuffer, kind: BankExcelKind, account: 
       const amount = toAmount(get('مبلغ'));
       const date = toIsoDate(get('تاریخ تراکنش'));
       if (!amount || !date) { result.skippedNoAmount++; return; }
-      const terminal = normalizeTerminal(get('کد پایانه'));
+      const terminal = normalizeTerminal(get('کد پایانه') || get('شماره پایانه'));
       const fee = toAmount(get('کارمزد'));
       push({
         date,
         amount,
         school_id: 0, // never guessed — see utils/bankReconcile.ownerOfRow
-        tracking_code: codeText(get('شماره پیگیری')),
-        reference_number: codeText(get('کد ارجاع')),
+        tracking_code: codeText(get('شماره پیگیری') || get('کد پیگیری')),
+        reference_number: codeText(get('کد ارجاع') || get('شماره ارجاع')),
         terminal_number: terminal,
         account_suffix: accountSuffix,
         bank_account: accountNumber || account.name,
@@ -217,9 +218,9 @@ export function parseBankExcel(data: ArrayBuffer, kind: BankExcelKind, account: 
         date,
         amount,
         school_id: 0,
-        tracking_code: codeText(get('شماره پیگیری')),
-        reference_number: codeText(get('شماره مرجع/قرارداد')),
-        pos_reference_code: codeText(get('فیش / حواله')),
+        tracking_code: codeText(get('شماره پیگیری') || get('کد پیگیری')),
+        reference_number: codeText(get('شماره مرجع/قرارداد') || get('شماره مرجع') || get('شماره ارجاع') || get('کد ارجاع')),
+        pos_reference_code: codeText(get('فیش / حواله') || get('فیش/حواله') || get('فیش') || get('شماره حواله')),
         // The "serial" column of a purchase is the SHOP's terminal, so it is deliberately not a terminal_number.
         source_card_number: normalizeCard(get('شماره کارت مبدا')) || undefined,
         destination_card_number: normalizeCard(get('شماره کارت مقصد')) || undefined,
@@ -261,7 +262,8 @@ export function parseBankExcel(data: ArrayBuffer, kind: BankExcelKind, account: 
       amount,
       school_id: 0,
       tracking_code: codeText(find(['شماره پیگیری', 'کد پیگیری', 'پیگیری', 'tracking', 'trace'])),
-      reference_number: codeText(find(['شماره ارجاع', 'کد ارجاع', 'شماره مرجع', 'rrn'])),
+      reference_number: codeText(find(['شماره ارجاع', 'کد ارجاع', 'شماره مرجع/قرارداد', 'شماره مرجع', 'کد مرجع', 'ارجاع', 'مرجع', 'rrn', 'reference'])),
+      pos_reference_code: codeText(find(['فیش / حواله', 'فیش/حواله', 'شماره فیش', 'شماره حواله', 'فیش', 'حواله', 'voucher'])),
       terminal_number: terminal,
       source_card_number: sourceCard || undefined,
       account_suffix: accountSuffix,

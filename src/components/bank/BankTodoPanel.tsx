@@ -59,6 +59,8 @@ const GroupCard: React.FC<{ group: ResponsibleGroup; onResolve: (row: BankTransa
                   {jalaliFromGregorian(row.date)}
                   {row.terminal_number ? ` · پایانه ${row.terminal_number}` : ''}
                   {row.tracking_code && row.tracking_code !== 'بانکی' ? ` · پیگیری ${row.tracking_code}` : ''}
+                  {row.reference_number ? ` · ارجاع ${row.reference_number}` : ''}
+                  {row.pos_reference_code ? ` · حواله ${row.pos_reference_code}` : ''}
                 </div>
                 {row.description && <div className="text-[11px] text-gray-400 truncate">{row.description}</div>}
               </div>
