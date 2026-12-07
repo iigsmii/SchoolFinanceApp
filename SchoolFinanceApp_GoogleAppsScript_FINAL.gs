@@ -203,7 +203,7 @@ function doGet(e) {
     if(action==='app_version') return json_(appVersion_(b));
     if(action==='activity_logs')return json_(activityLogs_(b));
     if(action==='sms_logs') return json_(smsLogs_(b));
-    return json_({success:true,service:'SchoolFinanceApp Google Backend',version:'2.25.8',time:now_()});
+    return json_({success:true,service:'SchoolFinanceApp Google Backend',version:'2.25.10',time:now_()});
   } catch(err) { return json_({success:false,error:String(err.message||err)}); }
 }
 
@@ -2811,7 +2811,7 @@ function syncPayload_(b){
     const bankData=(bank_(b)||{}).data||[];
     const payload={
       success:true,
-      backend_version:'2.25.9',
+      backend_version:'2.25.10',
       students:(students_(b)||{}).data||[],
       schools:(schools_(b)||{}).data||[],
       staff:(staff_(b)||{}).data||[],
@@ -3502,7 +3502,7 @@ function appVersion_(b){
     notes:settings['android_update_notes']||'',
     force_update:String(settings['android_force_update']||'false').toLowerCase()==='true',
     release_enabled:String(settings['android_release_enabled']||'false').toLowerCase()==='true',
-    backend_version:'2.25.7'
+    backend_version:'2.25.10'
   };
 }
 
