@@ -3684,13 +3684,19 @@ function voidRecord_(name,row){
   ['voided','voided_at'].forEach((key,i)=>{let headers=sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(String);let col=headers.indexOf(key)+1;if(!col){col=sh.getLastColumn()+1;sh.getRange(1,col).setValue(key);}sh.getRange(row,col).setValue(i===0?true:now_());});
 }
 
+// SpreadsheetApp.openById() is a slow service call (standalone script: getActiveSpreadsheet() is null) and
+// sheet_() used to trigger it for EVERY sheet access (64 times in one "sync"). Keep ONE handle per execution.
+var activeSsCache_ = null;
+var sheetHandleCache_ = Object.create(null);
 function getActiveSs_() {
+  if (activeSsCache_) return activeSsCache_;
   try {
     const act = SpreadsheetApp.getActiveSpreadsheet();
-    if (act) return act;
+    if (act) { activeSsCache_ = act; return act; }
   } catch(e) {}
   try {
-    return SpreadsheetApp.openById(CFG.SPREADSHEET_ID);
+    activeSsCache_ = SpreadsheetApp.openById(CFG.SPREADSHEET_ID);
+    return activeSsCache_;
   } catch(e) {
     return null;
   }
@@ -3703,6 +3709,7 @@ var OUTBOX_BATCH_CACHE_ = true;
 var outboxCacheGuard_ = false;
 function sheet_(name) {
   if (outboxCacheGuard_) rowsCacheDrop_(name);
+  if (sheetHandleCache_[name]) return sheetHandleCache_[name];
   const ss = getActiveSs_();
   if (!ss) return null;
   let sh = ss.getSheetByName(name);
@@ -3711,6 +3718,7 @@ function sheet_(name) {
     sh.getRange(1, 1, 1, HEADERS[name].length).setValues([HEADERS[name]]);
     sh.setFrozenRows(1);
   }
+  if (sh) sheetHandleCache_[name] = sh;
   return sh;
 }
 
@@ -3734,14 +3742,22 @@ function sheetTimeZone_() {
   } catch(_) {}
   return Session.getScriptTimeZone() || 'Asia/Tehran';
 }
+var dateFmtCache_ = [null, Object.create(null), Object.create(null)];
+function fmtDateCached_(value, tz, mode) {
+  const k = value.getTime();
+  const c = dateFmtCache_[mode];
+  let r = c[k];
+  if (r === undefined) { r = Utilities.formatDate(value, tz, mode === 2 ? 'yyyy-MM-dd HH:mm:ss' : 'yyyy-MM-dd'); c[k] = r; }
+  return r;
+}
 function normalizeSheetDate_(table, header, value, cachedTz) {
   if (!(value instanceof Date) || !Number.isFinite(value.getTime())) return value;
   const key = String(header || '').trim().toLowerCase();
   const tz = cachedTz || sheetTimeZone_();
   const timestamp = (key === 'date' && table === 'ActivityLogs') ||
     /(?:_at|_time|timestamp)$/.test(key);
-  if (timestamp) return Utilities.formatDate(value, tz, 'yyyy-MM-dd HH:mm:ss');
-  if (DATE_ONLY_KEYS_.has(key)) return Utilities.formatDate(value, tz, 'yyyy-MM-dd');
+  if (timestamp) return fmtDateCached_(value, tz, 2);
+  if (DATE_ONLY_KEYS_.has(key)) return fmtDateCached_(value, tz, 1);
   return value;
 }
 
@@ -3778,7 +3794,7 @@ function rows_(name,includeVoided) {
       let val=v[col.j];
       if(col.dateMode!==0 && (val instanceof Date) && Number.isFinite(val.getTime())){
         if(!tz) tz=sheetTimeZone_();
-        val=Utilities.formatDate(val,tz,col.dateMode===2?'yyyy-MM-dd HH:mm:ss':'yyyy-MM-dd');
+        val=fmtDateCached_(val,tz,col.dateMode);
       }
       obj[col.h]=val;
       if(!hasValue && val!=='' && val!==undefined) hasValue=true;
