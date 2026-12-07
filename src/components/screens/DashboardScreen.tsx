@@ -128,6 +128,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
   const deferredDebtorSearchQuery = useDeferredValue(debtorSearchQuery);
   const [debtorSortBy, setDebtorSortBy] = useState<'debt_desc' | 'debt_asc' | 'name' | 'grade' | 'school'>('debt_desc');
   const [showAllDebtors, setShowAllDebtors] = useState(false);
+  const [selectedDebtorGrade, setSelectedDebtorGrade] = useState('all');
 
   // Pending items for Senior Manager review
   const pendingReviewCount = useMemo(() => {
@@ -283,7 +284,30 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     return filtered;
   }, [financialStudents, getStudentBalance, deferredDebtorSearchQuery, debtorSortBy]);
 
-  const displayedDebtors = showAllDebtors ? debtorsList : debtorsList.slice(0, 5);
+  const debtorGradeOptions = useMemo(
+    () => Array.from(new Set(debtorsList.map((item) => item.student.grade).filter(Boolean)))
+      .sort((a, b) => a.localeCompare(b, 'fa')),
+    [debtorsList]
+  );
+
+  const gradeDebtorSummary = useMemo(() => {
+    const summary = new Map<string, { count: number; debt: number }>();
+    debtorsList.forEach(({ student, debt }) => {
+      const grade = student.grade || 'بدون پایه';
+      const current = summary.get(grade) || { count: 0, debt: 0 };
+      current.count += 1;
+      current.debt += debt;
+      summary.set(grade, current);
+    });
+    return Array.from(summary.entries())
+      .map(([grade, values]) => ({ grade, ...values }))
+      .sort((a, b) => b.debt - a.debt);
+  }, [debtorsList]);
+
+  const gradeFilteredDebtors = selectedDebtorGrade === 'all'
+    ? debtorsList
+    : debtorsList.filter((item) => item.student.grade === selectedDebtorGrade);
+  const displayedDebtors = showAllDebtors ? gradeFilteredDebtors : gradeFilteredDebtors.slice(0, 5);
 
   const menuItems = [
     { id: 'students', label: 'دانش‌آموزان', icon: Users, color: 'text-blue-600', bg: 'bg-blue-50' },
@@ -897,6 +921,45 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
       </>
       )}
 
+      {isSenior && selectedFinancialSchoolId === 0 && (
+        <div className="bg-white rounded-3xl p-4 sm:p-5 border border-[#e5dde8] shadow-xs space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-black text-[#341648]">مقایسه عملکرد مالی مدارس</h3>
+              <p className="text-[11px] text-gray-400 mt-1">مقایسه وصول شهریه، بدهی و هزینه‌ها در تمام واحدهای آموزشی</p>
+            </div>
+            <span className="text-[10px] font-bold text-purple-700 bg-purple-50 rounded-lg px-2 py-1">مدیریت ارشد</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[620px] text-xs text-right">
+              <thead><tr className="text-gray-500 border-b border-gray-100">
+                <th className="py-2 px-2 font-bold">مدرسه</th><th className="py-2 px-2 font-bold">شهریه مصوب</th><th className="py-2 px-2 font-bold">وصولی</th><th className="py-2 px-2 font-bold">درصد وصول</th><th className="py-2 px-2 font-bold">مانده بدهی</th><th className="py-2 px-2 font-bold">هزینه‌ها</th>
+              </tr></thead>
+              <tbody>
+                {schools.filter((school) => school.active).map((school) => {
+                  const schoolTransactions = transactions.filter((t) => t.school_id === school.id && t.review_status !== 'rejected');
+                  const assigned = schoolTransactions.filter((t) => t.kind === 'شهریه_بدهی').reduce((sum, t) => sum + (t.debit || 0), 0);
+                  const collected = schoolTransactions.filter((t) => t.kind === 'شهریه').reduce((sum, t) => sum + (t.credit || 0), 0);
+                  const expenses = schoolTransactions.filter((t) => t.kind === 'هزینه').reduce((sum, t) => sum + (t.debit || t.amount || 0), 0);
+                  const outstanding = students.filter((student) => student.school_id === school.id)
+                    .reduce((sum, student) => sum + Math.max(0, getStudentBalance(student.id).balance), 0);
+                  const rate = assigned > 0 ? Math.min(100, Math.round((collected / assigned) * 100)) : 100;
+                  return <tr key={school.id} className="border-b border-gray-50 last:border-0">
+                    <td className="py-2.5 px-2 font-bold text-[#341648]">{school.name}</td>
+                    <td className="py-2.5 px-2 font-mono">{formatRial(assigned)}</td>
+                    <td className="py-2.5 px-2 font-mono text-emerald-700">{formatRial(collected)}</td>
+                    <td className="py-2.5 px-2"><span className={rate < 50 ? 'text-rose-700 font-bold' : 'text-emerald-700 font-bold'}>{toPersianDigits(rate)}٪</span></td>
+                    <td className="py-2.5 px-2 font-mono text-rose-700">{formatRial(outstanding)}</td>
+                    <td className="py-2.5 px-2 font-mono">{formatRial(expenses)}</td>
+                  </tr>;
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-[10px] text-gray-400">درصد وصول از نسبت وصولی به شهریه مصوب محاسبه می‌شود؛ مانده بدهی بر اساس مانده حساب دانش‌آموزان است.</p>
+        </div>
+      )}
+
       {overviewOnly && (
       <>
       {/* Tuition collection trend belongs with financial reports and debtors */}
@@ -913,7 +976,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
               <div className="flex items-center gap-2">
                 <h3 className="text-sm sm:text-base font-black text-[#341648]">لیست بدهکاران شهریه</h3>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold">
-                  {debtorsList.length} دانش‌آموز بدهکار
+                  {gradeFilteredDebtors.length} دانش‌آموز بدهکار
                 </span>
               </div>
               <p className="text-[11px] text-gray-400">
@@ -923,6 +986,10 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <select value={selectedDebtorGrade} onChange={(e) => setSelectedDebtorGrade(e.target.value)} className="px-2 py-1.5 rounded-xl border border-gray-200 bg-[#fcfaff] text-xs font-bold text-[#341648]" aria-label="فیلتر پایه تحصیلی بدهکاران">
+              <option value="all">همه پایه‌ها</option>
+              {debtorGradeOptions.map((grade) => <option key={grade} value={grade}>پایه {grade}</option>)}
+            </select>
             {/* Sort Selector */}
             <div className="flex items-center gap-1 bg-[#fcfaff] px-2 py-1 rounded-xl border border-gray-200 text-xs">
               <ArrowUpDown className="w-3.5 h-3.5 text-gray-500" />
@@ -944,10 +1011,26 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
               className="text-xs font-bold text-[#62205f] hover:underline px-2 py-1"
               style={{ color: accentColor }}
             >
-              {showAllDebtors ? 'نمایش خلاصه (۵ نفر)' : `مشاهده همه (${debtorsList.length} نفر)`}
+              {showAllDebtors ? 'نمایش خلاصه (۵ نفر)' : `مشاهده همه (${gradeFilteredDebtors.length} نفر)`}
             </button>
           </div>
         </div>
+
+        {gradeDebtorSummary.length > 0 && (
+          <div className="rounded-2xl border border-[#ede5ef] bg-[#fcfaff] p-3 space-y-2">
+            <div className="text-xs font-bold text-[#341648]">خلاصه بدهکاران به تفکیک پایه</div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+              {gradeDebtorSummary.map((item) => (
+                <button key={item.grade} type="button" onClick={() => setSelectedDebtorGrade(selectedDebtorGrade === item.grade ? 'all' : item.grade)} className={`rounded-xl border p-2 text-right transition-all ${selectedDebtorGrade === item.grade ? 'border-[#62205f] bg-purple-100' : 'border-gray-200 bg-white hover:border-purple-300'}`}>
+                  <div className="text-[10px] text-gray-500">پایه {item.grade}</div>
+                  <div className="text-xs font-black text-[#341648] mt-1">{toPersianDigits(item.count)} بدهکار</div>
+                  <div className="text-[10px] font-bold text-rose-700 mt-1">{formatRial(item.debt)} ریال</div>
+                </button>
+              ))}
+            </div>
+            {selectedDebtorGrade !== 'all' && <button type="button" onClick={() => setSelectedDebtorGrade('all')} className="text-[11px] font-bold text-purple-700">حذف فیلتر پایه</button>}
+          </div>
+        )}
 
         {/* Search input with dedicated search button */}
         <PersianSearchInput
