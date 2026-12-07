@@ -109,22 +109,66 @@ export function findPettyCard(row: BankTransaction, cards: PettyCardRule[], acco
     (!Number(c.bankAccountId) || !account || Number(c.bankAccountId) === Number(account.id)));
 }
 
+export const MAX_BANK_FEE_AMOUNT = 500000;
+
+export const normalizeBankText = (val: unknown): string =>
+  toLatinDigits(val)
+    .replace(/[يى]/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[\u200c\u200f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+const isTransferOrAchNormalized = (norm: string): boolean => {
+  if (!norm) return false;
+  const mentionsAch = /(?:^|[^a-z])(?:ach|ahc|swift)(?:[a-z0-9]*)(?:$|[^a-z])/i.test(norm);
+  const hasCompoundFee = /و\s*کارمزد/.test(norm);
+  const startsWithFee = /^(?:کارمزد|ابونمان|آبونمان|ابونمه|آبونمه|هزینه\s*(?:پیامک|خدمات\s*بانکی)|commission\b|bank\s*fee\b|service\s*charge\b)/.test(norm);
+  if (hasCompoundFee) return true;
+  if (mentionsAch && !/^کارمزد(?:\s|$)/.test(norm)) return true;
+  if (startsWithFee) return false;
+  return /^(?:حواله|انتقال|واریز|برداشت|پایا|ساتنا|پل|شبا|خرید|پرداخت\s*قبض|چک|اقساط|تسهیلات)/i.test(norm) ||
+    /(?:انتقال\s*وجه|کارت\s*به\s*کارت|واریز\s*از|برداشت\s*از|\bwire\s*transfer\b|\btransfer\b)/i.test(norm);
+};
+
+export const isBankFeeText = (description: unknown, assignedPurpose?: unknown): boolean => {
+  const descNorm = normalizeBankText(description);
+  if (isTransferOrAchNormalized(descNorm)) return false;
+  const startsWithFee = /^(?:کارمزد|ابونمان|آبونمان|ابونمه|آبونمه|هزینه\s*(?:پیامک|خدمات\s*بانکی)|commission\b|bank\s*fee\b|service\s*charge\b)/.test(descNorm);
+  if (startsWithFee) return true;
+  if (/(?:کارمزد|ابونمان|آبونمان|ابونمه|آبونمه|پیامک|sms\s*fee|service\s*charge|commission|\bfee\b)/i.test(descNorm)) return true;
+  const purposeNorm = normalizeBankText(assignedPurpose);
+  return purposeNorm.includes('کارمزد');
+};
+
+export const isBankFeeRow = (
+  row: Pick<BankTransaction, 'amount' | 'direction' | 'description' | 'assigned_purpose' | 'fee_amount' | 'terminal_number'>,
+): boolean => {
+  const amount = Number(row.amount || 0);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_BANK_FEE_AMOUNT) return false;
+  if (row.direction === 'deposit' || row.direction === 'pos_sale') return false;
+  if (normalizeTerminal(row.terminal_number)) return false;
+  const descNorm = normalizeBankText(row.description);
+  if (isTransferOrAchNormalized(descNorm)) return false;
+  if (isBankFeeText(row.description, row.assigned_purpose)) return true;
+  const feeAmt = Number(row.fee_amount || 0);
+  return Number.isFinite(feeAmt) && feeAmt > 0 && feeAmt <= MAX_BANK_FEE_AMOUNT;
+};
+
+export const isFeeExpenseTx = (
+  tx: Pick<Transaction, 'kind' | 'expense_category_id' | 'expense_category_name' | 'description' | 'comment' | 'tracking_code'>,
+): boolean => {
+  if (tx.kind !== 'هزینه') return false;
+  if (String(tx.expense_category_id || '') === '10') return true;
+  const blob = normalizeBankText([tx.expense_category_name, tx.description, tx.comment, tx.tracking_code].filter(Boolean).join(' '));
+  return /(?:کارمزد|ابونمان|آبونمان|پیامک|bank\s*fee|^fee-)/i.test(blob);
+};
+
 export function classifyStream(row: BankTransaction, registry: TerminalRegistry, cards: PettyCardRule[], account: BankAccount | null): BankStream {
-  const desc = String(row.description || '').toLowerCase();
-  const purpose = String(row.assigned_purpose || '');
-  // Transfer/withdrawal wording takes precedence over fee keywords. Bank statements often
-  // append "کارمزد" to a transfer description (for example "حواله ACH و کارمزد");
-  // that does NOT make the full withdrawal amount a fee.
-  const isTransfer = /(?:\bach\b|\bach[-\s]?transfer\b|\bwire\s*transfer\b|\btransfer\b|\bswift\b|حواله|انتقال(?:\s*وجه)?|کارت\s*به\s*کارت|واریز\s*به|برداشت(?:\s*از)?|پایا|ساتنا)/i.test(desc);
-  const isStandaloneFee = /(کارمزد|fee|commission|آبونمان|پیامک|service charge)/i.test(desc) && !isTransfer;
-  // fee_amount is an explicit fee field only when the row itself is not a transfer.
-  const isFee = row.direction !== 'pos_sale' && !isTransfer && (
-    Number(row.fee_amount || 0) > 0 ||
-    isStandaloneFee ||
-    purpose.includes('کارمزد')
-  );
-  if (isFee && row.direction !== 'pos_sale') return 'fees';
   if (row.direction === 'pos_sale' || normalizeTerminal(row.terminal_number)) return 'pos';
+  if (isBankFeeRow(row)) return 'fees';
   if (findPettyCard(row, cards, account)) return 'petty';
   return 'other';
 }
@@ -176,7 +220,7 @@ export function ownerOfRow(row: BankTransaction, registry: TerminalRegistry, car
 export interface AutoMatch {
   bankId: number;
   txId: number;
-  tier: 'reference' | 'petty_card' | 'pos_terminal';
+  tier: 'reference' | 'petty_card' | 'pos_terminal' | 'bank_fee';
   schoolId: number;
 }
 
@@ -341,6 +385,41 @@ export function autoMatchBankRows(
       return viaPos && safeDayDiff(b.date, t.date) <= 3;
     });
     if (hits.length === 1) { take(b, hits[0], 'pos_terminal', schoolIds.length === 1 ? schoolIds[0] : 0); done.add(b.id); }
+  });
+
+  // Tier 4 — Standalone bank fee (<= 500,000 Rials): match existing fee expenses even without tracking codes,
+  // or pair identical same-day fees within a single compatible school 1-to-1.
+  open.forEach((b) => {
+    if (done.has(b.id) || !isBankFeeRow(b)) return;
+    const owner = ownerOfRow(b, ctx.registry, ctx.cards, ctx.account);
+    const knownSchoolId = owner.schoolId || Number(b.school_id || 0) || Number(ctx.account?.school_id || 0);
+
+    const explicitHit = eligible.find((t) =>
+      !used.has(t.id) &&
+      t.kind === 'هزینه' &&
+      Number(t.amount) === Number(b.amount) &&
+      Number(t.bank_transaction_id || 0) === Number(b.id) &&
+      (!knownSchoolId || Number(t.school_id) === knownSchoolId));
+    if (explicitHit) { take(b, explicitHit, 'bank_fee', knownSchoolId); done.add(b.id); return; }
+
+    const candidates = eligible
+      .filter((t) => {
+        if (used.has(t.id) || !isFeeExpenseTx(t)) return false;
+        if (Number(t.amount) !== Number(b.amount)) return false;
+        if (knownSchoolId && Number(t.school_id) !== knownSchoolId) return false;
+        if (!knownSchoolId && owner.candidateSchoolIds.length && !owner.candidateSchoolIds.includes(Number(t.school_id))) return false;
+        return safeDayDiff(b.date, t.date) <= CODE_MATCH_DAYS;
+      })
+      .sort((a, c) => safeDayDiff(b.date, a.date) - safeDayDiff(b.date, c.date) || Number(a.id) - Number(c.id));
+
+    if (!candidates.length) return;
+    const minDiff = safeDayDiff(b.date, candidates[0].date);
+    const nearest = candidates.filter((t) => safeDayDiff(b.date, t.date) === minDiff);
+    const distinctSchools = new Set(nearest.map((t) => Number(t.school_id)));
+    if (nearest.length === 1 || distinctSchools.size === 1) {
+      take(b, nearest[0], 'bank_fee', knownSchoolId || Number(nearest[0].school_id) || 0);
+      done.add(b.id);
+    }
   });
 
   return out;

@@ -60,6 +60,7 @@ import {
   buildAccountReport,
   buildTerminalRegistry,
   classifyStream,
+  MAX_BANK_FEE_AMOUNT,
   normalizeCard,
   normalizeTerminal,
   ownerOfRow,
@@ -319,6 +320,38 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     [posTerminals, schools, posAccounts],
   );
 
+  const activeSchools = useMemo(() => schools.filter((s) => s.active !== false), [schools]);
+
+  const inferredAccountSchoolId = useMemo(() => {
+    const own = Number(selectedBankAccount?.school_id || 0);
+    if (own > 0) return own;
+    if (selectedBankAccount) {
+      const posSchools = Array.from(
+        new Set(
+          posAccounts
+            .filter((p) => Number(p.bankAccountId) === Number(selectedBankAccount.id) && Number(p.schoolId) > 0)
+            .map((p) => Number(p.schoolId)),
+        ),
+      );
+      if (posSchools.length === 1) return posSchools[0];
+    }
+    if (activeSchools.length === 1) return Number(activeSchools[0].id);
+    return 0;
+  }, [selectedBankAccount, posAccounts, activeSchools]);
+
+  const [feeTargetSchoolId, setFeeTargetSchoolId] = useState<number>(
+    () => inferredAccountSchoolId || selectedSchoolId || Number(activeSchools[0]?.id || 0),
+  );
+
+  useEffect(() => {
+    if (inferredAccountSchoolId > 0) setFeeTargetSchoolId(inferredAccountSchoolId);
+    else if (selectedSchoolId > 0) setFeeTargetSchoolId(selectedSchoolId);
+    else if (!feeTargetSchoolId && activeSchools.length > 0) setFeeTargetSchoolId(Number(activeSchools[0].id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inferredAccountSchoolId, selectedSchoolId, activeSchools]);
+
+  const effectiveFeeSchoolId = inferredAccountSchoolId || feeTargetSchoolId || 0;
+
   // Stream of a bank row: pos / petty / fees / other
   const getTransactionStream = (row: BankTransaction) => classifyStream(row, terminalRegistry, pettyCashCards, selectedBankAccount);
 
@@ -565,14 +598,50 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     setExpandedDates(next);
   };
 
+  // AUTOMATIC MATCHING of this account's bank rows with the registered transactions.
+  // Rules live in utils/bankReconcile.ts: same code + amount, registered petty card, registered POS terminal, or standalone fee;
+  // an ambiguous row is never matched.
+  const runAutoMatch = (matchedBankIdsOut?: Set<number>): number => {
+    const accountRows = bankTransactions.filter((b) => rowBelongsToAccount(b, selectedBankAccount));
+    const matches = autoMatchBankRows(accountRows, transactions, cheques, {
+      registry: terminalRegistry,
+      cards: pettyCashCards,
+      account: selectedBankAccount,
+    });
+    matches.forEach((m) => {
+      matchedBankIdsOut?.add(m.bankId);
+      const hit = transactions.find((t) => t.id === m.txId);
+      const row = accountRows.find((b) => b.id === m.bankId);
+      updateBankTransaction(m.bankId, {
+        reconciled: true,
+        matched_transaction_id: m.txId,
+        assigned_student_id: hit?.student_id,
+        assigned_student_name: hit?.student_name,
+        assigned_purpose: hit?.student_name
+          ? `شهریه دانش‌آموز: ${hit.student_name}`
+          : hit?.expense_category_name
+            ? `${hit.expense_category_name}${hit.description && hit.description !== hit.expense_category_name ? ` — ${hit.description}` : ''}`
+            : (hit?.description || 'تطبیق خودکار'),
+        school_id: m.schoolId || row?.school_id || 0,
+      });
+      updateTransaction(m.txId, { reconciled: true, bank_transaction_id: m.bankId });
+    });
+    return matches.length;
+  };
+
   // AUTOMATIC BANK FEE INGESTION DIRECTLY INTO EXPENSES
-  // Automatically detects all fee transactions and creates an Expense record under "کارمزد بانک" (Category 10)
-  const autoRegisterAllBankFees = () => {
+  // Pairs any matching existing fee expenses first, then creates Expense records under "کارمزد بانک" (Category 10) for remaining standalone fees.
+  const autoRegisterAllBankFees = (opts?: { silent?: boolean; excludeBankIds?: Set<number> }) => {
+    const excludeBankIds = opts?.excludeBankIds ? new Set(opts.excludeBankIds) : new Set<number>();
+    if (!opts?.excludeBankIds) {
+      runAutoMatch(excludeBankIds);
+    }
+
     const feeCategory = categories.find((c) => c.id === '10' || c.name.includes('کارمزد'))?.id || '10';
     const unregisteredFees = bankTransactions.filter((b) => {
+      if (b.reconciled || excludeBankIds.has(b.id)) return false;
       if (!rowBelongsToAccount(b, selectedBankAccount)) return false;
-      const stream = getTransactionStream(b);
-      if (stream !== 'fees') return false;
+      if (getTransactionStream(b) !== 'fees') return false;
       // Do not create a second expense when a previous auto-fee request already
       // stored this bank row id on its expense/ledger record but the Bank-side link is missing.
       const alreadyRegistered = transactions.some((t) =>
@@ -584,11 +653,15 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     });
 
     if (!unregisteredFees.length) {
-      setBannerNotice({
-        text: 'تمامی کارمزدهای بانکی از پیش در بخش هزینه‌ها ثبت و تطبیق داده شده‌اند.',
-        type: 'info',
-      });
-      return;
+      if (!opts?.silent) {
+        setBannerNotice({
+          text: excludeBankIds.size > 0
+            ? `تعداد ${excludeBankIds.size} کارمزد بانکی با اسناد هزینه موجود تطبیق یافت و کارمزد ثبت‌نشده‌ای باقی نماند.`
+            : 'تمامی کارمزدهای بانکی از پیش در بخش هزینه‌ها ثبت و تطبیق داده شده‌اند.',
+          type: 'info',
+        });
+      }
+      return { registeredCount: 0, registeredTotal: 0, skippedNoSchool: 0 };
     }
 
     let registeredCount = 0;
@@ -598,8 +671,10 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     unregisteredFees.forEach((b) => {
       try {
         const amt = Number(b.fee_amount || b.amount || 0);
-        // The school of a fee comes from the account's own school; never from a default.
-        const schoolId = ownerOfRow(b, terminalRegistry, pettyCashCards, selectedBankAccount).schoolId || Number(selectedBankAccount?.school_id || 0);
+        const schoolId =
+          ownerOfRow(b, terminalRegistry, pettyCashCards, selectedBankAccount).schoolId ||
+          Number(b.school_id || 0) ||
+          effectiveFeeSchoolId;
         if (!schoolId) { skippedNoSchool++; return; }
         const newExpense = addExpense({
           category_id: feeCategory,
@@ -626,49 +701,34 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
       }
     });
 
-    setBannerNotice({
-      text: `تعداد ${registeredCount} ردیف کارمزد بانکی به مجموع ${formatRial(registeredTotal)} ریال به صورت خودکار در بخش هزینه‌ها ثبت شد و تطبیق یافت.${skippedNoSchool ? ` (${skippedNoSchool} ردیف چون مدرسه‌اش معلوم نبود ثبت نشد)` : ''}`,
-      type: 'success',
-    });
-  };
-
-  // AUTOMATIC MATCHING of this account's bank rows with the registered transactions.
-  // Rules live in utils/bankReconcile.ts: same code + amount, registered petty card, or registered POS terminal;
-  // an ambiguous row is never matched.
-  const runAutoMatch = (): number => {
-    const accountRows = bankTransactions.filter((b) => rowBelongsToAccount(b, selectedBankAccount));
-    const matches = autoMatchBankRows(accountRows, transactions, cheques, {
-      registry: terminalRegistry,
-      cards: pettyCashCards,
-      account: selectedBankAccount,
-    });
-    matches.forEach((m) => {
-      const hit = transactions.find((t) => t.id === m.txId);
-      const row = accountRows.find((b) => b.id === m.bankId);
-      updateBankTransaction(m.bankId, {
-        reconciled: true,
-        matched_transaction_id: m.txId,
-        assigned_student_id: hit?.student_id,
-        assigned_student_name: hit?.student_name,
-        assigned_purpose: hit?.student_name
-          ? `شهریه دانش‌آموز: ${hit.student_name}`
-          : hit?.expense_category_name
-            ? `${hit.expense_category_name}${hit.description && hit.description !== hit.expense_category_name ? ` — ${hit.description}` : ''}`
-            : (hit?.description || 'تطبیق خودکار'),
-        school_id: m.schoolId || row?.school_id || 0,
-      });
-      updateTransaction(m.txId, { reconciled: true, bank_transaction_id: m.bankId });
-    });
-    return matches.length;
+    if (!opts?.silent) {
+      if (registeredCount > 0) {
+        setBannerNotice({
+          text: `تعداد ${registeredCount} ردیف کارمزد بانکی به مجموع ${formatRial(registeredTotal)} ریال به صورت خودکار در بخش هزینه‌ها ثبت شد و تطبیق یافت.${skippedNoSchool ? ` (${skippedNoSchool} ردیف چون مدرسه‌اش معلوم نبود ثبت نشد)` : ''}`,
+          type: 'success',
+        });
+      } else {
+        setBannerNotice({
+          text: 'مدرسه‌ای برای ثبت کارمزدها انتخاب نشده است؛ از کادر بالا مدرسه پیش‌فرض کارمزد را انتخاب کنید.',
+          type: 'error',
+        });
+      }
+    }
+    return { registeredCount, registeredTotal, skippedNoSchool };
   };
 
   const handleSmartReconcile = () => {
-    const count = runAutoMatch();
+    const matchedIds = new Set<number>();
+    const count = runAutoMatch(matchedIds);
+    const feeRes = isSenior
+      ? autoRegisterAllBankFees({ silent: true, excludeBankIds: matchedIds })
+      : { registeredCount: 0, registeredTotal: 0, skippedNoSchool: 0 };
+    const totalDone = count + feeRes.registeredCount;
     setBannerNotice({
-      text: count > 0
-        ? `تطبیق خودکار انجام شد: ${count} تراکنش بانکی با اسناد ثبت‌شده تطبیق یافت.`
+      text: totalDone > 0
+        ? `تطبیق خودکار انجام شد: ${count} تراکنش با اسناد ثبت‌شده تطبیق یافت${feeRes.registeredCount ? ` و ${feeRes.registeredCount} کارمزد به صورت خودکار در هزینه‌ها ثبت شد` : ''}.`
         : 'مورد جدیدی برای تطبیق خودکار پیدا نشد. ردیف‌های باقی‌مانده در «اقدام لازم» هستند.',
-      type: count > 0 ? 'success' : 'info',
+      type: totalDone > 0 ? 'success' : 'info',
     });
   };
 
@@ -880,7 +940,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
           setBannerNotice({ text: `از فایل ${label} ردیف جدیدی نبود${duplicates ? ` (${duplicates} ردیف قبلاً وارد شده بود)` : ''}.`, type: 'info' });
           return;
         }
-        const count = importBankTransactions(fresh);
+        const count = importBankTransactions(fresh, { feeSchoolId: effectiveFeeSchoolId || undefined });
         setBannerNotice({
           text: `${count} ردیف جدید از اکسل ${label} وارد شد${parsed.skippedOld ? ` (${parsed.skippedOld} ردیف قدیمی‌تر از ${importFromJalali} رد شد)` : ''}${duplicates ? ` و ${duplicates} ردیف تکراری نادیده گرفته شد` : ''}${parsed.skippedNoAmount ? `؛ ${parsed.skippedNoAmount} ردیف بدون مبلغ/تاریخ رد شد` : ''}. تطبیق خودکار در حال اجراست و مدیران مربوط به‌زودی خبردار می‌شوند.`,
           type: 'success',
@@ -896,12 +956,22 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     reader.readAsArrayBuffer(file);
   };
 
-  // Run the automatic matching once the freshly imported rows are in state.
+  // Run the automatic matching and automatic fee registration once freshly imported rows are in state.
   useEffect(() => {
     if (!pendingAutoMatch) return;
     setPendingAutoMatch(false);
-    const count = runAutoMatch();
-    if (count > 0) setBannerNotice((prev) => ({ text: `${prev?.text || ''} ${count} ردیف خودکار تطبیق خورد.`.trim(), type: 'success' }));
+    const matchedIds = new Set<number>();
+    const count = runAutoMatch(matchedIds);
+    const feeRes = isSenior
+      ? autoRegisterAllBankFees({ silent: true, excludeBankIds: matchedIds })
+      : { registeredCount: 0, registeredTotal: 0, skippedNoSchool: 0 };
+    if (count > 0 || feeRes.registeredCount > 0) {
+      const parts = [
+        count > 0 ? `${count} ردیف خودکار تطبیق خورد` : '',
+        feeRes.registeredCount > 0 ? `${feeRes.registeredCount} کارمزد در هزینه‌ها ثبت شد` : '',
+      ].filter(Boolean).join(' و ');
+      setBannerNotice((prev) => ({ text: `${prev?.text || ''} ${parts}.`.trim(), type: 'success' }));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingAutoMatch, bankTransactions]);
 
@@ -1277,7 +1347,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
               {isSenior && (
                 <button
                   type="button"
-                  onClick={autoRegisterAllBankFees}
+                  onClick={() => autoRegisterAllBankFees()}
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-600 text-amber-950 font-black text-xs shadow-md active:scale-95 transition-all"
                   title="شناسایی کارمزدهای پایا، ساتنا، آبونمان و ثبت فوری در هزینه‌ها"
                 >
@@ -1914,19 +1984,29 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                 </div>
                 <h3 className="text-lg font-black text-white">ثبت مستقیم کارمزدها در سرفصل هزینه‌های بانکی</h3>
                 <p className="text-xs text-blue-100 leading-relaxed">
-                  تراکنش‌های کارمزد پایا، ساتنا، آبونمان حساب و پیامک شاپرک به صورت اتوماتیک تشخیص داده می‌شوند و با یک کلیک مستقیماً به عنوان سند هزینه در سرفصل «کارمزد بانک» ثبت می‌گردند.
+                  کارمزدهای واقعی تا سقف {formatRial(MAX_BANK_FEE_AMOUNT)} ریال (پایا، ساتنا، انتقال وجه، آبونمان و پیامک) به‌صورت خودکار تشخیص داده و در سرفصل «کارمزد بانک» تطبیق و ثبت می‌شوند. حواله‌های ACH و مبالغ بیشتر از این سقف وارد کارمزد نمی‌شوند.
                 </p>
               </div>
 
               {isSenior && (
-                <button
-                  type="button"
-                  onClick={autoRegisterAllBankFees}
-                  className="shrink-0 px-4 py-3 rounded-2xl bg-amber-400 hover:bg-amber-500 text-amber-950 font-black text-xs shadow-lg active:scale-95 transition-all flex items-center gap-2"
-                >
-                  <Zap className="w-4 h-4" />
-                  <span>ثبت خودکار همه کارمزدها در هزینه‌ها</span>
-                </button>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+                  {inferredAccountSchoolId === 0 && activeSchools.length > 1 && (
+                    <SchoolSelect
+                      schools={activeSchools}
+                      value={feeTargetSchoolId}
+                      onChange={(value) => setFeeTargetSchoolId(Number(value))}
+                      className="text-xs py-2.5 px-3 rounded-2xl bg-white text-gray-800 font-bold border border-white/30"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => autoRegisterAllBankFees()}
+                    className="shrink-0 px-4 py-3 rounded-2xl bg-amber-400 hover:bg-amber-500 text-amber-950 font-black text-xs shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2"
+                  >
+                    <Zap className="w-4 h-4" />
+                    <span>ثبت خودکار همه کارمزدها در هزینه‌ها</span>
+                  </button>
+                </div>
               )}
             </div>
 

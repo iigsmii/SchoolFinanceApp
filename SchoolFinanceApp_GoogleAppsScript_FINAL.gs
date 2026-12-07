@@ -2026,17 +2026,60 @@ function bankSameCode_(a,b){
   return minLen>=6&&maxLen>=8&&(a.endsWith(b)||b.endsWith(a));
 }
 function bankDayDiff_(a,b){const x=new Date(String(a||'').slice(0,10)),y=new Date(String(b||'').slice(0,10));if(isNaN(x.getTime())||isNaN(y.getTime()))return 0;return Math.abs((x.getTime()-y.getTime())/86400000);}
+const MAX_BANK_FEE_AMOUNT_ = 500000;
+function bankNormalizeFeeText_(v){
+  return String(v==null?'':v)
+    .replace(/[۰-۹]/g,function(d){return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d));})
+    .replace(/[٠-٩]/g,function(d){return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d));})
+    .replace(/[يى]/g,'ی').replace(/ك/g,'ک')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g,'')
+    .replace(/[\u200c\u200f]+/g,' ')
+    .replace(/\s+/g,' ').trim().toLowerCase();
+}
+function bankIsTransferOrAchText_(norm){
+  if(!norm)return false;
+  var mentionsAch=/(?:^|[^a-z])(?:ach|ahc|swift)(?:[a-z0-9]*)(?:$|[^a-z])/i.test(norm);
+  var hasCompoundFee=/و\s*کارمزد/.test(norm);
+  var startsWithFee=/^(?:کارمزد|ابونمان|آبونمان|ابونمه|آبونمه|هزینه\s*(?:پیامک|خدمات\s*بانکی)|commission\b|bank\s*fee\b|service\s*charge\b)/.test(norm);
+  if(hasCompoundFee)return true;
+  if(mentionsAch&&!/^کارمزد(?:\s|$)/.test(norm))return true;
+  if(startsWithFee)return false;
+  return /^(?:حواله|انتقال|واریز|برداشت|پایا|ساتنا|پل|شبا|خرید|پرداخت\s*قبض|چک|اقساط|تسهیلات)/i.test(norm) ||
+    /(?:انتقال\s*وجه|کارت\s*به\s*کارت|واریز\s*از|برداشت\s*از|\bwire\s*transfer\b|\btransfer\b)/i.test(norm);
+}
+function bankIsFeeRow_(o,d){
+  var amount=bankAmount_(o&&o.amount);
+  if(!amount||amount<=0||amount>MAX_BANK_FEE_AMOUNT_)return false;
+  var dir=String(d&&d.direction||'unknown');
+  if(dir==='deposit'||dir==='pos_sale')return false;
+  if(bankTermNorm_(d&&d.terminal_number))return false;
+  var norm=bankNormalizeFeeText_(o&&o.description);
+  if(bankIsTransferOrAchText_(norm))return false;
+  if(/^(?:کارمزد|ابونمان|آبونمان|ابونمه|آبونمه|هزینه\s*(?:پیامک|خدمات\s*بانکی)|commission\b|bank\s*fee\b|service\s*charge\b)/.test(norm))return true;
+  if(/(?:کارمزد|ابونمان|آبونمان|ابونمه|آبونمه|پیامک|sms\s*fee|service\s*charge|commission|\bfee\b)/i.test(norm))return true;
+  var feeAmt=bankAmount_(d&&d.fee_amount);
+  return feeAmt>0&&feeAmt<=MAX_BANK_FEE_AMOUNT_;
+}
+function bankIsFeeExpenseTx_(t){
+  if(String(t&&t.kind)!=='expense')return false;
+  if(String(t.category_id||'')==='10')return true;
+  var blob=bankNormalizeFeeText_([t.category,t.description,t.tracking_code].filter(Boolean).join(' '));
+  return /(?:کارمزد|ابونمان|آبونمان|پیامک|bank\s*fee|^fee-)/i.test(blob);
+}
+
 function bankReconcile_(b){
-  auth_(b,['senior','admin']);
+  const u=auth_(b,['senior','admin']);
   const outerCache=syncRowsCacheEnabled_,outerCacheObj=syncRowsCache_,outerDeferred=deferredWrites_,outerDeferredHeaders=deferredHeaders_;
   if(!outerCache){syncRowsCache_=Object.create(null);syncRowsCacheEnabled_=true;}
   if(!outerDeferred){deferredWrites_={};deferredHeaders_={};}
   try {
     const bankRows=rows_('Bank');
     const bankDetailById={};rows_('BankDetails').forEach(x=>{bankDetailById[String(x.obj.bank_id)]=x.obj;});
-    const reconcileTermMap=bankTerminalMap_(bankRulesLoad_());
-    const txRows=rows_('Transactions'); let matched=0,unmatched=0;
-    const usedBankIds={},bankByMatchedTx={},bankByAmount={},bankCodesById={},bankById={};
+    const bankRules=bankRulesLoad_();
+    const reconcileTermMap=bankTerminalMap_(bankRules);
+    const txRows=rows_('Transactions'); let matched=0,unmatched=0,feesRegistered=0;
+    const usedBankIds={},usedTxIds={},bankByMatchedTx={},bankByAmount={},bankCodesById={},bankById={};
+    const deferredUnmatchedFeeTxs=[];
     // Index bank rows once to avoid O(T*B) scans while preserving linked rows.
     bankRows.forEach(x=>{
       const z=x.obj,idStr=String(z.id);
@@ -2085,6 +2128,7 @@ function bankReconcile_(b){
       const existing=bankByMatchedTx[tIdStr]||null;
       if(existing){
         usedBankIds[String(existing.obj.id)]=true;
+        usedTxIds[tIdStr]=true;
         matched++;
         if(String(t.reconciled)!=='true') updateRow_('Transactions',x.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,true,t.approved,t.source_id,t.payment_source||'']);
         return;
@@ -2103,6 +2147,7 @@ function bankReconcile_(b){
           &&schoolOk(z,t)&&dirCompatible(detail,t);
         if(canRecover){
           usedBankIds[zid]=true;
+          usedTxIds[tIdStr]=true;
           updateRow_('Bank',explicitBankRow.row,[z.id,z.date,String(z.school_id||'').trim()===''?t.school_id:z.school_id,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,tIdStr,true,z.approved]);
           bankByMatchedTx[tIdStr]=explicitBankRow;
           matched++;
@@ -2131,10 +2176,14 @@ function bankReconcile_(b){
       if(hitRow){
         const z=hitRow.obj;
         usedBankIds[String(z.id)]=true;
+        usedTxIds[tIdStr]=true;
         updateRow_('Bank',hitRow.row,[z.id,z.date,String(z.school_id||'').trim()===''?t.school_id:z.school_id,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,tIdStr,true,z.approved]);
         matched++;
         updateRow_('Transactions',x.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,true,t.approved,t.source_id,t.payment_source||'']);
       } else {
+        if(bankIsFeeExpenseTx_(t) && String(t.review_status||'')!=='rejected' && String(t.review_status||'')!=='delete_pending'){
+          deferredUnmatchedFeeTxs.push(x);
+        }
         unmatched++;
         if(String(t.reconciled)==='true') updateRow_('Transactions',x.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,false,t.approved,t.source_id,t.payment_source||'']);
       }
@@ -2179,8 +2228,119 @@ function bankReconcile_(b){
       patchRow_('Cheques',x.row,patch);
       if(bounced) addSystemMessage_('⚠️ چک صیادی '+c.sayad_id+' دانش‌آموز با سررسید '+c.due_date+' پاس نشده/برگشت خورده است. مدیر مدرسه و کاربر ارشد باید پیگیری کنند.',c.school_id);
     });
+
+    // Resolve school ownership hints from BankAccounts, posAccounts, and active Schools for standalone fee matching/registration.
+    const activeSchoolsList=rows_('Schools').filter(x=>String(x.obj.active).toLowerCase()!=='false');
+    const activeSchoolMap={};activeSchoolsList.forEach(x=>{activeSchoolMap[String(x.obj.id)]=x.obj;});
+    const bankAccList=rows_('BankAccounts').map(x=>x.obj);
+    const posSchoolByAcc={};
+    (Array.isArray(bankRules.posAccounts)?bankRules.posAccounts:[]).forEach(pa=>{
+      const sid=String(pa&&pa.schoolId||'').trim(),aid=String(pa&&pa.bankAccountId||'').trim();
+      if(sid&&aid&&activeSchoolMap[sid]){
+        if(!posSchoolByAcc[aid])posSchoolByAcc[aid]=[];
+        if(posSchoolByAcc[aid].indexOf(sid)<0)posSchoolByAcc[aid].push(sid);
+      }
+    });
+    const findAccountForBankRow=function(z,d){
+      const ba=String(z.bank_account||'').trim(),suf=digits_(d&&d.account_suffix||'');
+      for(var i=0;i<bankAccList.length;i++){
+        var a=bankAccList[i],an=String(a.account_number||'').trim(),nm=String(a.name||'').trim();
+        if(ba&&(ba===an||ba===nm||ba===String(a.id)))return a;
+        var aSuf=digits_(an).slice(-3);
+        if(suf&&aSuf&&suf===aSuf)return a;
+      }
+      return null;
+    };
+    const explicitFeeSchool=b&&b.fee_school_id&&activeSchoolMap[String(b.fee_school_id).trim()]?String(b.fee_school_id).trim():'';
+    const resolveFeeSchool=function(z,d){
+      const rowSid=String(z.school_id||'').trim();
+      if(rowSid&&activeSchoolMap[rowSid])return rowSid;
+      const acc=findAccountForBankRow(z,d);
+      if(acc){
+        const accSid=String(acc.school_id||'').trim();
+        if(accSid&&accSid!=='0'&&activeSchoolMap[accSid])return accSid;
+        const posList=posSchoolByAcc[String(acc.id)]||[];
+        if(posList.length===1)return posList[0];
+      }
+      if(explicitFeeSchool&&(!b.bank_account_id||(acc&&String(acc.id)===String(b.bank_account_id))))return explicitFeeSchool;
+      if(activeSchoolsList.length===1)return String(activeSchoolsList[0].obj.id);
+      return '';
+    };
+
+    // Tier 4 — Standalone bank fee fallback (<= 500,000 Rials): pair existing fee expenses lacking tracking codes.
+    const expenseById={};rows_('Expenses').forEach(ex=>{expenseById[String(ex.obj.id)]=ex;});
+    bankRows.forEach(x=>{
+      const z=x.obj,zid=String(z.id),d=bankDetailById[zid]||{};
+      if(usedBankIds[zid]||!bankIsFeeRow_(z,d))return;
+      const rowSchool=resolveFeeSchool(z,d);
+      const rowAmt=bankAmount_(z.amount);
+      const cands=deferredUnmatchedFeeTxs.filter(txRec=>{
+        const t=txRec.obj,tId=String(t.id);
+        if(usedTxIds[tId])return false;
+        if(bankAmount_(t.amount)!==rowAmt)return false;
+        if(rowSchool&&String(t.school_id)!==rowSchool)return false;
+        return bankDayDiff_(z.date,t.date)<=5;
+      }).sort(function(p,q){
+        const df=bankDayDiff_(z.date,p.obj.date)-bankDayDiff_(z.date,q.obj.date);
+        return df!==0?df:(Number(p.obj.id)-Number(q.obj.id));
+      });
+      if(!cands.length)return;
+      const minDiff=bankDayDiff_(z.date,cands[0].obj.date);
+      const nearest=cands.filter(txRec=>bankDayDiff_(z.date,txRec.obj.date)===minDiff);
+      const distinctSchools={};
+      nearest.forEach(txRec=>{distinctSchools[String(txRec.obj.school_id)]=true;});
+      if(nearest.length===1||Object.keys(distinctSchools).length===1){
+        const hitRec=nearest[0],t=hitRec.obj,tId=String(t.id);
+        usedBankIds[zid]=true;usedTxIds[tId]=true;
+        matched++;unmatched=Math.max(0,unmatched-1);
+        updateRow_('Bank',x.row,[z.id,z.date,String(z.school_id||'').trim()===''?t.school_id:z.school_id,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,tId,true,z.approved]);
+        updateRow_('Transactions',hitRec.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,true,t.approved,t.source_id,t.payment_source||'bank']);
+        patchRow_('Transactions',hitRec.row,{bank_transaction_id:zid});
+        const expRec=t.source_id?expenseById[String(t.source_id)]:null;
+        if(expRec) patchRow_('Expenses',expRec.row,{reconciled:true,bank_transaction_id:zid});
+      }
+    });
+
+    // Pass 2 — Auto-register remaining unmatched standalone bank fees (<= 500,000 Rials) into Expenses + Transactions.
+    const existingExpByBankId={};
+    txRows.forEach(txRec=>{
+      const bid=String(txRec.obj.bank_transaction_id||'').trim();
+      if(bid&&String(txRec.obj.kind)==='expense') existingExpByBankId[bid]=txRec;
+    });
+    const catList=rows_('ExpenseCategories').map(x=>x.obj).filter(c=>String(c.active)!=='false');
+    const feeCatObj=catList.find(c=>String(c.id)==='10'||String(c.name||'').indexOf('کارمزد')>=0);
+    const feeCatId=feeCatObj?String(feeCatObj.id):'10';
+    const feeCatName=feeCatObj?String(feeCatObj.name||'کارمزد بانک'):'کارمزد بانک';
+    var nextExpId=nextId_('Expenses'),nextLedgerId=nextId_('Transactions');
+    const newExpRows=[],newLedgerRows=[];
+    const nowStr=now_(),actorId=u&&u.id?u.id:1;
+    bankRows.forEach(x=>{
+      const z=x.obj,zid=String(z.id),d=bankDetailById[zid]||{};
+      if(usedBankIds[zid]||!bankIsFeeRow_(z,d))return;
+      if(existingExpByBankId[zid])return;
+      const sid=resolveFeeSchool(z,d);
+      if(!sid)return;
+      const amt=bankAmount_(z.amount);
+      if(!amt||amt<=0)return;
+      const expId=nextExpId++,ledgerId=nextLedgerId++;
+      const feeDate=String(z.date||'').slice(0,10);
+      const track=String(z.tracking_code||d.reference_number||'کارمزد بانکی').trim()||'کارمزد بانکی';
+      const desc='کارمزد و خدمات بانکی خودکار - '+String(z.description||'بانک');
+      newExpRows.push([expId,feeDate,sid,feeCatName,amt,desc,track,'',actorId,nowStr,true,true,'bank',feeCatId,'approved','','','',zid]);
+      newLedgerRows.push([ledgerId,feeDate,sid,'expense',amt,desc,track,'',actorId,nowStr,true,true,expId,'bank','approved','','','',zid]);
+      updateRow_('Bank',x.row,[z.id,z.date,String(z.school_id||'').trim()===''?sid:z.school_id,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,String(ledgerId),true,z.approved]);
+      usedBankIds[zid]=true;
+      matched++;feesRegistered++;
+    });
+    if(newExpRows.length){
+      appendRowsByHeaders_('Expenses',newExpRows);
+      appendRowsByHeaders_('Transactions',newLedgerRows);
+      rowsCacheDrop_('Expenses');rowsCacheDrop_('Transactions');
+      if(outboxCacheGuard_){outboxIdMemo_['Expenses']=nextExpId-1;outboxIdMemo_['Transactions']=nextLedgerId-1;}
+    }
+
     if(!outerDeferred) flushDeferredWrites_();
-    return {success:true,matched:matched,unmatched:unmatched};
+    return {success:true,matched:matched,unmatched:unmatched,fees_registered:feesRegistered};
   } finally {
     if(!outerDeferred){deferredWrites_=null;deferredHeaders_={};}
     if(!outerCache){syncRowsCacheEnabled_=false;syncRowsCache_=Object.create(null);}
@@ -2390,7 +2550,6 @@ function bankActionableRows_(onlyIds){
   const termMap=bankTerminalMap_(rules);
   const posAcc={};(Array.isArray(rules.posAccounts)?rules.posAccounts:[]).forEach(x=>{if(x&&Number(x.schoolId)>0&&Number(x.bankAccountId)>0)posAcc[String(x.schoolId)]=String(x.bankAccountId);});
   const detail={};rows_('BankDetails').forEach(x=>detail[String(x.obj.bank_id)]=x.obj);
-  const feeRe=/(کارمزد|آبونمان|پیامک|service\s*charge)/i;
   const out=[];
   rows_('Bank').forEach(x=>{
     const o=x.obj;
@@ -2400,7 +2559,7 @@ function bankActionableRows_(onlyIds){
     const suffix=digits_(d.account_suffix||'');
     if(suffix&&excluded.indexOf(suffix)>=0)return;
     const direction=String(d.direction||'unknown');
-    if(direction!=='pos_sale'&&(Number(d.fee_amount||0)>0||feeRe.test(String(o.description||''))))return;
+    if(bankIsFeeRow_(o,d))return;
     const rec={id:o.id,date:String(o.date||''),amount:bankAmount_(o.amount),description:String(o.description||''),direction:direction,
       school_id:String(o.school_id==null?'':o.school_id).trim(),bank_account:String(o.bank_account||''),terminal:String(d.terminal_number||''),
       source_card:digits_(d.source_card_number||''),kind:'unassigned',manager_ids:[],card:''};
@@ -2528,8 +2687,7 @@ function bankDedupeFeeIdentifiers_(b){
     const o=x.obj,ba=String(o.bank_account||'');
     if(ba!==accNo&&ba!==accName)return;
     const d=detailOf[String(o.id)]||{};
-    const isFee=Number(d.fee_amount||0)>0||/کارمزد|\bfee\b|commission/i.test(String(o.description||''));
-    if(!isFee)return;
+    if(!bankIsFeeRow_(o,d))return;
     const raw=[o.tracking_code,d.reference_number,d.pos_reference_code].map(v=>String(v||'').trim()).find(Boolean)||'';
     const codes=bankExtractCodes_(raw);
     if(!codes.length)return;
@@ -2596,18 +2754,18 @@ function bankUpload_(b){
     if(b.rows.length>10000)throw new Error('حداکثر ۱۰٬۰۰۰ ردیف در هر بار ورود مجاز است.');
     const bankRules=bankRulesLoad_();
     const termMap=bankTerminalMap_(bankRules);
-    let added=0,skipped=0;const addedBankIds=[];
+    let added=0,skipped=0;const addedBankIds=[],rowIds=[];
     // The school is NOT part of the key: it changes when a terminal gets registered, and re-importing the same
     // file then used to create a second copy of every row.
     const dupKey=(amount,track,date,direction,card)=>[Number(amount),String(track||'').trim(),String(date||'').slice(0,10),String(direction||'unknown'),String(card||'').replace(/\D/g,'')].join('|');
     const detailOf={};rows_('BankDetails').forEach(x=>{detailOf[String(x.obj.bank_id)]=x.obj;});
-    const seen={};rows_('Bank').forEach(x=>{const o=x.obj,d=detailOf[String(o.id)]||{};const code=String(o.tracking_code||'').trim()||String(d.reference_number||'').trim()||String(d.pos_reference_code||'').trim();seen[dupKey(o.amount,code,o.date,d.direction,d.source_card_number)]=true;});
+    const seen={};rows_('Bank').forEach(x=>{const o=x.obj,d=detailOf[String(o.id)]||{};const code=String(o.tracking_code||'').trim()||String(d.reference_number||'').trim()||String(d.pos_reference_code||'').trim();seen[dupKey(o.amount,code,o.date,d.direction,d.source_card_number)]=Number(o.id);});
     let nextBankId=nextId_('Bank');
     const bankList=[],detailList=[];
     b.rows.forEach(r=>{
       const amount=Number(r.amount)||0,track=String(r.tracking_code||'').trim(),refCode=String(r.reference_number||'').trim(),posCode=String(r.pos_reference_code||'').trim();
       const anyCode=track||refCode||posCode;
-      if(!amount||(!anyCode&&!String(r.description||'').trim())){skipped++;return;}
+      if(!amount||(!anyCode&&!String(r.description||'').trim())){skipped++;rowIds.push(null);return;}
       const terminal=bankTermNorm_(r.terminal_number);
       // School comes ONLY from a registered POS terminal or a registered petty card. No default school.
       let schoolId='';
@@ -2621,22 +2779,22 @@ function bankUpload_(b){
       const direction=String(r.direction||'unknown');
       const sourceCard=String(r.source_card_number||'').replace(/\D/g,'');
       const key=dupKey(amount,anyCode,r.date,direction,sourceCard);
-      if(seen[key]){skipped++;return;}
-      seen[key]=true;
+      if(seen[key]){skipped++;rowIds.push(seen[key]);return;}
       const bankId=nextBankId++;
+      seen[key]=bankId;
       bankList.push([bankId,String(r.date||''),schoolId,amount,String(r.description||''),track,String(r.bank_account||r.card_number||''),now_(),'','false','false']);
       detailList.push([
         bankId,String(r.source_card_number||''),String(r.destination_card_number||''),String(r.terminal_number||''),
-        String(r.direction||'unknown'),r.balance===''?'':Number(r.balance||0),refCode,
-        posCode,r.fee_amount===''?'':Number(r.fee_amount||0),String(r.account_suffix||''),
+        String(r.direction||'unknown'),(r.balance===''||r.balance===undefined||r.balance===null)?'':Number(r.balance||0),refCode,
+        posCode,(r.fee_amount===''||r.fee_amount===undefined||r.fee_amount===null)?'':Number(r.fee_amount||0),String(r.account_suffix||''),
         String(r.transaction_time||''),String(r.settlement_date||'')
       ]);
-      addedBankIds.push(bankId);added++;
+      addedBankIds.push(bankId);rowIds.push(bankId);added++;
     });
     appendRowsByHeaders_('Bank',bankList);
     appendRowsByHeaders_('BankDetails',detailList);
     SpreadsheetApp.flush();
-    let reconciliation={matched:0,unmatched:added};
+    let reconciliation={matched:0,unmatched:added,fees_registered:0};
     let reconcileWarning='';
     try { reconciliation=bankReconcile_(b)||reconciliation; }
     catch(reconcileError) { reconcileWarning=' اطلاعات ذخیره شد، اما تطبیق خودکار نیازمند بررسی است: '+String(reconcileError&&reconcileError.message||reconcileError); }
@@ -2645,7 +2803,7 @@ function bankUpload_(b){
     let notified={messages:0,rows:0};
     try{notified=bankNotifyManagers_(addedSet);}catch(notifyError){reconcileWarning+=' اطلاع‌رسانی به مدیران ناموفق بود: '+String(notifyError&&notifyError.message||notifyError);}
     SpreadsheetApp.flush();
-    return {success:true,message:'فایل بانک پردازش شد.',count:added,skipped:skipped,matched:reconciliation.matched||0,unmatched:reconciliation.unmatched??added,petty_cash_alerts:notified.messages,notified_rows:notified.rows,warning:reconcileWarning};
+    return {success:true,message:'فایل بانک پردازش شد.',count:added,skipped:skipped,matched:reconciliation.matched||0,unmatched:reconciliation.unmatched??added,fees_registered:reconciliation.fees_registered||0,row_ids:rowIds,petty_cash_alerts:notified.messages,notified_rows:notified.rows,warning:reconcileWarning};
   }
   if(!b.base64) throw new Error('فایل بانک ارسال نشده است.');
   if(b.school_id) activeSchool_(b.school_id);

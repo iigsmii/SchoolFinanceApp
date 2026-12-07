@@ -1,0 +1,298 @@
+/* Unit & VM tests for bank fee detection (<= 500,000 Rials, ACH/AHC exclusion), Tier 4 matching, and auto-registration. */
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const crypto = require('crypto');
+const assert = require('assert/strict');
+const { execFileSync } = require('child_process');
+
+process.env.NODE_PATH = path.join(process.cwd(), 'node_modules');
+require('module').Module._initPaths();
+
+// ---------------------------------------------------------------------------
+// Part 1: Client TS utils (bankReconcile.ts & bankExcel.ts)
+// ---------------------------------------------------------------------------
+const outDir = '/tmp/tsc_fee_test_' + process.pid;
+fs.rmSync(outDir, { recursive: true, force: true });
+execFileSync(
+  path.join(process.cwd(), 'node_modules/.bin/tsc'),
+  [
+    'src/utils/bankReconcile.ts',
+    'src/utils/bankExcel.ts',
+    '--outDir', outDir,
+    '--module', 'commonjs',
+    '--moduleResolution', 'node',
+    '--target', 'ES2020',
+    '--esModuleInterop',
+    '--skipLibCheck',
+  ],
+  { cwd: process.cwd(), stdio: 'pipe' },
+);
+
+const XLSX = require('xlsx');
+const {
+  autoMatchBankRows,
+  buildTerminalRegistry,
+  classifyStream,
+  isBankFeeRow,
+  isFeeExpenseTx,
+  MAX_BANK_FEE_AMOUNT,
+} = require(path.join(outDir, 'utils/bankReconcile.js'));
+const { parseBankExcel } = require(path.join(outDir, 'utils/bankExcel.js'));
+
+try {
+  assert.equal(MAX_BANK_FEE_AMOUNT, 500000);
+  const registry = buildTerminalRegistry([], [{ id: 1, pos_terminal_number: '123456' }], []);
+  const accSchool1 = { id: 10, name: 'حساب اول', bank_name: 'صادرات', account_number: '010001', school_id: 1, kol_code: '10', moeen_code: '01', is_active: true };
+  const accShared = { id: 11, name: 'حساب مشترک', bank_name: 'صادرات', account_number: '010002', school_id: 0, kol_code: '10', moeen_code: '01', is_active: true };
+
+  // ACH / AHC / compound / deposit / > 500,000 rows MUST NOT be classified as fees
+  const achDepositHigh = { id: 1, date: '2026-11-17', school_id: 0, amount: 130000000, description: 'حواله ACH و کارمزد · (ACHXBSIR)', tracking_code: '', bank_account: '010001', direction: 'deposit', reconciled: false };
+  const achDepositSmall = { id: 2, date: '2026-11-18', school_id: 0, amount: 300000, description: 'حواله ACH و کارمزد · (ACHXBSIR)', tracking_code: '', bank_account: '010001', direction: 'deposit', reconciled: false };
+  const achWithdrawal = { id: 3, date: '2026-11-18', school_id: 0, amount: 300000, description: 'حواله ACH و کارمزد · (ACHXBSIR)', tracking_code: '', bank_account: '010001', direction: 'withdrawal', reconciled: false, fee_amount: 300000, assigned_purpose: 'کارمزد' };
+  const ahcWithdrawal = { id: 4, date: '2026-11-18', school_id: 0, amount: 450000, description: 'حواله AHC بین بانکی', tracking_code: '', bank_account: '010001', direction: 'withdrawal', reconciled: false };
+  const overCapFee = { id: 5, date: '2026-11-18', school_id: 0, amount: 600000, description: 'کارمزد خدمات بانکی', tracking_code: '', bank_account: '010001', direction: 'withdrawal', reconciled: false };
+
+  for (const row of [achDepositHigh, achDepositSmall, achWithdrawal, ahcWithdrawal, overCapFee]) {
+    assert.equal(isBankFeeRow(row), false, `Row ${row.id} (${row.description}) must NOT be fee`);
+    assert.equal(classifyStream(row, registry, [], accSchool1), 'other', `Row ${row.id} stream should be other`);
+  }
+
+  // Real standalone bank fees <= 500,000 Rials (including transfer-named fees starting with کارمزد) MUST be classified as fees
+  const feePaya = { id: 10, date: '2026-11-18', school_id: 0, amount: 7200, description: 'کارمزد حواله پایا', tracking_code: '9001', bank_account: '010001', direction: 'withdrawal', reconciled: false };
+  const feeTransfer = { id: 11, date: '2026-11-18', school_id: 0, amount: 6000, description: 'کارمزد انتقال وجه · (INTERNET)', tracking_code: '9002', bank_account: '010001', direction: 'withdrawal', reconciled: false };
+  const feeSatna = { id: 12, date: '2026-11-18', school_id: 0, amount: 150000, description: 'کارمزد ساتنا', tracking_code: '9003', bank_account: '010001', direction: 'withdrawal', reconciled: false };
+  const feeCard = { id: 13, date: '2026-11-18', school_id: 0, amount: 7200, description: 'کارمزد کارت به کارت', tracking_code: '9004', bank_account: '010001', direction: 'withdrawal', reconciled: false };
+  const feeSub = { id: 14, date: '2026-11-18', school_id: 0, amount: 500000, description: 'آبونمان خدمات پیامک', tracking_code: '9005', bank_account: '010001', direction: 'withdrawal', reconciled: false };
+
+  for (const row of [feePaya, feeTransfer, feeSatna, feeCard, feeSub]) {
+    assert.equal(isBankFeeRow(row), true, `Row ${row.id} (${row.description}) must be fee`);
+    assert.equal(classifyStream(row, registry, [], accSchool1), 'fees', `Row ${row.id} stream should be fees`);
+  }
+
+  // Excel parsing (saderat_statement) respects ACH exclusion & 500,000 cap
+  const makeXlsxBuffer = (aoa) => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+    return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+  };
+  const saderatBuf = makeXlsxBuffer([
+    ['ردیف', 'تاریخ', 'شرح تراکنش', 'برداشت', 'واریز', 'مانده', 'شماره پیگیری'],
+    ['1', '1405/08/26', 'حواله ACH و کارمزد', 0, 130000000, 200000000, '111'],
+    ['2', '1405/08/26', 'حواله ACH و کارمزد', 300000, 0, 199700000, '112'],
+    ['3', '1405/08/26', 'کارمزد حواله پایا', 7200, 0, 199692800, '113'],
+    ['4', '1405/08/26', 'کارمزد ساتنا ویژه', 650000, 0, 199042800, '114'],
+  ]);
+  const parsedSaderat = parseBankExcel(saderatBuf, 'statement', accSchool1);
+  assert.equal(parsedSaderat.feeRows, 1);
+  assert.equal(parsedSaderat.rows[0].fee_amount, undefined);
+  assert.equal(parsedSaderat.rows[1].fee_amount, undefined);
+  assert.equal(parsedSaderat.rows[2].fee_amount, 7200);
+  assert.equal(parsedSaderat.rows[3].fee_amount, undefined);
+
+  // Tier 4 matching: matches existing "کارمزد بانک" expenses without code and pairs two same-day identical fees 1-to-1
+  const tx = (id, overrides = {}) => ({
+    id,
+    date: '2026-11-18',
+    school_id: 1,
+    kind: 'هزینه',
+    expense_category_id: '10',
+    expense_category_name: 'کارمزد بانک',
+    amount: 7200,
+    description: 'کارمزد بانکی',
+    tracking_code: 'FEE-100',
+    reconciled: false,
+    review_status: 'approved',
+    ...overrides,
+  });
+  assert.equal(isFeeExpenseTx(tx(1)), true);
+
+  const feeMatches = autoMatchBankRows(
+    [feePaya, feeCard, achWithdrawal],
+    [tx(1, { tracking_code: 'FEE-101' }), tx(2, { tracking_code: 'کارمزد بانکی' }), tx(3, { amount: 300000, tracking_code: '' })],
+    [],
+    { registry, cards: [], account: accSchool1 },
+  );
+  assert.deepEqual(
+    feeMatches.map((m) => [m.bankId, m.txId, m.tier]),
+    [
+      [10, 1, 'bank_fee'],
+      [13, 2, 'bank_fee'],
+    ],
+  );
+
+  // Shared account with two DIFFERENT schools both having 7,200 fees must NOT guess arbitrarily
+  const ambiguousShared = autoMatchBankRows(
+    [{ ...feePaya, id: 20, bank_account: '010002' }],
+    [tx(11, { school_id: 1 }), tx(12, { school_id: 2 })],
+    [],
+    { registry, cards: [], account: accShared },
+  );
+  assert.equal(ambiguousShared.length, 0);
+} finally {
+  fs.rmSync(outDir, { recursive: true, force: true });
+}
+
+// ---------------------------------------------------------------------------
+// Part 2: Apps Script VM tests
+// ---------------------------------------------------------------------------
+const gsSource = fs.readFileSync(path.join(process.cwd(), 'SchoolFinanceApp_GoogleAppsScript_FINAL.gs'), 'utf8');
+const store = {};
+const cache = new Map();
+const props = new Map();
+let uuid = 0;
+let held = false;
+
+class Sheet {
+  constructor(name, headers) {
+    this.name = name;
+    this.cells = [headers.slice()];
+  }
+  getLastRow() {
+    let n = this.cells.length;
+    while (n > 0 && this.cells[n - 1].every((v) => v === '' || v === undefined)) n--;
+    return n;
+  }
+  getLastColumn() {
+    return Math.max(1, ...this.cells.map((r) => r.length));
+  }
+  getMaxRows() {
+    return 10000;
+  }
+  appendRow(row) {
+    this.cells[this.getLastRow()] = row.slice();
+    return this;
+  }
+  setFrozenRows() {}
+  getRange(r, c, n = 1, m = 1) {
+    const sh = this;
+    return {
+      getValues: () => Array.from({ length: n }, (_, i) => Array.from({ length: m }, (__, j) => sh.cells[r - 1 + i]?.[c - 1 + j] ?? '')),
+      getDisplayValues() { return this.getValues().map((row) => row.map(String)); },
+      setValues(values) {
+        for (let i = 0; i < n; i++) {
+          for (let j = 0; j < m; j++) {
+            sh.cells[r - 1 + i] ??= [];
+            sh.cells[r - 1 + i][c - 1 + j] = values[i][j];
+          }
+        }
+        return this;
+      },
+      setValue(v) {
+        sh.cells[r - 1] ??= [];
+        sh.cells[r - 1][c - 1] = v;
+        return this;
+      },
+      setNumberFormat() { return this; },
+      clearContent() { return this.setValues(Array.from({ length: n }, () => Array(m).fill(''))); },
+    };
+  }
+}
+
+const context = vm.createContext({
+  console, Date, JSON, Math,
+  SpreadsheetApp: { openById: () => ({ getSheetByName: (n) => store[n], insertSheet: (n) => (store[n] = new Sheet(n, [])) }), flush() {} },
+  LockService: { getScriptLock: () => ({ waitLock() { if (held) throw Error('Nested write lock'); held = true; }, releaseLock() { held = false; } }) },
+  CacheService: { getScriptCache: () => ({ get: (k) => cache.get(k) || null, put: (k, v) => cache.set(k, v), remove: (k) => cache.delete(k) }) },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props.get(k) || null, setProperty: (k, v) => props.set(k, v), deleteProperty: (k) => props.delete(k) }) },
+  Utilities: {
+    getUuid: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, '0')}`,
+    DigestAlgorithm: { SHA_256: 'sha256' },
+    Charset: { UTF_8: 'utf8' },
+    computeDigest: (_, s) => Array.from(crypto.createHash('sha256').update(String(s)).digest()),
+    formatDate: (d, _tz, format) => {
+      const local = new Date(d.getTime() + 210 * 60000);
+      return format === 'yyyy-MM-dd' ? local.toISOString().slice(0, 10) : local.toISOString().replace('T', ' ').slice(0, 19);
+    },
+    base64Decode: (s) => Array.from(Buffer.from(s, 'base64')),
+    base64Encode: (s) => Buffer.from(s).toString('base64'),
+    newBlob: () => ({}),
+  },
+  Session: { getScriptTimeZone: () => 'Asia/Tehran' },
+  ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (s) => ({ setMimeType: () => s }) },
+  DriveApp: { getFileById: () => ({ getSize: () => 1 }), getFoldersByName: () => ({ hasNext: () => true, next: () => ({ createFile: () => ({ getUrl: () => 'https://example.invalid', getId: () => 'f1' }) }) }) },
+});
+
+vm.runInContext(gsSource, context);
+const run = (code) => vm.runInContext(code, context);
+const H = run('HEADERS');
+for (const [name, h] of Object.entries(H)) store[name] = new Sheet(name, h);
+const rowOf = (name, obj) => H[name].map((h) => (obj[h] === undefined ? '' : obj[h]));
+
+store.Managers.appendRow([1, 'Senior', 'admin', run("sha256_('test-password-long')"), '', 'senior', true, '']);
+store.Schools.appendRow([1, 'School 1', 'S1', true, '']);
+store.Schools.appendRow([2, 'School 2', 'S2', true, '']);
+store.ExpenseCategories.appendRow(['10', 'کارمزد بانک', true, '']);
+store.BankAccounts.appendRow(rowOf('BankAccounts', { id: 1, name: 'حساب مدرسه ۱', bank_name: 'صادرات', account_number: '010001', school_id: 1, is_active: true }));
+
+const senior = run("login_({username:'admin',password:'test-password-long'})").token;
+const post = (b) => JSON.parse(vm.runInContext('doPost(input)', Object.assign(context, { input: { postData: { contents: JSON.stringify(b) } } })));
+
+// Existing manual fee expense without tracking code
+store.Expenses.appendRow(rowOf('Expenses', {
+  id: 1, date: '2026-11-18', school_id: '1', category: 'کارمزد بانک', amount: 7200,
+  description: 'کارمزد ثبت‌شده دستی', tracking_code: 'FEE-999', created_by: 1, reconciled: false, approved: true, payment_source: 'bank', category_id: '10',
+}));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 1, date: '2026-11-18', school_id: '1', kind: 'expense', amount: 7200,
+  description: 'کارمزد ثبت‌شده دستی', tracking_code: 'FEE-999', created_by: 1, reconciled: false, approved: true, source_id: 1, payment_source: 'bank',
+}));
+
+const uploadRes = post({
+  action: 'bank_upload',
+  token: senior,
+  rows: [
+    // 1) Matches existing manual fee expense (7,200)
+    { date: '2026-11-18', amount: 7200, tracking_code: '551100', direction: 'withdrawal', bank_account: '010001', description: 'کارمزد حواله پایا', fee_amount: 7200 },
+    // 2) New unmatched standalone fee (6,000) -> auto-registered as Expenses + Transactions and matched!
+    { date: '2026-11-18', amount: 6000, tracking_code: '551101', direction: 'withdrawal', bank_account: '010001', description: 'کارمزد انتقال وجه' },
+    // 3) ACH compound withdrawal (300,000) -> MUST NOT auto-register or be hidden as fee
+    { date: '2026-11-18', amount: 300000, tracking_code: '551102', direction: 'withdrawal', bank_account: '010001', description: 'حواله ACH و کارمزد · (ACHXBSIR)', fee_amount: 300000 },
+    // 4) Over-cap fee (650,000) -> MUST NOT auto-register
+    { date: '2026-11-18', amount: 650000, tracking_code: '551103', direction: 'withdrawal', bank_account: '010001', description: 'کارمزد ویژه', fee_amount: 650000 },
+  ],
+});
+
+assert.equal(uploadRes.success, true);
+assert.equal(uploadRes.count, 4);
+assert.deepEqual(uploadRes.row_ids, [1, 2, 3, 4], 'bankUpload_ should return aligned server Bank IDs');
+assert.equal(uploadRes.fees_registered, 1, 'Only the 1 unmatched <=500k non-ACH fee should be auto-registered');
+assert.equal(uploadRes.matched, 2, 'Should match the existing 7,200 fee AND register+match the 6,000 fee');
+
+const bankList = post({ action: 'bank', token: senior }).data;
+assert.equal(bankList.find((x) => Number(x.id) === 1).reconciled, true);
+assert.equal(bankList.find((x) => Number(x.id) === 2).reconciled, true);
+assert.equal(bankList.find((x) => Number(x.id) === 3).reconciled, false, 'ACH transfer must stay unmatched');
+assert.equal(bankList.find((x) => Number(x.id) === 4).reconciled, false, '>500k row must stay unmatched');
+
+// ACH row must appear in bankActionableRows_ (todo)
+const todo = post({ action: 'bank_todo', token: senior }).data;
+assert.ok(todo.some((r) => Number(r.id) === 3), 'ACH row must stay actionable in bank_todo');
+assert.ok(todo.some((r) => Number(r.id) === 4), '>500k row must stay actionable in bank_todo');
+
+// Re-running bank_reconcile must NOT create duplicate expenses
+const expCountBefore = store.Expenses.getLastRow() - 1;
+const reRec = post({ action: 'bank_reconcile', token: senior });
+assert.equal(reRec.success, true);
+assert.equal(reRec.fees_registered, 0);
+assert.equal(store.Expenses.getLastRow() - 1, expCountBefore);
+
+// Subsequent client expense_add referencing remapped bank_transaction_id=2 returns idempotent duplicate without error
+const dupCheck = post({
+  action: 'expense_add',
+  token: senior,
+  school_id: '1',
+  category_id: '10',
+  amount: 6000,
+  date: '2026-11-18',
+  tracking_code: '551101',
+  payment_source: 'bank',
+  description: 'کارمزد انتقال وجه',
+  bank_transaction_id: 2,
+});
+assert.equal(dupCheck.success, true);
+assert.equal(dupCheck.duplicate, true);
+assert.equal(store.Expenses.getLastRow() - 1, expCountBefore);
+
+console.log('bank_fee_reconcile.test.cjs: ALL ASSERTIONS PASSED');

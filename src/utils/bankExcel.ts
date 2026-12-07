@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 import type { BankAccount, BankTransaction } from '../types';
 import { jalaliToIso } from './jalali';
-import { normalizeCard, normalizeTerminal, toLatinDigits } from './bankReconcile';
+import { isBankFeeText, MAX_BANK_FEE_AMOUNT, normalizeCard, normalizeTerminal, toLatinDigits } from './bankReconcile';
 
 /** Which Excel the user is importing. They are different files from the bank and are imported separately. */
 export type BankExcelKind = 'pos' | 'statement';
@@ -210,8 +210,9 @@ export function parseBankExcel(data: ArrayBuffer, kind: BankExcelKind, account: 
       const psp = clean(get('PSP'));
       const channel = clean(get('کد کاربری'));
       const direction: 'deposit' | 'withdrawal' = withdrawal > 0 ? 'withdrawal' : 'deposit';
-      // A stand-alone bank fee (e.g. balance-inquiry fee). "transfer + fee" rows are real transfers.
-      const standaloneFee = direction === 'withdrawal' && /^کارمزد/.test(title);
+      const rawDescription = [title, psp && psp !== title ? psp : '', channel && !/^\d+$/.test(channel) ? `(${channel})` : ''].filter(Boolean).join(' · ') || (direction === 'withdrawal' ? 'برداشت بانکی' : 'واریزی بانکی');
+      // A stand-alone bank fee (<= 500,000 Rials withdrawal; excludes ACH/compound transfers).
+      const standaloneFee = direction === 'withdrawal' && amount <= MAX_BANK_FEE_AMOUNT && isBankFeeText(rawDescription);
       if (standaloneFee) result.feeRows++;
       const balance = toAmount(get('مانده'));
       push({
@@ -227,7 +228,7 @@ export function parseBankExcel(data: ArrayBuffer, kind: BankExcelKind, account: 
         card_number: normalizeCard(get('شماره کارت مبدا')) || normalizeCard(get('شماره کارت مقصد')) || undefined,
         account_suffix: accountSuffix,
         bank_account: accountNumber || account.name,
-        description: [title, psp && psp !== title ? psp : '', channel && !/^\d+$/.test(channel) ? `(${channel})` : ''].filter(Boolean).join(' · ') || (direction === 'withdrawal' ? 'برداشت بانکی' : 'واریزی بانکی'),
+        description: rawDescription,
         direction,
         fee_amount: standaloneFee ? amount : undefined,
         balance: balance || undefined,
@@ -257,6 +258,9 @@ export function parseBankExcel(data: ArrayBuffer, kind: BankExcelKind, account: 
     const sourceCard = normalizeCard(find(['کارت مبدا', 'کارت مبدأ', 'کارت برداشت', 'sourcecard']));
     const direction: 'deposit' | 'withdrawal' | 'pos_sale' = isPos ? 'pos_sale' : debit > 0 ? 'withdrawal' : 'deposit';
     const desc = clean(find(['شرح', 'توضیحات', 'بابت', 'desc']));
+    const finalDesc = desc || (isPos ? `واریز پایانه پوز ${terminal}` : direction === 'withdrawal' ? 'برداشت بانکی' : 'واریزی بانکی');
+    const standaloneFee = direction === 'withdrawal' && !terminal && amount <= MAX_BANK_FEE_AMOUNT && isBankFeeText(finalDesc);
+    if (standaloneFee) result.feeRows++;
     push({
       date,
       amount,
@@ -268,8 +272,9 @@ export function parseBankExcel(data: ArrayBuffer, kind: BankExcelKind, account: 
       source_card_number: sourceCard || undefined,
       account_suffix: accountSuffix,
       bank_account: accountNumber || account.name,
-      description: desc || (isPos ? `واریز پایانه پوز ${terminal}` : direction === 'withdrawal' ? 'برداشت بانکی' : 'واریزی بانکی'),
+      description: finalDesc,
       direction,
+      fee_amount: standaloneFee ? amount : undefined,
       reconciled: false,
     });
   });
