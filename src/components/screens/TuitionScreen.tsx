@@ -31,7 +31,6 @@ import {
   XCircle,
   Clock,
   Eye,
-  Download,
   AlertTriangle,
 } from 'lucide-react';
 import { ReceiptImageUploader } from '../ReceiptImageUploader';
@@ -39,7 +38,7 @@ import { InvoicePrintModal } from '../InvoicePrintModal';
 import { matchesStudentSearch } from '../../utils/studentSearch';
 import { takeNavHint } from '../../utils/alerts';
 import { AttachmentImg } from '../AttachmentImg';
-import { openAttachment } from '../../services/attachments';
+import { AttachmentViewer } from '../AttachmentViewer';
 
 const PAYMENT_METHODS = ['پول نقد', 'کارت به کارت', 'کارت خوان', 'چک'];
 
@@ -1587,48 +1586,7 @@ export const TuitionScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Attachment Fullscreen Modal */}
-      {selectedAttachment && (
-        <div
-          className="fixed inset-0 z-[100] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
-          onClick={() => setSelectedAttachment(null)}
-        >
-          <div
-            className="bg-white rounded-3xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="p-4 border-b border-gray-100 flex items-center justify-between gap-3">
-              <h3 className="font-bold text-sm text-[#341648] truncate">{selectedAttachment.title}</h3>
-              <button
-                type="button"
-                onClick={() => setSelectedAttachment(null)}
-                className="p-2 rounded-xl hover:bg-gray-100 text-gray-600"
-                aria-label="بستن تصویر"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="p-3 sm:p-5 overflow-auto flex items-center justify-center bg-gray-950/5 min-h-56">
-              <AttachmentImg
-                src={selectedAttachment.url}
-                alt={selectedAttachment.title}
-                className="max-w-full max-h-[72vh] object-contain rounded-xl shadow-md border border-gray-200"
-              />
-            </div>
-            <div className="p-3 border-t border-gray-100 flex items-center justify-between bg-gray-50 text-xs">
-              <span className="text-gray-500">رسید بانکی پرداخت شهریه</span>
-              <button
-                type="button"
-                onClick={() => void openAttachment(selectedAttachment.url)}
-                className="px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white font-bold flex items-center gap-1.5 shadow-2xs hover:bg-indigo-700"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>دانلود و باز کردن فایل اصلی</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {selectedAttachment && <AttachmentViewer attachment={selectedAttachment} onClose={() => setSelectedAttachment(null)} />}
     </div>
   );
 };
