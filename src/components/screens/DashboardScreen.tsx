@@ -243,9 +243,9 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     };
   }, [financialTxs]);
 
-  // Full Debtors calculation
+  // Full Debtors calculation — always follow the school selected in the financial report.
   const debtorsList = useMemo(() => {
-    const list = baseStudents
+    const list = financialStudents
       .map((student) => {
         const balanceInfo = getStudentBalance(student.id);
         return {
@@ -281,7 +281,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     });
 
     return filtered;
-  }, [baseStudents, getStudentBalance, deferredDebtorSearchQuery, debtorSortBy]);
+  }, [financialStudents, getStudentBalance, deferredDebtorSearchQuery, debtorSortBy]);
 
   const displayedDebtors = showAllDebtors ? debtorsList : debtorsList.slice(0, 5);
 
