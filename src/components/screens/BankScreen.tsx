@@ -1110,20 +1110,20 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
       if (!dry?.success) throw new Error(dry?.error || dry?.message || 'خطای سرور');
       if (!dry.deleted) {
         setBannerNotice({
-          text: dry.protected
-            ? `ردیف تکراریِ قابل حذف پیدا نشد؛ ${dry.protected} ردیف به‌دلیل داشتن پیوند حسابداری/یادداشت محافظت شد.`
+          text: (dry as any).protected
+            ? `ردیف تکراریِ قابل حذف پیدا نشد؛ ${(dry as any).protected} ردیف به‌دلیل داشتن پیوند حسابداری/یادداشت محافظت شد.`
             : 'کارمزد تکراری با شناسه بانکی یکسان در این حساب پیدا نشد.',
           type: 'info',
         });
         return;
       }
-      const details = `${dry.deleted} ردیف تکراری کارمزد در ${dry.duplicate_groups || 0} گروه شناسایی شد. از هر گروه یک ردیف باقی می‌ماند. ردیف‌های دارای پیوند حسابداری یا یادداشت حذف نمی‌شوند.`;
+      const details = `${dry.deleted} ردیف تکراری کارمزد در ${(dry as any).duplicate_groups || 0} گروه شناسایی شد. از هر گروه یک ردیف باقی می‌ماند. ردیف‌های دارای پیوند حسابداری یا یادداشت حذف نمی‌شوند.`;
       if (!window.confirm(details + '\nادامه می‌دهید؟')) return;
       const res = await postToAppsScript({ ...payload, dry_run: false });
       if (!res?.success) throw new Error(res?.error || res?.message || 'خطای سرور');
       await refreshBankData({ force: true });
       setBannerNotice({
-        text: `${res.deleted || 0} ردیف تکراری کارمزد حذف شد؛ ${res.protected || 0} ردیف محافظت‌شده دست‌نخورده ماند.`,
+        text: `${res.deleted || 0} ردیف تکراری کارمزد حذف شد؛ ${(res as any).protected || 0} ردیف محافظت‌شده دست‌نخورده ماند.`,
         type: 'success',
       });
     } catch (err) {
