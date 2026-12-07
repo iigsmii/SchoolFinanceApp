@@ -268,6 +268,7 @@ interface AppContextType {
   importBankTransactions: (txs: Array<Omit<BankTransaction, 'id' | 'reconciled'> & { reconciled?: boolean }>) => number;
   clearImportedBankTransactions: () => void;
   updateBankTransaction: (id: number, data: Partial<BankTransaction>) => void;
+  unlinkBankMatch: (bankId: number) => void;
 
   // Managers & Schools ops
   addManager: (m: Omit<User, 'id'>) => void;
@@ -2316,6 +2317,25 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     return newItems.length;
   };
 
+  const unlinkBankMatch = (bankId: number) => {
+    if (!(currentUser?.role === 'senior' || currentUser?.role === 'admin')) return;
+    const bankRow = bankTransactions.find((item) => Number(item.id) === Number(bankId));
+    if (!bankRow) return;
+
+    // Clear every local ledger reference to this bank row, including stale duplicate links.
+    setBankTransactions((prev) => prev.map((item) => Number(item.id) === Number(bankId)
+      ? { ...item, reconciled: false, matched_transaction_id: undefined }
+      : item));
+    setTransactions((prev) => prev.map((item) =>
+      Number(item.bank_transaction_id) === Number(bankId) ||
+      Number(item.id) === Number(bankRow.matched_transaction_id)
+        ? { ...item, reconciled: false, bank_transaction_id: undefined }
+        : item
+    ));
+    logActivity('لغو تطبیق بانکی', `لغو ارتباط ردیف بانکی شناسه ${bankId} با اسناد دفتر`, 'bank_transaction', bankId);
+    queue('bank_unmatch', { id: bankId }, { type: 'bank:unmatch', id: bankId });
+  };
+
   const updateBankTransaction = (id: number, data: Partial<BankTransaction>) => {
     const existing = bankTransactions.find((item) => item.id === id);
     setBankTransactions((prev) => prev.map((item) => item.id === id ? { ...item, ...data } : item));
@@ -3063,6 +3083,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         importBankTransactions,
         clearImportedBankTransactions,
         updateBankTransaction,
+        unlinkBankMatch,
         addManager,
         updateManager,
         deleteManager,
