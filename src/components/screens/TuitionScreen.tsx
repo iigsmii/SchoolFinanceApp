@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useDeferredValue } from 'react';
+import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
 import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
@@ -37,6 +37,7 @@ import {
 import { ReceiptImageUploader } from '../ReceiptImageUploader';
 import { InvoicePrintModal } from '../InvoicePrintModal';
 import { matchesStudentSearch } from '../../utils/studentSearch';
+import { takeNavHint } from '../../utils/alerts';
 import { AttachmentImg } from '../AttachmentImg';
 import { openAttachment } from '../../services/attachments';
 
@@ -90,6 +91,7 @@ export const TuitionScreen: React.FC = () => {
     deleteTransaction,
     approveTransaction,
     rejectTransaction,
+    updateTransaction,
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
@@ -99,6 +101,7 @@ export const TuitionScreen: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const deferredQuery = useDeferredValue(searchQuery);
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
+  const [editingPayment, setEditingPayment] = useState<Transaction | null>(null);
 
   // Modals state
   const [modalType, setModalType] = useState<'debt' | 'payment' | 'bulk_debt' | 'discount' | null>(null);
@@ -161,6 +164,28 @@ export const TuitionScreen: React.FC = () => {
     setSearchQuery('');
   };
 
+  // Restore the chosen student and preload every supported field into the normal payment form.
+  useEffect(() => {
+    const hint = takeNavHint('tuition');
+    if (!hint?.startsWith('edit-payment:')) return;
+    const id = Number(hint.slice('edit-payment:'.length));
+    const tx = transactions.find((item) => Number(item.id) === id && item.kind === 'شهریه');
+    if (!tx) return;
+    const student = students.find((item) => Number(item.id) === Number(tx.student_id));
+    if (!student) return;
+    setEditingPayment(tx);
+    setSelectedStudent(student);
+    setFormAmount(Number(tx.amount || 0).toLocaleString('en-US'));
+    setFormJalaliDate(tx.date ? jalaliFromGregorian(String(tx.date).slice(0, 10)) : todayJalali());
+    setFormDesc(String(tx.description || tx.comment || ''));
+    setFormMethod(String(tx.payment_method || 'کارت خوان'));
+    setFormTracking(latinDigits(String(tx.tracking_code || '')));
+    setFormPosTerminal(String(tx.pos_terminal_number || ''));
+    setFormAttachment(String(tx.attachment_url || ''));
+    setFormError('');
+    setModalType('payment');
+  }, []);
+
   const studentBalance = selectedStudent ? getStudentBalance(selectedStudent.id) : null;
 
   const studentTxs = selectedStudent
@@ -168,6 +193,7 @@ export const TuitionScreen: React.FC = () => {
     : [];
 
   const handleOpenDebt = () => {
+    setEditingPayment(null);
     if (!selectedStudent) {
       alert('ابتدا یک دانش‌آموز را انتخاب کنید.');
       return;
@@ -184,6 +210,7 @@ export const TuitionScreen: React.FC = () => {
   };
 
   const handleOpenDiscount = () => {
+    setEditingPayment(null);
     if (!selectedStudent) {
       alert('ابتدا یک دانش‌آموز را انتخاب کنید.');
       return;
@@ -197,6 +224,7 @@ export const TuitionScreen: React.FC = () => {
   };
 
   const handleOpenPayment = () => {
+    setEditingPayment(null);
     if (!selectedStudent) {
       alert('ابتدا یک دانش‌آموز را انتخاب کنید.');
       return;
@@ -380,17 +408,35 @@ export const TuitionScreen: React.FC = () => {
 
     try {
       const isoDate = jalaliToIso(formJalaliDate);
-      addTuitionPayment({
-        student_id: selectedStudent!.id,
-        amount: amt,
-        date: isoDate,
-        description: formDesc.trim(),
-        payment_method: formMethod,
-        tracking_code: formTracking.trim(),
-        pos_terminal_number: formPosTerminal.trim() || undefined,
-        school_id: selectedStudent!.school_id,
-        attachment_url: formAttachment,
-      });
+      if (editingPayment) {
+        updateTransaction(editingPayment.id, {
+          student_id: selectedStudent!.id,
+          student_name: selectedStudent!.name,
+          amount: amt,
+          date: isoDate,
+          description: formDesc.trim(),
+          comment: formDesc.trim(),
+          payment_method: formMethod,
+          payment_source: formMethod,
+          tracking_code: latinDigits(formTracking).trim(),
+          pos_terminal_number: formPosTerminal.trim() || '',
+          school_id: selectedStudent!.school_id,
+          attachment_url: formAttachment,
+        });
+        setEditingPayment(null);
+      } else {
+        addTuitionPayment({
+          student_id: selectedStudent!.id,
+          amount: amt,
+          date: isoDate,
+          description: formDesc.trim(),
+          payment_method: formMethod,
+          tracking_code: formTracking.trim(),
+          pos_terminal_number: formPosTerminal.trim() || undefined,
+          school_id: selectedStudent!.school_id,
+          attachment_url: formAttachment,
+        });
+      }
       setModalType(null);
       setInvoiceStudent(selectedStudent!);
     } catch (err) {
