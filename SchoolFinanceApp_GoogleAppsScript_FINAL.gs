@@ -1202,20 +1202,60 @@ function expenseAdd_(b) {
   if(!schoolId || !category || amount<=0) throw new Error('مدرسه، دسته هزینه و مبلغ الزامی است.');
   activeSchool_(schoolId);const recordDate=date_(b.date);
   if(!String(b.tracking_code||'').trim()) throw new Error('شماره پیگیری الزامی است.');
+
+  // A bank_transaction_id is an explicit link, not just descriptive metadata.
+  // Validate it before creating any financial rows so a failed link cannot leave a duplicate expense.
+  const bankId=String(b.bank_transaction_id===undefined?'':b.bank_transaction_id).trim();
+  let bankHit=null;
+  if(bankId){
+    bankHit=findRow_('Bank',bankId);
+    if(!bankHit) throw new Error('ردیف بانکی مربوط به این کارمزد پیدا نشد؛ ابتدا صورتحساب را همگام‌سازی کنید.');
+    const bankObj=bankHit.obj;
+    if(bankAmount_(bankObj.amount)!==bankAmount_(amount)) throw new Error('مبلغ هزینه کارمزد با ردیف صورتحساب بانک برابر نیست.');
+    if(String(bankObj.school_id||'').trim()!==''&&String(bankObj.school_id)!==String(schoolId)) throw new Error('مدرسه ردیف بانکی با مدرسه هزینه یکسان نیست.');
+    const bankDetail=rows_('BankDetails').find(x=>String(x.obj.bank_id)===bankId);
+    const direction=String(bankDetail&&bankDetail.obj.direction||'unknown');
+    if(direction==='deposit'||direction==='pos_sale') throw new Error('ردیف واریزی یا فروش پایانه را نمی‌توان به هزینه کارمزد متصل کرد.');
+
+    // If this bank row already has an expense, repair its link and return it instead of creating another one.
+    const priorLedger=rows_('Transactions').find(x=>String(x.obj.kind)==='expense'&&String(x.obj.bank_transaction_id||'')===bankId);
+    if(priorLedger){
+      const priorSource=String(priorLedger.obj.source_id||'');
+      const priorExpense=findRow_('Expenses',priorSource);
+      if(bankAmount_(priorLedger.obj.amount)!==bankAmount_(amount)||String(priorLedger.obj.school_id)!==String(schoolId))
+        throw new Error('برای این ردیف بانکی قبلاً هزینه‌ای با مبلغ یا مدرسه متفاوت ثبت شده است؛ بررسی دستی لازم است.');
+      if(String(bankObj.matched_transaction_id||'')!==''&&String(bankObj.matched_transaction_id)!==String(priorLedger.obj.id))
+        throw new Error('این ردیف بانکی قبلاً به سند دیگری متصل شده است.');
+      if(String(bankObj.matched_transaction_id||'')!==String(priorLedger.obj.id)||String(bankObj.matched)!=='true'){
+        updateRow_('Bank',bankHit.row,[bankObj.id,bankObj.date,String(bankObj.school_id||'').trim()===''?schoolId:bankObj.school_id,bankObj.amount,bankObj.description,bankObj.tracking_code,bankObj.bank_account,bankObj.created_at,priorLedger.obj.id,true,bankObj.approved]);
+      }
+      return {success:true,id:priorSource||Number(priorExpense&&priorExpense.obj.id)||0,transaction_id:priorLedger.obj.id,image_url:priorExpense&&priorExpense.obj.image_url||'',review_status:priorLedger.obj.review_status||'approved',duplicate:true,matched:true};
+    }
+    if(String(bankObj.matched_transaction_id||'')!==''||String(bankObj.matched)==='true')
+      throw new Error('این ردیف بانکی قبلاً تطبیق یافته است و به هزینه جدید متصل نمی‌شود.');
+  }
+
   const id=nextId_('Expenses');
+  const ledgerId=nextId_('Transactions');
   const image=saveAttachmentIfAny_(b,'expense',id,u.id);
   const approvedNow=isSenior_(u);
   const reviewStatus=approvedNow?'approved':'pending';
+  const linked=!!bankHit;
   appendFinancialPair_('Expenses',[
     id,recordDate,String(schoolId),category,amount,String(b.description||''),
-    String(b.tracking_code||''),image.url||'',u.id,now_(),false,approvedNow,String(b.payment_source||'bank'),
-    String(b.category_id||''),reviewStatus,'',String(b.petty_cash_card||''),String(b.linked_account_name||''),b.bank_transaction_id===undefined?'':b.bank_transaction_id
+    String(b.tracking_code||''),image.url||'',u.id,now_(),linked,approvedNow,String(b.payment_source||'bank'),
+    String(b.category_id||''),reviewStatus,'',String(b.petty_cash_card||''),String(b.linked_account_name||''),bankId
   ],[
-    nextId_('Transactions'),recordDate,String(schoolId),'expense',amount,String(b.description||''),
-    String(b.tracking_code||''),image.url||'',u.id,now_(),false,approvedNow,id,String(b.payment_source||'bank'),
-    reviewStatus,'',String(b.petty_cash_card||''),String(b.linked_account_name||''),b.bank_transaction_id===undefined?'':b.bank_transaction_id
+    ledgerId,recordDate,String(schoolId),'expense',amount,String(b.description||''),
+    String(b.tracking_code||''),image.url||'',u.id,now_(),linked,approvedNow,id,String(b.payment_source||'bank'),
+    reviewStatus,'',String(b.petty_cash_card||''),String(b.linked_account_name||''),bankId
   ]);
-  return {success:true,id:id,image_url:image.url||'',review_status:reviewStatus};
+  // Persist both sides of the relationship in the same locked server request.
+  if(bankHit){
+    const z=bankHit.obj;
+    updateRow_('Bank',bankHit.row,[z.id,z.date,String(z.school_id||'').trim()===''?schoolId:z.school_id,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,ledgerId,true,z.approved]);
+  }
+  return {success:true,id:id,transaction_id:ledgerId,image_url:image.url||'',review_status:reviewStatus,matched:linked};
 }
 
 function expenseUpdate_(b) {
@@ -2014,6 +2054,28 @@ function bankReconcile_(b){
         if(String(t.reconciled)!=='true') updateRow_('Transactions',x.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,true,t.approved,t.source_id,t.payment_source||'']);
         return;
       }
+
+      // Recover explicit links written by expense_add even when no usable tracking code exists
+      // (automatic bank fees commonly have the generic label "کارمزد بانکی").
+      const explicitBankId=String(t.bank_transaction_id||'').trim();
+      const explicitBankRow=explicitBankId?bankById[explicitBankId]:null;
+      if(explicitBankRow){
+        const z=explicitBankRow.obj,zid=String(z.id),detail=bankDetailById[zid]||{};
+        const linkedId=String(z.matched_transaction_id||'');
+        if(linkedId&&linkedId!==tIdStr){unmatched++;return;}
+        const canRecover=(!usedBankIds[zid]||linkedId===tIdStr)
+          &&bankAmount_(z.amount)===bankAmount_(t.amount)
+          &&schoolOk(z,t)&&dirCompatible(detail,t);
+        if(canRecover){
+          usedBankIds[zid]=true;
+          updateRow_('Bank',explicitBankRow.row,[z.id,z.date,String(z.school_id||'').trim()===''?t.school_id:z.school_id,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,tIdStr,true,z.approved]);
+          bankByMatchedTx[tIdStr]=explicitBankRow;
+          matched++;
+          if(String(t.reconciled)!=='true') updateRow_('Transactions',x.row,[t.id,t.date,t.school_id,t.kind,t.amount,t.description,t.tracking_code,t.image_url,t.created_by,t.created_at,true,t.approved,t.source_id,t.payment_source||'']);
+          return;
+        }
+      }
+
       const amtPool=bankByAmount[String(bankAmount_(t.amount))]||[];
       const txCodes=bankExtractCodes_(t.tracking_code);
       let hitRow=null;
