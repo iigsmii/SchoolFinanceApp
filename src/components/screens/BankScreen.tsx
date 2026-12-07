@@ -116,6 +116,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     importBankTransactions,
     clearImportedBankTransactions,
     updateBankTransaction,
+    unlinkBankMatch,
     updateTransaction,
     addExpense,
     addPettyCashIncome,
@@ -816,20 +817,13 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   // UNLINK / DETACH
   const handleUnlink = (b: BankTransaction) => {
     if (!confirm('آیا از لغو تطبیق این ردیف با دفاتر اطمینان دارید؟')) return;
-    if (b.matched_transaction_id) {
-      updateTransaction(b.matched_transaction_id, {
-        reconciled: false,
-        bank_transaction_id: undefined,
-      });
-    }
+    unlinkBankMatch(b.id);
     updateBankTransaction(b.id, {
-      reconciled: false,
-      matched_transaction_id: undefined,
       assigned_student_id: undefined,
       assigned_student_name: undefined,
       assigned_purpose: undefined,
     });
-    setBannerNotice({ text: 'تطبیق ردیف لغو شد و به صف در انتظار اقدام بازگشت.', type: 'info' });
+    setBannerNotice({ text: 'درخواست لغو تطبیق ثبت شد؛ ارتباط در سرور نیز پاک می‌شود.', type: 'info' });
   };
 
   // EXCEL IMPORT — the POS file and the account statement are two different files, imported separately.
