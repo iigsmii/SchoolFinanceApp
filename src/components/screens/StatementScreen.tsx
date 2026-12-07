@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { AttachmentImg } from '../AttachmentImg';
 import { openAttachment } from '../../services/attachments';
+import { takeNavHint } from '../../utils/alerts';
 
 export const StatementScreen: React.FC = () => {
   const {
@@ -36,7 +37,11 @@ export const StatementScreen: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState('');
   const deferredQuery = useDeferredValue(searchQuery);
-  const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
+  const [selectedStudent, setSelectedStudent] = useState<Student | null>(() => {
+    const hint = takeNavHint('statement');
+    const studentId = hint?.startsWith('student:') ? Number(hint.slice('student:'.length)) : NaN;
+    return Number.isFinite(studentId) ? students.find((student) => Number(student.id) === studentId) || null : null;
+  });
   const [showExpenseLedger, setShowExpenseLedger] = useState(false);
   const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
   const [selectedAttachment, setSelectedAttachment] = useState<{ url: string; title: string } | null>(null);
