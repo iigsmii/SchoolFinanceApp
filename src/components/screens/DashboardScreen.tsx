@@ -129,6 +129,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
   const [debtorSortBy, setDebtorSortBy] = useState<'debt_desc' | 'debt_asc' | 'name' | 'grade' | 'school'>('debt_desc');
   const [showAllDebtors, setShowAllDebtors] = useState(false);
   const [selectedDebtorGrade, setSelectedDebtorGrade] = useState('all');
+  const [expandedDebtorStudentId, setExpandedDebtorStudentId] = useState<number | null>(null);
 
   // Pending items for Senior Manager review
   const pendingReviewCount = useMemo(() => {
@@ -1048,8 +1049,8 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
         ) : (
           <div className="space-y-2">
             {displayedDebtors.map((item, idx) => (
+              <div key={item.student.id} className="space-y-2">
               <div
-                key={item.student.id}
                 className="p-3 rounded-2xl border border-[#ede5ef] bg-[#fcfaff] hover:border-[#62205f]/40 hover:bg-white transition-all flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5 text-xs"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -1097,6 +1098,17 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
 
                   <div className="flex items-center gap-1.5">
                     <button
+                      type="button"
+                      onClick={() => setExpandedDebtorStudentId(
+                        expandedDebtorStudentId === item.student.id ? null : item.student.id
+                      )}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl bg-white border border-purple-200 text-[#62205f] font-bold text-[10px] hover:bg-purple-50"
+                      title="مشاهده ریز تراکنش‌های دانش‌آموز"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      ریز تراکنش‌ها
+                    </button>
+                    <button
                       onClick={() => {
                         setCurrentScreen('sms_reminders');
                       }}
@@ -1107,6 +1119,48 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                     </button>
                   </div>
                 </div>
+              </div>
+              {expandedDebtorStudentId === item.student.id && (
+                <div className="rounded-2xl border border-purple-200 bg-white p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-black text-[#341648]">ریز تراکنش‌های {item.student.name}</div>
+                    <button type="button" onClick={() => setExpandedDebtorStudentId(null)} className="text-[10px] font-bold text-gray-500 hover:text-rose-600">بستن</button>
+                  </div>
+                  {(() => {
+                    const studentTransactions = transactions
+                      .filter((tx) => String(tx.student_id) === String(item.student.id))
+                      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || Number(b.id) - Number(a.id));
+                    return studentTransactions.length === 0 ? (
+                      <div className="text-[11px] text-gray-400 text-center py-3">تراکنشی برای این دانش‌آموز ثبت نشده است.</div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[520px] text-[11px] text-right">
+                          <thead><tr className="text-gray-500 border-b border-gray-100">
+                            <th className="py-2 px-2">تاریخ</th>
+                            <th className="py-2 px-2">نوع تراکنش</th>
+                            <th className="py-2 px-2">شرح</th>
+                            <th className="py-2 px-2">بدهکار</th>
+                            <th className="py-2 px-2">بستانکار</th>
+                            <th className="py-2 px-2">وضعیت</th>
+                          </tr></thead>
+                          <tbody>
+                            {studentTransactions.map((tx) => (
+                              <tr key={tx.id} className="border-b border-gray-50 last:border-0">
+                                <td className="py-2 px-2 whitespace-nowrap">{tx.date || '—'}</td>
+                                <td className="py-2 px-2 whitespace-nowrap font-bold">{tx.kind || '—'}</td>
+                                <td className="py-2 px-2">{tx.description || tx.comment || '—'}</td>
+                                <td className="py-2 px-2 whitespace-nowrap font-mono text-rose-700">{formatRial(tx.debit || (tx.kind === 'شهریه_بدهی' ? tx.amount : 0) || 0)}</td>
+                                <td className="py-2 px-2 whitespace-nowrap font-mono text-emerald-700">{formatRial(tx.credit || (tx.kind === 'شهریه' ? tx.amount : 0) || 0)}</td>
+                                <td className="py-2 px-2 whitespace-nowrap">{tx.review_status === 'rejected' ? 'رد شده' : tx.review_status === 'pending' ? 'در انتظار تأیید' : tx.review_status === 'delete_pending' ? 'در انتظار حذف' : 'ثبت‌شده'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
               </div>
             ))}
           </div>
