@@ -90,6 +90,27 @@ test('manual matching preserves separate approval',()=>{
   assert.equal(run("findRow_('Transactions',6).obj.approved"),false);
   assert.equal(run("findRow_('Bank',1).obj.matched_transaction_id"),'6');
 });
+test('bank_match rejects a stale bank link even when matched flag is false',()=>{
+  store.Transactions.appendRow([8,'2026-10-15','1','expense',700,'','','',2,'',false,false,80,'bank']);
+  store.Bank.appendRow([4,'2026-10-15','1',700,'','STALE','','','',6,false]);
+  assert.throws(()=>call('bankMatch_',{token:senior,id:4,transaction_id:8}),/قبلاً به تراکنش دیگری متصل/);
+  assert.equal(String(run("findRow_('Bank',4).obj.matched_transaction_id")),'6');
+});
+test('bank_unmatch clears bank row and every duplicate expense reference',()=>{
+  appendObj_('Expenses',{id:90,date:'2026-10-15',school_id:'1',category:'test',amount:900,description:'one',tracking_code:'X1',created_by:1,created_at:'',reconciled:true,approved:true,payment_source:'bank',bank_transaction_id:'5'});
+  appendObj_('Expenses',{id:91,date:'2026-10-15',school_id:'1',category:'test',amount:900,description:'duplicate',tracking_code:'X2',created_by:1,created_at:'',reconciled:true,approved:true,payment_source:'bank',bank_transaction_id:'5'});
+  appendObj_('Transactions',{id:90,date:'2026-10-15',school_id:'1',kind:'expense',amount:900,description:'one',tracking_code:'X1',created_by:1,created_at:'',reconciled:true,approved:true,source_id:90,payment_source:'bank',bank_transaction_id:'5'});
+  appendObj_('Transactions',{id:91,date:'2026-10-15',school_id:'1',kind:'expense',amount:900,description:'duplicate',tracking_code:'X2',created_by:1,created_at:'',reconciled:true,approved:true,source_id:91,payment_source:'bank',bank_transaction_id:'5'});
+  appendObj_('Bank',{id:5,date:'2026-10-15',school_id:'1',amount:900,description:'withdrawal',tracking_code:'X1',bank_account:'',created_at:'',matched_transaction_id:'90',matched:true,approved:true});
+  const result=post({action:'bank_unmatch',token:senior,id:5});
+  assert.equal(result.success,true);
+  assert.equal(String(run("findRow_('Bank',5).obj.matched_transaction_id")),'');
+  assert.equal(String(run("findRow_('Bank',5).obj.matched")),'false');
+  assert.equal(String(run("findRow_('Transactions',90).obj.reconciled")),'false');
+  assert.equal(String(run("findRow_('Transactions',91).obj.reconciled")),'false');
+  assert.equal(String(run("findRow_('Expenses',90).obj.bank_transaction_id")),'');
+  assert.equal(String(run("findRow_('Expenses',91).obj.bank_transaction_id")),'');
+});
 test('automatic matching never guesses between duplicate references',()=>{
   store.Transactions.appendRow([7,'2026-10-15','1','payment',600,'','DUP','',2,'',false,false,9,'کارت به کارت']);
   store.Bank.appendRow([2,'2026-10-15','1',600,'','DUP','','','',false,false]);
