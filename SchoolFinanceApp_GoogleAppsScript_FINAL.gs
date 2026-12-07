@@ -2513,11 +2513,55 @@ function bankDedupe_(b){
   SpreadsheetApp.flush();
   return {success:true,deleted:doomed.length};
 }
+/**
+ * Deduplicates bank-fee rows by their actual bank reference identifier.
+ * A linked/annotated row is protected; only unlinked duplicate statement rows are removed.
+ */
+function bankDedupeFeeIdentifiers_(b){
+  const acc=findRow_('BankAccounts',b.bank_account_id);
+  if(!acc)throw new Error('حساب بانکی پیدا نشد.');
+  const accNo=String(acc.obj.account_number||''),accName=String(acc.obj.name||'');
+  const annotated={};rows_('BankAnnotations').forEach(x=>{annotated[bankAnnotationKey_(x.obj)]=true;});
+  const detailOf={};rows_('BankDetails').forEach(x=>{detailOf[String(x.obj.bank_id)]=x.obj;});
+  const groups={};
+  rows_('Bank').forEach(x=>{
+    const o=x.obj,ba=String(o.bank_account||'');
+    if(ba!==accNo&&ba!==accName)return;
+    const d=detailOf[String(o.id)]||{};
+    const isFee=Number(d.fee_amount||0)>0||/کارمزد|\bfee\b|commission/i.test(String(o.description||''));
+    if(!isFee)return;
+    const raw=[o.tracking_code,d.reference_number,d.pos_reference_code].map(v=>String(v||'').trim()).find(Boolean)||'';
+    const codes=bankExtractCodes_(raw);
+    if(!codes.length)return;
+    const key=codes[0];
+    (groups[key]=groups[key]||[]).push({row:x.row,o:o});
+  });
+  const locked=r=>String(r.o.matched)==='true'||String(r.o.matched_transaction_id||'')!==''||!!annotated[bankAnnotationKey_(r.o)];
+  const doomed=[];let duplicateGroups=0,protectedRows=0;
+  Object.keys(groups).forEach(k=>{
+    const g=groups[k];if(g.length<2)return;
+    duplicateGroups++;
+    g.sort((p,q)=>(locked(q)?1:0)-(locked(p)?1:0)||(String(q.o.school_id||'')!==''?1:0)-(String(p.o.school_id||'')!==''?1:0)||Number(p.o.id)-Number(q.o.id));
+    const keeper=g[0];
+    g.slice(1).forEach(r=>{
+      if(locked(r)){protectedRows++;return;}
+      doomed.push({row:r.row,id:String(r.o.id)});
+    });
+  });
+  if(b.dry_run)return {success:true,deleted:doomed.length,duplicate_groups:duplicateGroups,protected:protectedRows,dry_run:true};
+  const ids={};doomed.forEach(d=>{ids[d.id]=true;});
+  const shB=sheet_('Bank');doomed.map(d=>d.row).sort((a,c)=>c-a).forEach(r=>shB.deleteRow(r));
+  const shD=sheet_('BankDetails');
+  rows_('BankDetails').filter(x=>ids[String(x.obj.bank_id)]).map(x=>x.row).sort((a,c)=>c-a).forEach(r=>shD.deleteRow(r));
+  SpreadsheetApp.flush();
+  return {success:true,deleted:doomed.length,duplicate_groups:duplicateGroups,protected:protectedRows};
+}
 /** Deletes the NOT-yet-reconciled rows of one bank account (e.g. a wrong import) so the file can be imported again.
  *  Rows linked to an app transaction or manually assigned to a student are kept. b.dry_run only counts. */
 function bankPurge_(b){
   auth_(b,['senior','admin']);
   if(b.mode==='duplicates')return bankDedupe_(b);
+  if(b.mode==='fee_identifier_duplicates')return bankDedupeFeeIdentifiers_(b);
   const acc=findRow_('BankAccounts',b.bank_account_id);
   if(!acc)throw new Error('حساب بانکی پیدا نشد.');
   const accNo=String(acc.obj.account_number||''),accName=String(acc.obj.name||'');
