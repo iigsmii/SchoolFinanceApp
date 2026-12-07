@@ -1,6 +1,5 @@
 import React, { useState, useMemo, useDeferredValue, useRef } from 'react';
 import { useBackClose } from '../../hooks/useBackClose';
-import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
 import { Header } from '../Header';
 import { Student, Transaction } from '../../types';
@@ -30,7 +29,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { AttachmentImg } from '../AttachmentImg';
-import { takeNavHint } from '../../utils/alerts';
+import { setNavHint, takeNavHint } from '../../utils/alerts';
 
 export const StatementScreen: React.FC = () => {
   const {
@@ -134,13 +133,11 @@ export const StatementScreen: React.FC = () => {
 
   const handleEditTx = (tx: Transaction) => {
     if (tx.kind === 'هزینه') {
-      const { setNavHint } = require('../../utils/alerts');
       setNavHint('expenses', `edit-expense:${tx.id}`);
       setCurrentScreen('expenses');
       return;
     }
     if (tx.kind === 'شهریه') {
-      const { setNavHint } = require('../../utils/alerts');
       setNavHint('tuition', `edit-payment:${tx.id}`);
       setCurrentScreen('tuition');
       return;
