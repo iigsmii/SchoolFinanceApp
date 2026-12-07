@@ -203,7 +203,7 @@ function doGet(e) {
     if(action==='app_version') return json_(appVersion_(b));
     if(action==='activity_logs')return json_(activityLogs_(b));
     if(action==='sms_logs') return json_(smsLogs_(b));
-    return json_({success:true,service:'SchoolFinanceApp Google Backend',version:'2.25.10',time:now_()});
+    return json_({success:true,service:'SchoolFinanceApp Google Backend',version:'2.25.11',time:now_()});
   } catch(err) { return json_({success:false,error:String(err.message||err)}); }
 }
 
@@ -304,6 +304,7 @@ function doPost(e) {
       case 'bank': result=bank_(body); break;
       case 'bank_review': result=bankReview_(body); break;
       case 'bank_match': result=bankMatch_(body); break;
+      case 'bank_unmatch': result=bankUnmatch_(body); break;
       case 'bank_batch': result=bankBatch_(body); break;
       case 'outbox_batch': result=outboxBatch_(body); break;
       case 'bank_reconcile': result=bankReconcile_(body); break;
@@ -1908,7 +1909,9 @@ function bankMatch_(b) {
   const txAmount=Number(tx.obj.amount);
   if(!Number.isFinite(bankAmount)||!Number.isFinite(txAmount)||bankAmount<=0||txAmount<=0) throw new Error('مبلغ تراکنش معتبر نیست.');
   if(bankAmount!==txAmount) throw new Error('مبلغ تراکنش بانکی با مبلغ تراکنش نرم‌افزار برابر نیست.');
-  if(String(hit.obj.matched)==='true' && String(hit.obj.matched_transaction_id)!==transactionId) throw new Error('این ردیف بانکی قبلاً به تراکنش دیگری متصل شده است.');
+  const existingBankLink=String(hit.obj.matched_transaction_id||'').trim();
+  if(existingBankLink && existingBankLink!==transactionId) throw new Error('این ردیف بانکی قبلاً به تراکنش دیگری متصل شده است؛ ابتدا تطبیق قبلی را لغو کنید.');
+  if(String(hit.obj.matched)==='true' && existingBankLink!==transactionId) throw new Error('وضعیت این ردیف بانکی قبلاً تطبیق‌شده است اما شناسه سند آن مشخص نیست؛ بررسی دستی لازم است.');
   if(String(tx.obj.reconciled)==='true' && String(tx.obj.approved)==='true' && String(hit.obj.matched_transaction_id)!==transactionId) throw new Error('این تراکنش قبلاً تطبیق و تأیید شده است.');
   const prevLinkedTx=String(hit.obj.matched_transaction_id||'');
   updateRow_('Bank',hit.row,[
@@ -1928,6 +1931,38 @@ function bankMatch_(b) {
   if(chequeRow) patchRow_('Cheques',chequeRow.row,{bank_reconciled:true,bank_status:'paid',bank_date:String(hit.obj.date||'')});
   return {success:true,matched:true};
 }
+
+function bankUnmatch_(b) {
+  auth_(b,['senior','admin']);
+  const bankId=String(b.id||b.bank_id||'').trim();
+  if(!bankId) throw new Error('شناسه ردیف بانکی ارسال نشده است.');
+  const bankHit=findRow_('Bank',bankId);
+  if(!bankHit) throw new Error('ردیف بانکی برای لغو تطبیق پیدا نشد.');
+
+  const bank=bankHit.obj;
+  const linkedId=String(bank.matched_transaction_id||'').trim();
+  const linkedRows=rows_('Transactions').filter(x =>
+    String(x.obj.id)===linkedId || String(x.obj.bank_transaction_id||'')===bankId
+  );
+  let cleared=0;
+  linkedRows.forEach(x=>{
+    const tx=x.obj;
+    patchRow_('Transactions',x.row,{reconciled:false,bank_transaction_id:''});
+    const sourceId=String(tx.source_id||'').trim();
+    if(String(tx.kind)==='expense'&&sourceId){
+      const source=findRow_('Expenses',sourceId);
+      if(source) patchRow_('Expenses',source.row,{reconciled:false,bank_transaction_id:''});
+    } else if((String(tx.kind)==='payment'||String(tx.kind)==='debt')&&sourceId){
+      const source=findRow_('Tuition',sourceId);
+      if(source) patchRow_('Tuition',source.row,{reconciled:false});
+    }
+    cleared++;
+  });
+
+  patchRow_('Bank',bankHit.row,{matched_transaction_id:'',matched:false});
+  return {success:true,unmatched:true,cleared_transactions:cleared,bank_id:bankId};
+}
+
 function transactionReview_(b){
   const u=auth_(b,['senior','admin']);
   const status=String(b.status||b.review_status||'');
