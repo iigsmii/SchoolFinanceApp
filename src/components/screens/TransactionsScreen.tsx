@@ -240,7 +240,7 @@ export const TransactionsScreen: React.FC = () => {
       tx.linked_account_name || '', tx.reconciled ? 'تطبیق شده' : 'تطبیق نشده',
       tx.review_status || 'approved',
     ]);
-    const csv = '\\uFEFF' + [columns, ...rows].map((row) => row.map(cell).join(',')).join('\\r\\n');
+    const csv = '\uFEFF' + [columns, ...rows].map((row) => row.map(cell).join(',')).join('\r\n');
     const url = window.URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
     const anchor = document.createElement('a');
     anchor.href = url;
