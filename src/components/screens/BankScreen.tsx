@@ -951,7 +951,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
     const ws = XLSX.utils.aoa_to_sheet(data);
     XLSX.utils.book_append_sheet(wb, ws, 'صورت مغایرت');
-    const fileName = `صورت_مغایرت_بانکی_${todayJalali().replace(/\\//g, '-')}.xlsx`;
+    const fileName = `صورت_مغایرت_بانکی_${todayJalali().replace(/\//g, '-')}.xlsx`;
     try {
       // Blob download is more reliable than XLSX.writeFile in Android WebView.
       const bytes = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
