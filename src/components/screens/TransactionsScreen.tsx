@@ -179,6 +179,34 @@ export const TransactionsScreen: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [focusTransactionId, filtered.length]);
 
+  // Exact-field duplicate candidates: never delete automatically; show every matching record for review.
+  const duplicateGroups = useMemo(() => {
+    const groups = new Map<string, Transaction[]>();
+    const normalize = (value: unknown) => String(value ?? '').trim().toLocaleLowerCase('fa-IR')
+      .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[\\s\\u200c]+/g, ' ');
+    scopedTxs.forEach((tx) => {
+      const amount = Number(tx.amount || 0);
+      const date = String(tx.date || '').slice(0, 10);
+      if (!amount || !date) return;
+      const tracking = normalize(tx.tracking_code);
+      const identity = tx.student_id
+        ? `student:${tx.student_id}`
+        : normalize(tx.expense_category_id || tx.expense_category_name || tx.description || tx.comment);
+      if (!identity) return;
+      const signature = [
+        Number(tx.school_id), date, tx.kind, amount, identity,
+        tracking || normalize(tx.payment_method || tx.payment_source),
+      ].join('|');
+      const group = groups.get(signature) || [];
+      group.push(tx);
+      groups.set(signature, group);
+    });
+    return Array.from(groups.values())
+      .filter((group) => group.length > 1)
+      .map((group) => group.sort((a, b) => Number(a.id) - Number(b.id)))
+      .sort((a, b) => String(b[0].date).localeCompare(String(a[0].date)));
+  }, [scopedTxs]);
+
   const transactionPageCount = Math.max(1, Math.ceil(filtered.length / TRANSACTION_PAGE_SIZE));
   const visibleTransactions = filtered.slice(
     transactionPage * TRANSACTION_PAGE_SIZE,
@@ -392,6 +420,60 @@ export const TransactionsScreen: React.FC = () => {
             ))}
           </div>
         </div>
+
+        {duplicateGroups.length > 0 && (
+          <section className="rounded-3xl border border-rose-200 bg-rose-50/60 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-rose-900 font-black text-sm">
+                <AlertTriangle className="w-5 h-5" />
+                <span>تراکنش‌های مشکوک به تکرار</span>
+              </div>
+              <span className="rounded-full bg-rose-100 px-2.5 py-1 text-xs font-black text-rose-800">
+                {duplicateGroups.length.toLocaleString('fa-IR')} گروه
+              </span>
+            </div>
+            <p className="text-[11px] leading-6 text-rose-900/80">
+              این موارد از نظر مدرسه، تاریخ، نوع، مبلغ و مشخصات پرداخت یکسان‌اند. ممکن است بعضی پرداخت‌ها واقعاً جداگانه باشند؛ قبل از حذف، رسید و شناسه هر سند را بررسی کنید.
+            </p>
+            {duplicateGroups.slice(0, 30).map((group) => (
+              <div key={group.map((tx) => tx.id).join('-')} className="rounded-2xl border border-rose-200 bg-white p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-gray-800">
+                  <span>{group[0].student_name || group[0].expense_category_name || group[0].description || group[0].kind}</span>
+                  <span>{formatRial(group[0].amount)} ریال · {jalaliFromGregorian(group[0].date)}</span>
+                </div>
+                {group.map((tx) => (
+                  <div key={tx.id} className="flex items-center justify-between gap-2 border-t border-gray-100 pt-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-bold text-gray-800">شناسه #{tx.id} · {tx.school_name || `مدرسه ${tx.school_id}`}</div>
+                      <div className="text-[10px] text-gray-500">
+                        {tx.payment_method || tx.payment_source || 'روش پرداخت نامشخص'}
+                        {tx.tracking_code ? ` · پیگیری: ${tx.tracking_code}` : ''}
+                        {tx.review_status === 'delete_pending' ? ' · درخواست حذف ثبت شده' : ''}
+                      </div>
+                    </div>
+                    {tx.review_status !== 'delete_pending' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const prompt = isSenior
+                            ? `تراکنش شماره ${tx.id} حذف شود؟ این کار فقط همین سند را حذف می‌کند.`
+                            : `درخواست حذف تراکنش شماره ${tx.id} برای مدیر ارشد ارسال شود؟`;
+                          if (window.confirm(prompt)) deleteTransaction(tx.id);
+                        }}
+                        className="shrink-0 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                      >
+                        <span className="inline-flex items-center gap-1"><Trash2 className="h-3.5 w-3.5" /> حذف این مورد</span>
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ))}
+            {duplicateGroups.length > 30 && (
+              <p className="text-center text-[11px] text-rose-800">۳۰ گروه اول نمایش داده شده؛ برای دیدن بقیه، مدرسه یا بازه جست‌وجو را محدود کنید.</p>
+            )}
+          </section>
+        )}
 
         {/* Transactions List */}
         <div className="space-y-3">
