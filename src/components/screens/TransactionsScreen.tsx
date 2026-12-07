@@ -26,6 +26,7 @@ import {
   Lock,
   Info,
   Landmark,
+  Unlink,
 } from 'lucide-react';
 import { Transaction } from '../../types';
 import { AttachmentImg } from '../AttachmentImg';
@@ -44,6 +45,8 @@ const isBankEligibleTx = (t: Transaction): boolean => {
 export const TransactionsScreen: React.FC = () => {
   const {
     transactions,
+    bankTransactions,
+    unlinkBankMatch,
     currentUser,
     deleteTransaction,
     updateTransaction,
@@ -763,6 +766,22 @@ export const TransactionsScreen: React.FC = () => {
                         </div>
                       )}
 
+                      {isSenior && (() => {
+                        const linkedBankId = Number(t.bank_transaction_id || bankTransactions.find((b) => Number(b.matched_transaction_id) === Number(t.id))?.id || 0);
+                        return linkedBankId > 0 && (t.reconciled || t.bank_transaction_id) ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm('تطبیق بانکی این سند لغو شود؟ پس از لغو می‌توانید سند را حذف یا ویرایش کنید.')) unlinkBankMatch(linkedBankId);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
+                            title="لغو تطبیق بانکی"
+                          >
+                            <Unlink className="w-3.5 h-3.5" />
+                            لغو تطبیق
+                          </button>
+                        ) : null;
+                      })()}
                       {status !== 'delete_pending' && (
                         <button
                           onClick={() => {
