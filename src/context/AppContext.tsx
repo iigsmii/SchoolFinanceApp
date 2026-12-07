@@ -1236,27 +1236,34 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     }
     let timedOut = false;
     let p!: Promise<boolean>;
-    const watchdog = setTimeout(() => {
-      timedOut = true;
-      if (syncLock.current === p) syncLock.current = null;
-      setSyncProgress(0);
-      setSyncStageText('');
-      setSyncStatus('error');
-      setSyncError('همگام‌سازی بیش از حد طول کشید و متوقف شد؛ اینترنت ضعیف است. تغییرات روی گوشی ذخیره‌اند؛ دوباره تلاش کنید.');
-    }, 180000);
+    let watchdog: ReturnType<typeof setTimeout> | null = null;
+    const resetWatchdog = () => {
+      if (timedOut) return;
+      if (watchdog) clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        timedOut = true;
+        if (syncLock.current === p) syncLock.current = null;
+        setSyncProgress(0);
+        setSyncStageText('');
+        setSyncStatus('error');
+        setSyncError('همگام‌سازی بیش از حد طول کشید و متوقف شد؛ اینترنت ضعیف است. تغییرات روی گوشی ذخیره‌اند؛ دوباره تلاش کنید.');
+      }, 150000);
+    };
+    resetWatchdog();
     p = (async () => {
       try {
-        let ok = await runSync(targetSheetId, wantPull);
+        let ok = await runSync(targetSheetId, wantPull, resetWatchdog);
         let guard = 0;
         while (syncAgain.current && guard++ < 3 && !timedOut) {
           const again = syncAgainPull.current;
           syncAgain.current = false;
           syncAgainPull.current = false;
-          ok = await runSync(targetSheetId, again);
+          resetWatchdog();
+          ok = await runSync(targetSheetId, again, resetWatchdog);
         }
         return ok;
       } finally {
-        clearTimeout(watchdog);
+        if (watchdog) clearTimeout(watchdog);
         if (!timedOut && syncLock.current === p) syncLock.current = null;
       }
     })();
@@ -1301,7 +1308,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     return p;
   };
 
-  const runSync = async (targetSheetId?: string, pull: boolean = true): Promise<boolean> => {
+  const runSync = async (targetSheetId?: string, pull: boolean = true, onHeartbeat?: () => void): Promise<boolean> => {
     await bigReady;
     const sId = extractSpreadsheetId(targetSheetId || spreadsheetId || DEFAULT_SPREADSHEET_ID);
     setSyncStatus('syncing');
@@ -1323,7 +1330,15 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         );
         if (claim) await bindUnownedEntriesToAccount(currentUser.username);
       }
-      drain = await drainOutbox(onOutboxSuccess, currentUser?.username);
+      drain = await drainOutbox(onOutboxSuccess, currentUser?.username, (p) => {
+        onHeartbeat?.();
+        const pct = p.total > 0 ? Math.min(58, 20 + Math.round((p.sent / p.total) * 38)) : 35;
+        setSyncProgress(pct);
+        setSyncStageText(
+          `ارسال صف در دسته‌های ۱۰۰ تایی (${p.sent.toLocaleString('fa-IR')} از ${p.total.toLocaleString('fa-IR')} مورد ارسال شد)...`
+        );
+      });
+      onHeartbeat?.();
       setSyncProgress(45);
     } catch (e) {
       console.warn('Outbox drain notice:', e);
@@ -1345,6 +1360,11 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         setSyncError(`ارسال انجام نشد؛ تغییرات روی گوشی ذخیره شده و خودکار ارسال می‌شود. ${NET_MESSAGES[drain.kind || 'network']}`);
         return false;
       }
+      if (drain?.lockBusy) {
+        setSyncStatus('error');
+        setSyncError('سرور موقتاً شلوغ بود؛ موارد ارسال‌شده ثبت شدند و باقی صف در انتظار ماند. دوباره «ارسال صف» را بزنید.');
+        return false;
+      }
       setSyncStatus('synced');
       return true;
     }
@@ -1355,6 +1375,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
     // 2) Google Apps Script Web App (authoritative backend)
     try {
+      onHeartbeat?.();
       setSyncStageText('دریافت آخرین اطلاعات از سرور Google Sheets...');
       setSyncProgress(65);
       const stampPromise = fetchSyncStamp(DEFAULT_WEBAPP_URL);
@@ -1404,6 +1425,12 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           setSyncStatus('error');
           setSyncError(`${drain.blockedAccount} تغییر در صف متعلق به حساب دیگری است یا هنوز به حساب مشخصی متصل نشده؛ برای جلوگیری از ارسال با مجوز اشتباه، ارسال نشد. با حساب ثبت‌کننده وارد شوید.`);
           setSyncStageText('بخشی از صف به حساب فعلی تعلق ندارد');
+          return false;
+        }
+        if (drain?.lockBusy && drain.pending > 0) {
+          setSyncStatus('error');
+          setSyncError(`سرور موقتاً شلوغ بود؛ ${drain.sent.toLocaleString('fa-IR')} مورد ارسال شد و ${drain.pending.toLocaleString('fa-IR')} مورد در صف باقی ماند. دوباره «ارسال صف» را بزنید.`);
+          setSyncStageText('بخشی از صف در انتظار ارسال مجدد است');
           return false;
         }
         setSyncStageText('همگام‌سازی با موفقیت انجام شد');

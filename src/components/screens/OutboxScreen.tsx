@@ -17,6 +17,7 @@ export const OutboxScreen: React.FC = () => {
   const {
     currentUser, schools, setCurrentScreen, outboxEntries, reorderMyOutbox,
     removeMyOutboxEntry, retryFailedSyncOne, syncWithGoogleSheets, syncStatus,
+    syncProgress, syncStageText, syncError,
   } = useApp();
   const username = String(currentUser?.username || '').trim().toLowerCase();
   const mine = useMemo(
@@ -30,6 +31,7 @@ export const OutboxScreen: React.FC = () => {
   const orderRef = useRef<string[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
   const [savingOrder, setSavingOrder] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(100);
 
   useEffect(() => {
     const current = mine.map((entry) => entry.key);
@@ -180,13 +182,44 @@ export const OutboxScreen: React.FC = () => {
       <section className="grid grid-cols-2 gap-2">
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
           <div className="text-[11px] text-amber-800">در انتظار ارسال</div>
-          <div className="text-xl font-black text-amber-950 mt-1">{pendingCount.toLocaleString('fa-IR')}</div>
+          <div className="flex items-baseline gap-2 mt-1">
+            <span className="text-xl font-black text-amber-950">{pendingCount.toLocaleString('fa-IR')}</span>
+            {pendingCount > 0 && (
+              <span className="text-[11px] text-amber-800 font-bold">
+                ({Math.ceil(pendingCount / 100).toLocaleString('fa-IR')} بسته ۱۰۰ تایی)
+              </span>
+            )}
+          </div>
         </div>
         <div className="rounded-xl border border-rose-200 bg-rose-50 p-3">
           <div className="text-[11px] text-rose-800">ناموفق / نیازمند بررسی</div>
           <div className="text-xl font-black text-rose-950 mt-1">{failedCount.toLocaleString('fa-IR')}</div>
         </div>
       </section>
+
+      {syncStatus === 'syncing' && (
+        <div className="rounded-xl border border-purple-200 bg-purple-50 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#341648]">
+            <span className="flex items-center gap-2">
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#62205f]" />
+              {syncStageText || 'ارسال صف در حال انجام است...'}
+            </span>
+            <span>{Math.max(0, Math.min(100, syncProgress)).toLocaleString('fa-IR')}٪</span>
+          </div>
+          <div className="h-2 w-full rounded-full bg-purple-200 overflow-hidden">
+            <div
+              className="h-full bg-[#62205f] transition-all duration-300"
+              style={{ width: `${Math.max(5, Math.min(100, syncProgress))}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {syncStatus === 'error' && syncError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-bold text-rose-800 leading-6">
+          {syncError}
+        </div>
+      )}
 
       <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-[11px] leading-6 text-blue-900">
         برای جابه‌جایی، دستگیره را نگه دارید و کارت را بالا یا پایین بکشید. در صورت کارنکردن کشیدن، از فلش‌های بالا و پایین استفاده کنید. ترتیب فقط روی همین گوشی ذخیره می‌شود.
@@ -207,7 +240,7 @@ export const OutboxScreen: React.FC = () => {
           onPointerCancel={handlePointerUp}
           onDrop={handleNativeDrop}
         >
-          {orderedEntries.map((entry, index) => {
+          {orderedEntries.slice(0, visibleLimit).map((entry, index) => {
             const info = describe(entry);
             const failed = Boolean(entry.failed);
             return (
@@ -254,10 +287,19 @@ export const OutboxScreen: React.FC = () => {
               </article>
             );
           })}
+          {orderedEntries.length > visibleLimit && (
+            <button
+              type="button"
+              onClick={() => setVisibleLimit((n) => n + 100)}
+              className="w-full rounded-xl border border-purple-200 bg-purple-50 py-2.5 text-xs font-bold text-[#62205f]"
+            >
+              نمایش ۱۰۰ مورد بعدی ({(orderedEntries.length - visibleLimit).toLocaleString('fa-IR')} مورد دیگر)
+            </button>
+          )}
         </div>
       )}
-      {(savingOrder || syncStatus === 'syncing') && (
-        <div className="text-center text-xs text-gray-500 flex items-center justify-center gap-2"><RefreshCw className="w-3.5 h-3.5 animate-spin" /> {savingOrder ? 'در حال ذخیره ترتیب صف...' : 'ارسال صف در حال انجام است...'}</div>
+      {savingOrder && (
+        <div className="text-center text-xs text-gray-500 flex items-center justify-center gap-2"><RefreshCw className="w-3.5 h-3.5 animate-spin" /> در حال ذخیره ترتیب صف...</div>
       )}
     </div>
   );

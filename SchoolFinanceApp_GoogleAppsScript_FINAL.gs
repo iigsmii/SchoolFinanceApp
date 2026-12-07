@@ -189,6 +189,7 @@ function ensureStructure_() {
 
 let writeLockHeld_=false;
 var outboxBatchAuth_=null;
+var outboxPendingAudit_=null;
 function writeLock_(){
   if(writeLockHeld_)return {waitLock:function(){},releaseLock:function(){}};
   return LockService.getScriptLock();
@@ -1017,6 +1018,7 @@ function tuitionAdd_(b) {
     if(rows_('Cheques').some(x=>String(x.obj.sayad_id)===sayad))throw new Error('این شناسه صیادی قبلاً ثبت شده است.');
     if(String(b.in_favor_school)!=='true') throw new Error('برای ثبت چک باید گزینه «ثبت چک در وجه مدرسه القرآن» انتخاب شود.');
     const id=nextId_('Cheques');
+    if(deferredWrites_&&deferredWrites_['Cheques'])flushDeferredWritesFor_('Cheques');
     sheet_('Cheques').appendRow([id,date_(b.date),String(b.student_id),String(schoolId),amount,sayad,due,String(b.description||''),u.id,now_(),'چک',false,false,'pending','', '',false,'','']);
     return {success:true,cheque:true,id:id,pending:true,message:'چک برای تأیید کاربر ارشد ثبت شد.'};
   }
@@ -1610,8 +1612,17 @@ function outboxBatch_(b) {
   // Read the Requests ledger once per batch instead of rereading the whole sheet for every item.
   const requestRows=rows_('Requests',true);
   const requestByKey=new Map(requestRows.map(x=>[String(x.obj.user_id)+':'+String(x.obj.id),x]));
-  const cachePrev={enabled:syncRowsCacheEnabled_,cache:syncRowsCache_};
-  if(OUTBOX_BATCH_CACHE_){syncRowsCache_=Object.create(null);outboxIdMemo_=Object.create(null);syncRowsCacheEnabled_=true;outboxCacheGuard_=true;}
+  const pendingRequests=[];
+  const cachePrev={enabled:syncRowsCacheEnabled_,cache:syncRowsCache_,dw:deferredWrites_,dh:deferredHeaders_,audit:outboxPendingAudit_};
+  if(OUTBOX_BATCH_CACHE_){
+    syncRowsCache_=Object.create(null);
+    outboxIdMemo_=Object.create(null);
+    syncRowsCacheEnabled_=true;
+    outboxCacheGuard_=true;
+    deferredWrites_={};
+    deferredHeaders_={};
+    outboxPendingAudit_=[];
+  }
   try {
     for(let index=0;index<items.length;index++) {
       // Leave time for the client to receive a complete response. Unprocessed items are explicitly retryable.
@@ -1628,8 +1639,8 @@ function outboxBatch_(b) {
       item.token=b.token;
       item.owner=b.owner;
       if(!item.request_id) item.request_id=Utilities.getUuid();
-      let requestRow=0;
       let requestRecord=null;
+      let reqArr=null;
       try {
         // Authentication is validated once for the batch; action handlers reuse that validated user.
         const user=batchUser;
@@ -1647,13 +1658,12 @@ function outboxBatch_(b) {
           results.push({success:false,needs_review:true,error:'نتیجه ثبت قبلی نیاز به بررسی مدیر ارشد دارد؛ عملیات دوباره اجرا نشد.'});
           continue;
         }
-        const requestsSheet=sheet_('Requests');
-        requestsSheet.appendRow([item.request_id,user.id,action,hash,'PENDING','',now_()]);
-        requestRow=requestsSheet.getLastRow();
-        requestRecord={row:requestRow,obj:{id:item.request_id,user_id:user.id,action:action,payload_hash:hash,status:'PENDING',result:'',created_at:now_()}};
+        const reqCreated=now_();
+        reqArr=[item.request_id,user.id,action,hash,'PENDING','',reqCreated];
+        requestRecord={row:0,obj:{id:item.request_id,user_id:user.id,action:action,payload_hash:hash,status:'PENDING',result:'',created_at:reqCreated}};
         requestRows.push(requestRecord);
         requestByKey.set(requestKey,requestRecord);
-        SpreadsheetApp.flush();
+        pendingRequests.push(reqArr);
 
         let result;
         if(action==='tuition_add') result=tuitionAdd_(item);
@@ -1673,26 +1683,31 @@ function outboxBatch_(b) {
           try { auditAfterAction_(action,item,result); } catch(_) {}
         }
         const savedResult=result||{success:false,error:'پاسخ خالی سرور'};
-        requestsSheet.getRange(requestRow,5,1,2).setValues([['DONE',JSON.stringify(savedResult)]]);
+        const savedStr=JSON.stringify(savedResult);
         requestRecord.obj.status='DONE';
-        requestRecord.obj.result=JSON.stringify(savedResult);
-        SpreadsheetApp.flush();
+        requestRecord.obj.result=savedStr;
+        reqArr[4]='DONE';
+        reqArr[5]=savedStr;
         results.push(savedResult);
       } catch(err) {
-        if(requestRow) {
-          try {
-            sheet_('Requests').getRange(requestRow,5).setValue('REVIEW');
-            if(requestRecord) requestRecord.obj.status='REVIEW';
-            SpreadsheetApp.flush();
-          } catch(_) {}
+        if(reqArr) {
+          reqArr[4]='REVIEW';
+          if(requestRecord) requestRecord.obj.status='REVIEW';
         }
-        results.push({success:false,needs_review:!!requestRow,error:String(err.message||err)+(requestRow?' | ثبت مجدد انجام نشود؛ ردیف Requests باید بررسی شود.':'')});
+        results.push({success:false,needs_review:!!reqArr,error:String(err.message||err)+(reqArr?' | ثبت مجدد انجام نشود؛ ردیف Requests باید بررسی شود.':'')});
       }
     }
     return {success:true,results:results,count:results.length};
   } finally {
+    try { flushDeferredWrites_(); } catch(_) {}
+    try { if(outboxPendingAudit_ && outboxPendingAudit_.length) appendRowsByHeaders_('ActivityLogs',outboxPendingAudit_); } catch(_) {}
+    try { if(pendingRequests.length) appendRowsByHeaders_('Requests',pendingRequests); } catch(_) {}
+    try { SpreadsheetApp.flush(); } catch(_) {}
     outboxBatchAuth_=null;
     outboxCacheGuard_=false;outboxIdMemo_=Object.create(null);
+    outboxPendingAudit_=cachePrev.audit||null;
+    deferredWrites_=cachePrev.dw||null;
+    deferredHeaders_=cachePrev.dh||{};
     syncRowsCacheEnabled_=cachePrev.enabled;syncRowsCache_=cachePrev.cache;
   }
 }
@@ -3526,8 +3541,10 @@ function auditAfterAction_(action,b,result) {
   if(result && result.id!==undefined) entityId=String(result.id);
   if(action==='tuition_bulk_debt') entityId=String(result.added||0)+' students';
   let description=auditDescription_(action,b,result);
+  const row=[nextId_('ActivityLogs'),now_(),u.id,u.username||'',u.name||'',u.role||'',u.school_id||'',action,entityType,entityId,description,JSON.stringify(auditDetails_(action,b,result))];
+  if(outboxPendingAudit_) { outboxPendingAudit_.push(row); return; }
   const sh=sheet_('ActivityLogs');
-  sh.appendRow([nextId_('ActivityLogs'),now_(),u.id,u.username||'',u.name||'',u.role||'',u.school_id||'',action,entityType,entityId,description,JSON.stringify(auditDetails_(action,b,result))]);
+  sh.appendRow(row);
 }
 function auditDescription_(action,b,r){
   const map={student_add:'افزودن دانش‌آموز',student_update:'ویرایش دانش‌آموز',student_delete:'حذف/غیرفعال‌کردن دانش‌آموز',students_import:'ورود دانش‌آموزان از Excel',tuition_add:'ثبت بدهی/پرداخت شهریه',tuition_bulk_debt:'ثبت گروهی بدهی شهریه',tuition_update:'ویرایش رکورد شهریه',tuition_delete:'حذف رکورد شهریه',expense_add:'ثبت هزینه',expense_update:'ویرایش هزینه',expense_delete:'حذف هزینه',transaction_delete:'حذف تراکنش',transaction_review:'بررسی تراکنش',bank_reconcile:'تطبیق تراکنش‌های بانک',bank_upload:'ورود فایل بانک',cheque_add:'ثبت چک',cheque_update:'ویرایش چک',cheque_return:'عودت چک',cheque_delete:'حذف چک',staff_worklog_add:'ثبت کارکرد پرسنل',staff_worklog_delete:'حذف کارکرد پرسنل',payroll_add:'ثبت پرداخت حقوق/بیمه',payroll_delete:'حذف پرداخت حقوق/بیمه',bank_account_add:'تعریف حساب بانکی',bank_account_update:'ویرایش حساب بانکی',bank_account_delete:'حذف حساب بانکی',manager_add:'افزودن مدیر',manager_update:'ویرایش مدیر',manager_delete:'حذف/غیرفعال‌کردن مدیر',school_add:'افزودن مدرسه',school_update:'ویرایش مدرسه',school_delete:'غیرفعال‌کردن مدرسه',message_add:'ارسال پیام به مدیران',message_delete:'حذف پیام',category_add:'افزودن دسته هزینه',category_update:'ویرایش دسته هزینه',category_delete:'غیرفعال‌کردن دسته هزینه',claim_settle:'تسویه طلب مدیر'};
@@ -3795,6 +3812,7 @@ function assertEditable_(name,r){
     throw new Error('تراکنش مرتبط تأیید یا تطبیق شده است.');
 }
 function appendByHeaders_(name,values){
+  flushDeferredWritesFor_(name);
   const sh=sheet_(name),headers=sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(String);
   const canonical=HEADERS[name];sh.appendRow(headers.map(h=>{const i=canonical.indexOf(h);return i>=0&&i<values.length?values[i]:'';}));
 }
@@ -3802,6 +3820,7 @@ function appendByHeaders_(name,values){
  *  keeps the global script lock busy, which made every other device fail with "lock held for a long time". */
 function appendRowsByHeaders_(name,list){
   if(!list.length)return;
+  flushDeferredWritesFor_(name);
   const sh=sheet_(name),lastCol=Math.max(1,sh.getLastColumn());
   const headers=sh.getRange(1,1,1,lastCol).getDisplayValues()[0].map(String);
   const canonical=HEADERS[name];
@@ -3813,6 +3832,7 @@ function appendRowsByHeaders_(name,list){
 }
 /** Append one row built from an object, matched to the REAL sheet headers (adds missing canonical columns). */
 function appendObj_(name,obj){
+  flushDeferredWritesFor_(name);
   const sh=sheet_(name);
   const headers=sh.getRange(1,1,1,Math.max(1,sh.getLastColumn())).getDisplayValues()[0].map(h=>String(h||'').trim());
   (HEADERS[name]||[]).forEach(h=>{ if(headers.indexOf(h)<0){ sh.getRange(1,headers.length+1).setValue(h); headers.push(h); } });
@@ -3823,12 +3843,12 @@ function appendObj_(name,obj){
 /** Update only the given keys of an existing row, by header name (adds missing canonical columns). */
 function patchRow_(name,row,obj){
   if(deferredWrites_){
-    // Inside bank_batch: collect the cell changes like updateRow_ does (written column-wide at the end) instead of
-    // 1 header read + 1 setValue per key for every cheque item. Falls through to the slow path for anything unusual.
+    // Inside bank_batch/outbox_batch: collect the cell changes like updateRow_ does (written column-wide at the end) instead of
+    // 1 header read + 1 setValue per key for every item. Falls through to the slow path for anything unusual.
     const list=syncRowsCache_[name+':0']||syncRowsCache_[name+':1']||[];
     const cached=list.find(x=>x.row===row);
     let hd=deferredHeaders_[name];
-    if(cached&&!hd){const s0=sheet_(name);hd=s0.getRange(1,1,1,Math.max(1,s0.getLastColumn())).getDisplayValues()[0].map(h=>String(h||'').trim());deferredHeaders_[name]=hd;}
+    if(cached&&!hd){const s0=sheetRaw_(name);hd=s0.getRange(1,1,1,Math.max(1,s0.getLastColumn())).getDisplayValues()[0].map(h=>String(h||'').trim());deferredHeaders_[name]=hd;}
     if(cached&&hd&&Object.keys(obj).every(k=>hd.indexOf(k)>=0)&&obj.voided===undefined){
       const dw=deferredWrites_[name]=deferredWrites_[name]||{};
       Object.keys(obj).forEach(k=>{(dw[hd.indexOf(k)]=dw[hd.indexOf(k)]||{})[row]=obj[k];});
@@ -3851,6 +3871,8 @@ function patchRow_(name,row,obj){
 function isSenior_(u){ return !!u && (u.role==='senior'||u.role==='admin'); }
 function truthy_(v){ return v===true||String(v).toLowerCase()==='true'; }
 function appendFinancialPair_(name,source,ledger){
+  flushDeferredWritesFor_(name);
+  flushDeferredWritesFor_('Transactions');
   const a=sheet_(name),t=sheet_('Transactions'),ar=a.getLastRow(),tr=t.getLastRow();
   try{appendByHeaders_(name,source);appendByHeaders_('Transactions',ledger);SpreadsheetApp.flush();}
   catch(error){
@@ -3861,6 +3883,22 @@ function appendFinancialPair_(name,source,ledger){
   }
 }
 function voidRecord_(name,row){
+  if(deferredWrites_){
+    let sh=null,hd=deferredHeaders_[name];
+    if(!hd){sh=sheetRaw_(name);hd=sh.getRange(1,1,1,Math.max(1,sh.getLastColumn())).getDisplayValues()[0].map(h=>String(h||'').trim());deferredHeaders_[name]=hd;}
+    let colV=hd.indexOf('voided'),colAt=hd.indexOf('voided_at');
+    if(colV<0||colAt<0){
+      sh=sh||sheetRaw_(name);
+      if(colV<0){colV=hd.length;sh.getRange(1,colV+1).setValue('voided');hd.push('voided');}
+      if(colAt<0){colAt=hd.length;sh.getRange(1,colAt+1).setValue('voided_at');hd.push('voided_at');}
+    }
+    const ts=now_();
+    const dw=deferredWrites_[name]=deferredWrites_[name]||{};
+    (dw[colV]=dw[colV]||{})[row]=true;
+    (dw[colAt]=dw[colAt]||{})[row]=ts;
+    rowsCachePatch_(name,row,{voided:true,voided_at:ts});
+    return;
+  }
   const sh=sheet_(name);
   ['voided','voided_at'].forEach((key,i)=>{let headers=sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(String);let col=headers.indexOf(key)+1;if(!col){col=sh.getLastColumn()+1;sh.getRange(1,col).setValue(key);}sh.getRange(row,col).setValue(i===0?true:now_());});
 }
@@ -3882,8 +3920,7 @@ function getActiveSs_() {
 // a sheet that is written is always re-read fresh (ids, duplicate checks), only never-written sheets stay cached.
 var OUTBOX_BATCH_CACHE_ = true;
 var outboxCacheGuard_ = false;
-function sheet_(name) {
-  if (outboxCacheGuard_) rowsCacheDrop_(name);
+function sheetRaw_(name) {
   const ss = getActiveSs_();
   if (!ss) return null;
   let sh = ss.getSheetByName(name);
@@ -3893,6 +3930,10 @@ function sheet_(name) {
     sh.setFrozenRows(1);
   }
   return sh;
+}
+function sheet_(name) {
+  if (outboxCacheGuard_) rowsCacheDrop_(name);
+  return sheetRaw_(name);
 }
 
 // A single sync response calls several readers that need the same sheets.
@@ -3931,7 +3972,7 @@ var syncRowsCache_ = Object.create(null);
 function rows_(name,includeVoided) {
   const cacheKey=String(name)+':'+(includeVoided?'1':'0');
   if(syncRowsCacheEnabled_ && Object.prototype.hasOwnProperty.call(syncRowsCache_,cacheKey)) return syncRowsCache_[cacheKey];
-  const sh=sheet_(name);
+  const sh=sheetRaw_(name);
   if(!sh || sh.getLastRow()<2) {
     if(syncRowsCacheEnabled_) syncRowsCache_[cacheKey]=[];
     return [];
@@ -3986,22 +4027,44 @@ function rowsCacheDrop_(name){delete syncRowsCache_[String(name)+':0'];delete sy
 /** After updating one row, patch the cached copy instead of dropping the whole sheet: re-reading a big sheet after every
  *  write made a batch of 50 matches take minutes. Falls back to dropping when the change may add/remove the row. */
 function rowsCachePatch_(name,row,obj){
-  if(obj.voided!==undefined){rowsCacheDrop_(name);return;}
+  if(obj.voided!==undefined){
+    if(truthy_(obj.voided)){
+      const list0=syncRowsCache_[String(name)+':0'];
+      if(list0){const idx=list0.findIndex(x=>x.row===row);if(idx>=0)list0.splice(idx,1);}
+      const list1=syncRowsCache_[String(name)+':1'];
+      if(list1){const hit=list1.find(x=>x.row===row);if(hit)Object.keys(obj).forEach(h=>{hit.obj[h]=obj[h];});}
+      return;
+    }
+    rowsCacheDrop_(name);return;
+  }
   ['0','1'].forEach(k=>{
     const list=syncRowsCache_[String(name)+':'+k];if(!list)return;
     const hit=list.find(x=>x.row===row);
     if(hit)Object.keys(obj).forEach(h=>{hit.obj[h]=obj[h];});
   });
 }
-/** While a bank_batch runs, row updates are collected here and written column by column at the end:
+/** While a bank_batch/outbox_batch runs, row updates are collected here and written column by column at the end:
  *  {sheetName:{colIndex:{rowNumber:value}}}. Each Sheets call costs ~0.2-0.4 s, so 50 matches done cell by cell
  *  took ~3 minutes; collected, the whole batch needs about a dozen calls. null = write immediately. */
 var deferredWrites_=null,deferredHeaders_={};
+function flushDeferredWritesFor_(name){
+  if(!deferredWrites_||!deferredWrites_[name])return;
+  const sh=sheetRaw_(name),lastRow=sh.getLastRow();
+  if(lastRow>=2){
+    const cols=deferredWrites_[name];
+    Object.keys(cols).forEach(c=>{
+      const cells=cols[c],rng=sh.getRange(2,Number(c)+1,lastRow-1,1),vals=rng.getValues();
+      Object.keys(cells).forEach(r=>{const idx=Number(r)-2;if(idx>=0&&idx<vals.length)vals[idx][0]=cells[r];});
+      rng.setValues(vals);
+    });
+  }
+  delete deferredWrites_[name];
+}
 function flushDeferredWrites_(){
   const dw=deferredWrites_;deferredWrites_=null;deferredHeaders_={};
   if(!dw)return;
   Object.keys(dw).forEach(name=>{
-    const sh=sheet_(name),lastRow=sh.getLastRow();if(lastRow<2)return;
+    const sh=sheetRaw_(name),lastRow=sh.getLastRow();if(lastRow<2)return;
     Object.keys(dw[name]).forEach(c=>{
       const cells=dw[name][c],rng=sh.getRange(2,Number(c)+1,lastRow-1,1),vals=rng.getValues();
       Object.keys(cells).forEach(r=>{const idx=Number(r)-2;if(idx>=0&&idx<vals.length)vals[idx][0]=cells[r];});
@@ -4017,7 +4080,7 @@ function updateRow_(name,row,values) {
   let sh=null;
   let headers=deferred?deferredHeaders_[name]:null;
   if(!headers){
-    sh=sheet_(name);
+    sh=deferred?sheetRaw_(name):sheet_(name);
     headers=sh.getRange(1,1,1,Math.max(1,sh.getLastColumn())).getDisplayValues()[0].map(h=>String(h||'').trim());
     if(deferred)deferredHeaders_[name]=headers;
   }

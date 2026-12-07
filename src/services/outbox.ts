@@ -175,6 +175,15 @@ export interface DrainResult {
   kind?: NetErrorKind;
 }
 
+export interface DrainProgress {
+  sent: number;
+  remaining: number;
+  total: number;
+  batchSize: number;
+  batchIndex: number;
+  totalBatches: number;
+}
+
 const isAuthError = (msg?: string) => /نشست|وارد سامانه|ورود/.test(String(msg || ''));
 /** The server's global write lock was busy: transient, must not count as a failed attempt. */
 const isLockError = (r?: { error?: string; message?: string }) => /قفل|lock/i.test(`${r?.error || ''} ${r?.message || ''}`);
@@ -188,10 +197,14 @@ let batchUnsupported = false; // old backend without the bank_batch action
 let financialBatchUnsupported = false; // old backend without the outbox_batch action
 
 /**
- * Sends queued entries in order. Stops at the first network/auth problem so ordering
+ * Sends queued entries in order in batches of 100. Stops at the first network/auth/lock problem so ordering
  * (student before its payments) is preserved. Server-side rejections never block the queue.
  */
-export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) => void | Promise<void>, currentUsername?: string): Promise<DrainResult> {
+export async function drainOutbox(
+  onSuccess: (entry: OutboxEntry, result: any) => void | Promise<void>,
+  currentUsername?: string,
+  onProgress?: (progress: DrainProgress) => void
+): Promise<DrainResult> {
   const out: DrainResult = { sent: 0, failed: 0, pending: 0, offline: false, authExpired: false };
   if (draining || reordering) return out;
   const token = typeof localStorage !== 'undefined' ? localStorage.getItem('school_finance_auth_token') : '';
@@ -208,14 +221,26 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
   try {
     const list = await loadOutbox();
     const ownerOf = (e: OutboxEntry) => String(e.owner_username || '').trim().toLowerCase();
+    const totalOwnedPending = list.filter((e) => !e.failed && ownerOf(e) === account).length;
+    const totalBatches = Math.max(1, Math.ceil(totalOwnedPending / FINANCIAL_BATCH_SIZE));
+    let batchIndex = 0;
+    const attemptedThisPass = new Set<OutboxEntry>();
 
-    // Sends ONE endpoint-group (all "financial" or all "bank" entries) as a single request.
+    const emitProgress = (batchSize: number) => {
+      const remaining = list.filter((e) => !e.failed && ownerOf(e) === account).length;
+      onProgress?.({ sent: out.sent, remaining, total: totalOwnedPending, batchSize, batchIndex, totalBatches });
+    };
+
+    // Sends ONE batch (up to 100 items) of "financial" or "bank" entries as a single request.
     // Returns 'handled' when the server answered, 'stop' on a transient/global failure, and
     // 'fallback' when the deployed script does not batch this action set (send them one by one).
     const flushBatch = async (kind: 'financial' | 'bank', entries: OutboxEntry[]): Promise<'handled' | 'stop' | 'fallback'> => {
+      batchIndex += 1;
       const endpoint = kind === 'financial' ? 'outbox_batch' : 'bank_batch';
       const bres: any = await postToAppsScript({ action: endpoint, items: entries.map((e) => e.payload) });
       if (bres?.success && Array.isArray(bres.results) && bres.results.length === entries.length) {
+        let batchSent = 0;
+        let hasRetry = false;
         for (let k = 0; k < entries.length; k++) {
           const e = entries[k];
           const r = bres.results[k];
@@ -224,11 +249,14 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
             if (at >= 0) list.splice(at, 1);
             try { await onSuccess(e, r); } catch (err) { console.warn('outbox onSuccess handler failed', err); }
             out.sent++;
+            batchSent++;
           } else if (r?.network || r?.retry) {
+            hasRetry = true;
             continue; // not processed (transient / server time budget): keep, no penalty
           } else if (r?.action && /پشتیبانی/.test(String(r?.error || ''))) {
             // The deployed script refuses this action inside a batch: send it alone instead.
             if (kind === 'financial') skipFinancialBatch = true; else batchUnsupported = true;
+            attemptedThisPass.add(e);
           } else if (r?.needs_review) {
             e.failed = true;
             e.error = r?.error || 'نتیجه ثبت قبلی نیازمند بررسی است.';
@@ -236,10 +264,16 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
           } else {
             e.attempts += 1;
             e.error = r?.error || r?.message || 'خطای نامشخص سرور';
+            attemptedThisPass.add(e);
             if (e.attempts >= 3) { e.failed = true; out.failed++; }
           }
         }
         await persist();
+        emitProgress(entries.length);
+        if (hasRetry && batchSent === 0) {
+          out.lockBusy = true;
+          return 'stop';
+        }
         return 'handled';
       }
       if (bres?.network) { out.offline = true; out.kind = bres.kind; return 'stop'; }
@@ -257,7 +291,7 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
 
     for (let i = 0; i < list.length; ) {
       const entry = list[i];
-      if (entry.failed) { i++; continue; }
+      if (entry.failed || attemptedThisPass.has(entry)) { i++; continue; }
       if (ownerOf(entry) !== account) {
         out.blockedAccount = (out.blockedAccount || 0) + 1;
         i++;
@@ -268,36 +302,29 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
       const canBank = (e: OutboxEntry) => !batchUnsupported && BATCHABLE.has(e.action);
 
       if (canFin(entry) || canBank(entry)) {
-        // A single bank resolve interleaves tuition_add + bank_annotation + bank_match, so batching only
-        // contiguous same-endpoint entries never reached batch size and every entry was sent one by one.
-        // Instead: collect the contiguous run of still-batchable owned entries, group it BY ENDPOINT, and
-        // send each group as ONE request. Financial goes first because bank_match may reference a
-        // transaction created in the financial batch (its temporary id is remapped in onSuccess).
+        // Collect the contiguous run of still-batchable owned entries, group by endpoint,
+        // and send strict 100-item chunks from the head of the queue so nothing is ever skipped
+        // out of order when a chunk partially hits the server's time budget.
         const run: OutboxEntry[] = [];
         for (let k = i; k < list.length; k++) {
           const c = list[k];
-          if (c.failed || ownerOf(c) !== account || (!canFin(c) && !canBank(c))) break;
+          if (c.failed || attemptedThisPass.has(c) || ownerOf(c) !== account || (!canFin(c) && !canBank(c))) break;
           run.push(c);
         }
         const financial = run.filter(canFin);
         const bank = run.filter(canBank);
-        const before = list.length;
-        let stop = false;
-        // Respect the server's per-request cap (outbox_batch: 100, bank_batch: 100).
+
         if (financial.length > 1) {
-          for (let s = 0; s < financial.length && !stop; s += FINANCIAL_BATCH_SIZE) {
-            if (await flushBatch('financial', financial.slice(s, s + FINANCIAL_BATCH_SIZE)) === 'stop') stop = true;
-          }
+          const chunk = financial.slice(0, FINANCIAL_BATCH_SIZE);
+          const status = await flushBatch('financial', chunk);
+          if (status === 'stop') break;
+          if (status === 'handled') continue;
+        } else if (financial.length === 0 && bank.length > 1) {
+          const chunk = bank.slice(0, BATCH_SIZE);
+          const status = await flushBatch('bank', chunk);
+          if (status === 'stop') break;
+          if (status === 'handled') continue;
         }
-        if (!stop && bank.length > 1) {
-          for (let s = 0; s < bank.length && !stop; s += BATCH_SIZE) {
-            if (await flushBatch('bank', bank.slice(s, s + BATCH_SIZE)) === 'stop') stop = true;
-          }
-        }
-        if (stop) break;
-        if (list.length < before) continue; // entries were sent: re-evaluate from the same index
-        if (entry.failed) { i++; continue; } // a batch marked this entry for review
-        if (list[i] !== entry) continue; // the list shifted under us: re-evaluate
       }
 
       const res: any = await postToAppsScript(entry.payload);
@@ -306,6 +333,7 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
         await persist();
         try { await onSuccess(entry, res); } catch (err) { console.warn('outbox onSuccess handler failed', err); }
         out.sent++;
+        emitProgress(1);
         continue;
       }
       if (res?.network) { out.offline = true; out.kind = res.kind; break; }
@@ -322,6 +350,7 @@ export async function drainOutbox(onSuccess: (entry: OutboxEntry, result: any) =
       }
       entry.attempts += 1;
       entry.error = res?.message || res?.error || 'خطای نامشخص سرور';
+      attemptedThisPass.add(entry);
       if (entry.attempts >= 3) {
         entry.failed = true;
         out.failed++;
