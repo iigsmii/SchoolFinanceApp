@@ -951,7 +951,24 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
     const ws = XLSX.utils.aoa_to_sheet(data);
     XLSX.utils.book_append_sheet(wb, ws, 'صورت مغایرت');
-    XLSX.writeFile(wb, `صورت_مغایرت_بانکی_${todayJalali().replace(/\//g, '-')}.xlsx`);
+    const fileName = `صورت_مغایرت_بانکی_${todayJalali().replace(/\\//g, '-')}.xlsx`;
+    try {
+      // Blob download is more reliable than XLSX.writeFile in Android WebView.
+      const bytes = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
+      const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setBannerNotice({ text: 'فایل خروجی اکسل آماده شد. پوشهٔ دریافت‌ها را بررسی کنید.', type: 'success' });
+    } catch (err) {
+      setBannerNotice({ text: 'ساخت خروجی اکسل ناموفق بود: ' + (err instanceof Error ? err.message : String(err)), type: 'error' });
+    }
   };
 
   // Filtered candidate students for resolution modal
@@ -1084,6 +1101,38 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     }
   };
 
+  // Bulk deduplication for bank fees that share the same bank reference identifier.
+  const dedupeFeeRowsByIdentifier = async () => {
+    setTodoBusy(true);
+    try {
+      const payload = { action: 'bank_purge', mode: 'fee_identifier_duplicates', bank_account_id: account.id, dry_run: true };
+      const dry = await postToAppsScript(payload);
+      if (!dry?.success) throw new Error(dry?.error || dry?.message || 'خطای سرور');
+      if (!dry.deleted) {
+        setBannerNotice({
+          text: dry.protected
+            ? `ردیف تکراریِ قابل حذف پیدا نشد؛ ${dry.protected} ردیف به‌دلیل داشتن پیوند حسابداری/یادداشت محافظت شد.`
+            : 'کارمزد تکراری با شناسه بانکی یکسان در این حساب پیدا نشد.',
+          type: 'info',
+        });
+        return;
+      }
+      const details = `${dry.deleted} ردیف تکراری کارمزد در ${dry.duplicate_groups || 0} گروه شناسایی شد. از هر گروه یک ردیف باقی می‌ماند. ردیف‌های دارای پیوند حسابداری یا یادداشت حذف نمی‌شوند.`;
+      if (!window.confirm(details + '\\nادامه می‌دهید؟')) return;
+      const res = await postToAppsScript({ ...payload, dry_run: false });
+      if (!res?.success) throw new Error(res?.error || res?.message || 'خطای سرور');
+      await refreshBankData({ force: true });
+      setBannerNotice({
+        text: `${res.deleted || 0} ردیف تکراری کارمزد حذف شد؛ ${res.protected || 0} ردیف محافظت‌شده دست‌نخورده ماند.`,
+        type: 'success',
+      });
+    } catch (err) {
+      setBannerNotice({ text: 'یکسان‌سازی کارمزدها ناموفق بود: ' + (err instanceof Error ? err.message : String(err)), type: 'error' });
+    } finally {
+      setTodoBusy(false);
+    }
+  };
+
   // Removes duplicate statement rows (the same file imported twice) of THIS account on the server.
   const dedupeAccountRows = async () => {
     setTodoBusy(true);
@@ -1185,6 +1234,19 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                 >
                   <Trash2 className="w-4 h-4" />
                   <span>حذف ردیف‌های تکراری</span>
+                </button>
+              )}
+
+              {isSenior && (
+                <button
+                  type="button"
+                  onClick={dedupeFeeRowsByIdentifier}
+                  disabled={todoBusy}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-indigo-100 hover:bg-indigo-200 border border-indigo-200 text-indigo-900 font-black text-xs shadow-sm active:scale-95 transition-all disabled:opacity-60"
+                  title="حفظ یک ردیف از کارمزدهای دارای شناسه بانکی یکسان و حذف نسخه‌های تکراریِ بدون پیوند"
+                >
+                  <Layers className="w-4 h-4" />
+                  <span>یکسان‌سازی کلی کارمزدها</span>
                 </button>
               )}
 
