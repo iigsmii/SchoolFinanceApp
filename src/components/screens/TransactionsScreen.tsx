@@ -179,24 +179,34 @@ export const TransactionsScreen: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [focusTransactionId, filtered.length]);
 
-  // Exact-field duplicate candidates: never delete automatically; show every matching record for review.
+  // Read-only duplicate audit for expenses. Strong bank-link matches take priority;
+  // otherwise require exact date, amount, school and expense identity.
   const duplicateGroups = useMemo(() => {
     const groups = new Map<string, Transaction[]>();
     const normalize = (value: unknown) => String(value ?? '').trim().toLocaleLowerCase('fa-IR')
       .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[\s\u200c]+/g, ' ');
-    scopedTxs.forEach((tx) => {
+    scopedTxs.filter((tx) => tx.kind === 'هزینه').forEach((tx) => {
       const amount = Number(tx.amount || 0);
       const date = String(tx.date || '').slice(0, 10);
-      if (!amount || !date) return;
+      const schoolId = Number(tx.school_id || 0);
+      if (!amount || !date || !schoolId) return;
+
+      const bankId = Number(tx.bank_transaction_id || 0);
       const tracking = normalize(tx.tracking_code);
-      const identity = tx.student_id
-        ? `student:${tx.student_id}`
-        : normalize(tx.expense_category_id || tx.expense_category_name || tx.description || tx.comment);
-      if (!identity) return;
-      const signature = [
-        Number(tx.school_id), date, tx.kind, amount, identity,
-        tracking || normalize(tx.payment_method || tx.payment_source),
-      ].join('|');
+      const category = normalize(tx.expense_category_id || tx.expense_category_name);
+      const description = normalize(tx.description || tx.comment);
+      let signature = '';
+
+      if (bankId > 0) {
+        signature = ['bank', schoolId, bankId, amount].join('|');
+      } else if (tracking) {
+        signature = ['tracking', schoolId, date, amount, category, tracking].join('|');
+      } else if (category && description) {
+        signature = ['details', schoolId, date, amount, category, description].join('|');
+      } else {
+        return;
+      }
+
       const group = groups.get(signature) || [];
       group.push(tx);
       groups.set(signature, group);
@@ -206,6 +216,40 @@ export const TransactionsScreen: React.FC = () => {
       .map((group) => group.sort((a, b) => Number(a.id) - Number(b.id)))
       .sort((a, b) => String(b[0].date).localeCompare(String(a[0].date)));
   }, [scopedTxs]);
+
+  const duplicateExpenseRows = useMemo(
+    () => duplicateGroups.flat().sort((a, b) => String(b.date).localeCompare(String(a.date)) || Number(a.id) - Number(b.id)),
+    [duplicateGroups]
+  );
+
+  const exportDuplicateExpenseReport = () => {
+    const columns = [
+      'شناسه سند', 'شناسه مدرسه', 'نام مدرسه', 'تاریخ', 'مبلغ ریال',
+      'دسته هزینه', 'شرح', 'روش پرداخت', 'کد پیگیری', 'شناسه تراکنش بانکی',
+      'شناسه منبع', 'حساب مرتبط', 'وضعیت تطبیق', 'وضعیت تأیید',
+    ];
+    const cell = (value: unknown) => {
+      const text = String(value ?? '').replace(/"/g, '""');
+      return `"${text}"`;
+    };
+    const rows = duplicateExpenseRows.map((tx) => [
+      tx.id, tx.school_id, tx.school_name || '', tx.date, tx.amount,
+      tx.expense_category_name || tx.expense_category_id || '',
+      tx.description || tx.comment || '', tx.payment_method || tx.payment_source || '',
+      tx.tracking_code || '', tx.bank_transaction_id || '', tx.source_id || '',
+      tx.linked_account_name || '', tx.reconciled ? 'تطبیق شده' : 'تطبیق نشده',
+      tx.review_status || 'approved',
+    ]);
+    const csv = '\\uFEFF' + [columns, ...rows].map((row) => row.map(cell).join(',')).join('\\r\\n');
+    const url = window.URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `گزارش-هزینه‌های-مشکوک-به-تکرار-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.URL.revokeObjectURL(url);
+  };
 
   const transactionPageCount = Math.max(1, Math.ceil(filtered.length / TRANSACTION_PAGE_SIZE));
   const visibleTransactions = filtered.slice(
@@ -421,56 +465,57 @@ export const TransactionsScreen: React.FC = () => {
           </div>
         </div>
 
-        {duplicateGroups.length > 0 && (
-          <section className="rounded-3xl border border-rose-200 bg-rose-50/60 p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-rose-900 font-black text-sm">
+        {isSenior && duplicateGroups.length > 0 && (
+          <section className="rounded-3xl border border-amber-200 bg-amber-50/60 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-amber-950 font-black text-sm">
                 <AlertTriangle className="w-5 h-5" />
-                <span>تراکنش‌های مشکوک به تکرار</span>
+                <span>گزارش هزینه‌های مشکوک به تکرار</span>
               </div>
-              <span className="rounded-full bg-rose-100 px-2.5 py-1 text-xs font-black text-rose-800">
-                {duplicateGroups.length.toLocaleString('fa-IR')} گروه
+              <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-black text-amber-900">
+                {duplicateGroups.length.toLocaleString('fa-IR')} گروه · {duplicateExpenseRows.length.toLocaleString('fa-IR')} سند
               </span>
             </div>
-            <p className="text-[11px] leading-6 text-rose-900/80">
-              این موارد از نظر مدرسه، تاریخ، نوع، مبلغ و مشخصات پرداخت یکسان‌اند. ممکن است بعضی پرداخت‌ها واقعاً جداگانه باشند؛ قبل از حذف، رسید و شناسه هر سند را بررسی کنید.
+            <p className="text-[11px] leading-6 text-amber-950/80">
+              این گزارش فقط هزینه‌ها را بررسی می‌کند. تطبیق بر اساس شناسه تراکنش بانکی، یا در نبود آن بر اساس کد پیگیری و مشخصات دقیق سند انجام می‌شود.
+              مشابه بودن اطلاعات به‌تنهایی اثبات تکراری بودن نیست. این بخش فقط‌خواندنی است و هیچ سندی را حذف یا ویرایش نمی‌کند.
             </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={exportDuplicateExpenseReport}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#341648] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#4b2166]"
+              >
+                <Download className="h-4 w-4" />
+                خروجی کامل گزارش CSV
+              </button>
+              <span className="text-[10px] text-amber-900">خروجی شامل شناسه سند، مدرسه، تاریخ، مبلغ، شرح، کد پیگیری و شناسه بانکی است.</span>
+            </div>
             {duplicateGroups.slice(0, 30).map((group) => (
-              <div key={group.map((tx) => tx.id).join('-')} className="rounded-2xl border border-rose-200 bg-white p-3 space-y-2">
+              <div key={group.map((tx) => tx.id).join('-')} className="rounded-2xl border border-amber-200 bg-white p-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-gray-800">
-                  <span>{group[0].student_name || group[0].expense_category_name || group[0].description || group[0].kind}</span>
+                  <span>{group[0].expense_category_name || group[0].description || 'هزینه بدون شرح'}</span>
                   <span>{formatRial(group[0].amount)} ریال · {jalaliFromGregorian(group[0].date)}</span>
                 </div>
                 {group.map((tx) => (
-                  <div key={tx.id} className="flex items-center justify-between gap-2 border-t border-gray-100 pt-2 text-xs">
-                    <div className="min-w-0">
-                      <div className="font-bold text-gray-800">شناسه #{tx.id} · {tx.school_name || `مدرسه ${tx.school_id}`}</div>
-                      <div className="text-[10px] text-gray-500">
-                        {tx.payment_method || tx.payment_source || 'روش پرداخت نامشخص'}
-                        {tx.tracking_code ? ` · پیگیری: ${tx.tracking_code}` : ''}
-                        {tx.review_status === 'delete_pending' ? ' · درخواست حذف ثبت شده' : ''}
-                      </div>
+                  <div key={tx.id} className="border-t border-gray-100 pt-2 text-xs">
+                    <div className="font-bold text-gray-800">شناسه سند #{tx.id} · {tx.school_name || `مدرسه ${tx.school_id}`}</div>
+                    <div className="mt-1 text-[10px] leading-5 text-gray-600 break-words">
+                      {tx.description || tx.comment || 'بدون شرح'}
+                      {' · '}دسته: {tx.expense_category_name || tx.expense_category_id || 'نامشخص'}
+                      {' · '}روش: {tx.payment_method || tx.payment_source || 'نامشخص'}
+                      {tx.tracking_code ? ` · پیگیری: ${tx.tracking_code}` : ''}
+                      {tx.bank_transaction_id ? ` · شناسه بانکی: ${tx.bank_transaction_id}` : ''}
+                      {tx.source_id ? ` · شناسه منبع: ${tx.source_id}` : ''}
+                      {tx.linked_account_name ? ` · حساب: ${tx.linked_account_name}` : ''}
+                      {tx.reconciled ? ' · تطبیق‌شده' : ' · تطبیق‌نشده'}
                     </div>
-                    {tx.review_status !== 'delete_pending' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const prompt = isSenior
-                            ? `تراکنش شماره ${tx.id} حذف شود؟ این کار فقط همین سند را حذف می‌کند.`
-                            : `درخواست حذف تراکنش شماره ${tx.id} برای مدیر ارشد ارسال شود؟`;
-                          if (window.confirm(prompt)) deleteTransaction(tx.id);
-                        }}
-                        className="shrink-0 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
-                      >
-                        <span className="inline-flex items-center gap-1"><Trash2 className="h-3.5 w-3.5" /> حذف این مورد</span>
-                      </button>
-                    )}
                   </div>
                 ))}
               </div>
             ))}
             {duplicateGroups.length > 30 && (
-              <p className="text-center text-[11px] text-rose-800">۳۰ گروه اول نمایش داده شده؛ برای دیدن بقیه، مدرسه یا بازه جست‌وجو را محدود کنید.</p>
+              <p className="text-center text-[11px] text-amber-900">۳۰ گروه اول در صفحه نمایش داده شده؛ خروجی CSV شامل تمام {duplicateGroups.length.toLocaleString('fa-IR')} گروه است.</p>
             )}
           </section>
         )}
