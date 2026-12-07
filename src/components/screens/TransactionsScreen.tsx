@@ -1,4 +1,4 @@
-import { takeNavHint } from '../../utils/alerts';
+import { setNavHint, takeNavHint } from '../../utils/alerts';
 import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
@@ -52,6 +52,7 @@ export const TransactionsScreen: React.FC = () => {
     rejectTransaction,
     accentColor,
     schools,
+    setCurrentScreen,
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
@@ -206,6 +207,16 @@ export const TransactionsScreen: React.FC = () => {
   };
 
   const handleEditTx = (tx: Transaction) => {
+    if (tx.kind === 'هزینه') {
+      setNavHint('expenses', `edit-expense:${tx.id}`);
+      setCurrentScreen('expenses');
+      return;
+    }
+    if (tx.kind === 'شهریه') {
+      setNavHint('tuition', `edit-payment:${tx.id}`);
+      setCurrentScreen('tuition');
+      return;
+    }
     setEditingTx(tx);
     const amt = Number(tx.amount || 0);
     setEditAmount(amt ? amt.toLocaleString('en-US') : '');
