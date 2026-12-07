@@ -29,6 +29,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { AttachmentImg } from '../AttachmentImg';
+import { AttachmentViewer } from '../AttachmentViewer';
 import { setNavHint, takeNavHint } from '../../utils/alerts';
 
 export const StatementScreen: React.FC = () => {
@@ -506,34 +507,7 @@ export const StatementScreen: React.FC = () => {
         />
       )}
 
-      {selectedAttachment && (
-        <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6" onClick={() => setSelectedAttachment(null)}>
-          <div className="bg-white rounded-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl" onClick={(event) => event.stopPropagation()}>
-            <div className="p-4 border-b border-gray-100 flex items-center justify-between gap-3">
-              <h3 className="font-bold text-sm text-[#341648]">{selectedAttachment.title}</h3>
-              <button type="button" onClick={() => setSelectedAttachment(null)} className="p-2 rounded-xl hover:bg-gray-100" aria-label="بستن تصویر"><X className="w-5 h-5" /></button>
-            </div>
-            <div
-              className="p-3 sm:p-5 overflow-hidden flex items-center justify-center bg-gray-950/5 min-h-40 select-none"
-              style={{ touchAction: 'none', cursor: imageTransform.scale > 1 ? 'grab' : 'zoom-in' }}
-              onDoubleClick={() => setImageTransform((prev) => prev.scale > 1 ? { scale: 1, x: 0, y: 0 } : { scale: 2, x: 0, y: 0 })}
-              onPointerDown={handleImagePointerDown}
-              onPointerMove={handleImagePointerMove}
-              onPointerUp={handleImagePointerUp}
-              onPointerCancel={handleImagePointerUp}
-            >
-              <AttachmentImg
-                src={selectedAttachment.url}
-                alt={selectedAttachment.title}
-                draggable={false}
-                className="max-w-full max-h-[72vh] object-contain rounded-lg"
-                style={{ transform: `translate(${imageTransform.x}px, ${imageTransform.y}px) scale(${imageTransform.scale})`, transformOrigin: 'center', transition: imagePointers.current.size ? 'none' : 'transform 100ms ease-out', willChange: 'transform', pointerEvents: 'none' }}
-              />
-            </div>
-
-          </div>
-        </div>
-      )}
+      {selectedAttachment && <AttachmentViewer attachment={selectedAttachment} onClose={() => setSelectedAttachment(null)} />}
     </div>
   );
 };
