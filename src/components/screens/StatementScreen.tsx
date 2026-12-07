@@ -1,11 +1,14 @@
-import React, { useState, useMemo, useDeferredValue } from 'react';
+import React, { useState, useMemo, useDeferredValue, useRef } from 'react';
+import { useBackClose } from '../../hooks/useBackClose';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
 import { Header } from '../Header';
 import { Student, Transaction } from '../../types';
 import { InvoicePrintModal } from '../InvoicePrintModal';
 import { PersianSearchInput } from '../PersianSearchInput';
-import { formatRial, jalaliFromGregorian } from '../../utils/jalali';
+import { formatRial, jalaliFromGregorian, jalaliToIso, latinDigits, todayJalali } from '../../utils/jalali';
+import { JalaliDatePicker } from '../JalaliDatePicker';
+import { QuickAmountPad } from '../QuickAmountPad';
 import { matchesStudentSearch } from '../../utils/studentSearch';
 import {
   Search,
@@ -19,9 +22,14 @@ import {
   Image as ImageIcon,
   Eye,
   X,
+  Pencil,
+  Trash2,
+  Lock,
+  Check,
+  Info,
+  AlertTriangle,
 } from 'lucide-react';
 import { AttachmentImg } from '../AttachmentImg';
-import { openAttachment } from '../../services/attachments';
 import { takeNavHint } from '../../utils/alerts';
 
 export const StatementScreen: React.FC = () => {
@@ -31,6 +39,10 @@ export const StatementScreen: React.FC = () => {
     currentUser,
     accentColor,
     getStudentBalance,
+    deleteTransaction,
+    updateTransaction,
+    cheques,
+    setCurrentScreen,
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
@@ -46,6 +58,59 @@ export const StatementScreen: React.FC = () => {
   const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
   const [selectedAttachment, setSelectedAttachment] = useState<{ url: string; title: string } | null>(null);
   useBackClose(!!selectedAttachment, () => setSelectedAttachment(null));
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  useBackClose(!!editingTx, () => setEditingTx(null));
+  const [editAmount, setEditAmount] = useState('');
+  const [editDateJalali, setEditDateJalali] = useState(todayJalali());
+  const [editTracking, setEditTracking] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editError, setEditError] = useState('');
+  const imagePointers = useRef(new Map<number, { x: number; y: number }>());
+  const pinchStart = useRef<{ distance: number; scale: number } | null>(null);
+  const panStart = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null);
+  const [imageTransform, setImageTransform] = useState({ scale: 1, x: 0, y: 0 });
+  const resetImageTransform = () => {
+    imagePointers.current.clear();
+    pinchStart.current = null;
+    panStart.current = null;
+    setImageTransform({ scale: 1, x: 0, y: 0 });
+  };
+  const distanceBetween = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+    Math.hypot(a.x - b.x, a.y - b.y);
+  const handleImagePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    imagePointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const points = Array.from(imagePointers.current.values());
+    if (points.length === 2) {
+      pinchStart.current = { distance: distanceBetween(points[0], points[1]), scale: imageTransform.scale };
+      panStart.current = null;
+    } else {
+      panStart.current = { x: event.clientX, y: event.clientY, offsetX: imageTransform.x, offsetY: imageTransform.y };
+    }
+  };
+  const handleImagePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!imagePointers.current.has(event.pointerId)) return;
+    imagePointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const points = Array.from(imagePointers.current.values());
+    if (points.length >= 2 && pinchStart.current) {
+      const scale = Math.min(5, Math.max(1, pinchStart.current.scale * distanceBetween(points[0], points[1]) / Math.max(1, pinchStart.current.distance)));
+      setImageTransform((prev) => ({ ...prev, scale, x: scale === 1 ? 0 : prev.x, y: scale === 1 ? 0 : prev.y }));
+    } else if (points.length === 1 && panStart.current && imageTransform.scale > 1) {
+      setImageTransform((prev) => ({
+        ...prev,
+        x: panStart.current!.offsetX + event.clientX - panStart.current!.x,
+        y: panStart.current!.offsetY + event.clientY - panStart.current!.y,
+      }));
+    }
+  };
+  const handleImagePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    imagePointers.current.delete(event.pointerId);
+    if (imagePointers.current.size < 2) pinchStart.current = null;
+    const remaining = Array.from(imagePointers.current.values())[0];
+    panStart.current = remaining && imageTransform.scale > 1
+      ? { x: remaining.x, y: remaining.y, offsetX: imageTransform.x, offsetY: imageTransform.y }
+      : null;
+  };
 
   const availableStudents = useMemo(() => {
     return students.filter((s) => {
@@ -54,6 +119,56 @@ export const StatementScreen: React.FC = () => {
     });
   }, [students, isSenior, currentUser?.school_id, deferredQuery]);
   const visibleStudents = availableStudents.slice(0, 50);
+
+  const editability = (tx: Transaction): { ok: boolean; reason?: string } => {
+    if (!['شهریه', 'هزینه', 'دریافت متفرقه'].includes(String(tx.kind))) return { ok: false };
+    const mine = isSenior || String(tx.registered_by ?? '') === String(currentUser?.id ?? '');
+    if (!mine) return { ok: false };
+    if ((tx.review_status || 'approved') === 'delete_pending') return { ok: false, reason: 'درخواست حذف این سند در انتظار تصمیم مدیر ارشد است.' };
+    if (tx.reconciled) return { ok: false, reason: 'با صورتحساب بانک تطبیق شده؛ ابتدا تطبیق بانکی را لغو کنید.' };
+    if (tx.kind === 'شهریه' && cheques.some((cheque) => Number(cheque.tuition_id) === Number(tx.id) && cheque.status !== 'returned' && cheque.status !== 'bounced')) {
+      return { ok: false, reason: 'این پرداخت از روی چک ثبت شده؛ آن را از صفحه چک‌ها ویرایش کنید.' };
+    }
+    return { ok: true };
+  };
+
+  const handleEditTx = (tx: Transaction) => {
+    if (tx.kind === 'هزینه') {
+      const { setNavHint } = require('../../utils/alerts');
+      setNavHint('expenses', `edit-expense:${tx.id}`);
+      setCurrentScreen('expenses');
+      return;
+    }
+    if (tx.kind === 'شهریه') {
+      const { setNavHint } = require('../../utils/alerts');
+      setNavHint('tuition', `edit-payment:${tx.id}`);
+      setCurrentScreen('tuition');
+      return;
+    }
+    setEditingTx(tx);
+    const amount = Number(tx.amount || 0);
+    setEditAmount(amount ? amount.toLocaleString('en-US') : '');
+    setEditDateJalali(tx.date ? jalaliFromGregorian(String(tx.date).slice(0, 10)) : todayJalali());
+    setEditTracking(latinDigits(String(tx.tracking_code || '')));
+    setEditDescription(String(tx.description || tx.comment || ''));
+    setEditError('');
+  };
+
+  const handleSaveTx = () => {
+    if (!editingTx) return;
+    const amount = Number(latinDigits(editAmount).replace(/\\D/g, '')) || 0;
+    const iso = jalaliToIso(editDateJalali);
+    if (amount <= 0) { setEditError('مبلغ را به ریال و درست وارد کنید.'); return; }
+    if (!iso) { setEditError('تاریخ را انتخاب کنید.'); return; }
+    updateTransaction(editingTx.id, {
+      amount,
+      date: iso,
+      tracking_code: latinDigits(editTracking).trim(),
+      description: editDescription.trim(),
+      comment: editDescription.trim(),
+    });
+    setEditingTx(null);
+  };
 
   const handleSelectStudent = (st: Student) => {
     setSelectedStudent(st);
@@ -242,6 +357,7 @@ export const StatementScreen: React.FC = () => {
                         <th className="pb-3 text-center w-20">نوع</th>
                         <th className="pb-3 text-left w-32">بدهکار (ریال)</th>
                         <th className="pb-3 text-left w-32">بستانکار (ریال)</th>
+                        <th className="pb-3 text-center w-28">عملیات</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#f2eaf3]">
@@ -285,6 +401,28 @@ export const StatementScreen: React.FC = () => {
                             <td className="py-3 text-left font-mono font-bold text-teal-700">
                               {!isDebt ? formatRial(t.amount) : '—'}
                             </td>
+                            <td className="py-3">
+                              <div className="flex items-center justify-center gap-1.5">
+                                {(() => {
+                                  const permission = editability(t);
+                                  return permission.ok ? (
+                                    <button type="button" onClick={() => handleEditTx(t)} className="rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1.5 text-[10px] font-bold text-indigo-800 inline-flex items-center gap-1">
+                                      <Pencil className="w-3 h-3" /> ویرایش
+                                    </button>
+                                  ) : permission.reason ? (
+                                    <button type="button" onClick={() => window.alert(permission.reason)} title={permission.reason} className="p-1.5 text-gray-400"><Lock className="w-3.5 h-3.5" /></button>
+                                  ) : null;
+                                })()}
+                                {t.review_status !== 'delete_pending' && (
+                                  <button type="button" onClick={() => {
+                                    const needsRequest = (t.review_status || 'approved') === 'approved' && !isSenior;
+                                    if (window.confirm(needsRequest ? 'این سند تأیید شده است. درخواست حذف برای بررسی مدیر ارشد ارسال شود؟' : 'آیا از حذف این تراکنش مطمئن هستید؟')) deleteTransaction(t.id);
+                                  }} className="rounded-lg p-1.5 text-gray-400 hover:bg-rose-50 hover:text-rose-600" title={t.review_status === 'approved' && !isSenior ? 'درخواست حذف' : 'حذف تراکنش'}>
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
                           </tr>
                         );
                       })}
@@ -307,6 +445,40 @@ export const StatementScreen: React.FC = () => {
         )}
       </main>
 
+      {editingTx && (() => {
+        const status = editingTx.review_status || 'approved';
+        const title = editingTx.kind === 'دریافت متفرقه' ? 'ویرایش دریافت' : 'ویرایش سند';
+        return (
+          <div className="fixed inset-0 z-[90] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setEditingTx(null)}>
+            <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92vh] flex flex-col overflow-hidden" onClick={(event) => event.stopPropagation()}>
+              <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
+                <div><h3 className="font-black text-[#341648] text-sm">{title}</h3><p className="text-[11px] text-gray-500">سند #{editingTx.id}</p></div>
+                <button type="button" onClick={() => setEditingTx(null)} className="p-2 rounded-xl hover:bg-gray-100"><X className="w-5 h-5" /></button>
+              </div>
+              <div className="overflow-y-auto px-5 py-4 space-y-4">
+                <div className={`rounded-xl border p-3 text-[11px] leading-6 flex gap-2 ${status === 'approved' ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-sky-50 border-sky-200 text-sky-900'}`}>
+                  <Info className="w-4 h-4 shrink-0 mt-1" />
+                  <span>{status === 'approved' ? 'با ذخیره ویرایش، سند دوباره برای تأیید مدیر ارشد ارسال می‌شود.' : 'تغییرات ثبت و برای بررسی ارسال می‌شود.'}</span>
+                </div>
+                {editError && <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold p-3">{editError}</div>}
+                <div>
+                  <label className="block text-xs font-bold text-[#341648] mb-1.5">مبلغ (ریال)</label>
+                  <input type="tel" inputMode="numeric" value={editAmount} onChange={(event) => { const raw = latinDigits(event.target.value).replace(/\\D/g, ''); setEditAmount(raw ? Number(raw).toLocaleString('en-US') : ''); }} className="w-full px-4 py-3 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-base font-black font-mono text-left" dir="ltr" />
+                  <QuickAmountPad value={editAmount} onChange={setEditAmount} accentColor={accentColor} />
+                </div>
+                <JalaliDatePicker label="تاریخ" value={editDateJalali} onChange={setEditDateJalali} required />
+                <div><label className="block text-xs font-bold text-[#341648] mb-1.5">شماره پیگیری</label><input type="tel" inputMode="numeric" value={editTracking} onChange={(event) => setEditTracking(latinDigits(event.target.value))} className="w-full px-4 py-3 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-sm font-mono text-left" dir="ltr" /></div>
+                <div><label className="block text-xs font-bold text-[#341648] mb-1.5">شرح</label><textarea value={editDescription} onChange={(event) => setEditDescription(event.target.value)} rows={3} className="w-full px-4 py-3 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-sm" /></div>
+              </div>
+              <div className="flex items-center gap-3 px-5 py-4 border-t border-gray-100">
+                <button type="button" onClick={handleSaveTx} className="flex-1 py-3 rounded-xl text-white font-bold text-sm" style={{ backgroundColor: accentColor }}><Check className="w-4 h-4 inline ml-1" /> ذخیره و ارسال برای تأیید</button>
+                <button type="button" onClick={() => setEditingTx(null)} className="py-3 px-5 rounded-xl bg-gray-100 text-sm font-semibold">انصراف</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Invoice Modal for Printing & PDF */}
       {isInvoiceModalOpen && selectedStudent && (
         <InvoicePrintModal
@@ -324,12 +496,24 @@ export const StatementScreen: React.FC = () => {
               <h3 className="font-bold text-sm text-[#341648]">{selectedAttachment.title}</h3>
               <button type="button" onClick={() => setSelectedAttachment(null)} className="p-2 rounded-xl hover:bg-gray-100" aria-label="بستن تصویر"><X className="w-5 h-5" /></button>
             </div>
-            <div className="p-3 sm:p-5 overflow-auto flex items-center justify-center bg-gray-50 min-h-40">
-              <AttachmentImg src={selectedAttachment.url} alt={selectedAttachment.title} className="max-w-full max-h-[72vh] object-contain rounded-lg" />
+            <div
+              className="p-3 sm:p-5 overflow-hidden flex items-center justify-center bg-gray-950/5 min-h-40 select-none"
+              style={{ touchAction: 'none', cursor: imageTransform.scale > 1 ? 'grab' : 'zoom-in' }}
+              onDoubleClick={() => setImageTransform((prev) => prev.scale > 1 ? { scale: 1, x: 0, y: 0 } : { scale: 2, x: 0, y: 0 })}
+              onPointerDown={handleImagePointerDown}
+              onPointerMove={handleImagePointerMove}
+              onPointerUp={handleImagePointerUp}
+              onPointerCancel={handleImagePointerUp}
+            >
+              <AttachmentImg
+                src={selectedAttachment.url}
+                alt={selectedAttachment.title}
+                draggable={false}
+                className="max-w-full max-h-[72vh] object-contain rounded-lg"
+                style={{ transform: `translate(${imageTransform.x}px, ${imageTransform.y}px) scale(${imageTransform.scale})`, transformOrigin: 'center', transition: imagePointers.current.size ? 'none' : 'transform 100ms ease-out', willChange: 'transform', pointerEvents: 'none' }}
+              />
             </div>
-            <div className="p-3 border-t border-gray-100 flex justify-end">
-              <button type="button" onClick={() => void openAttachment(selectedAttachment.url)} className="text-xs font-bold text-indigo-700 underline">باز کردن فایل در صفحه جداگانه</button>
-            </div>
+
           </div>
         </div>
       )}
