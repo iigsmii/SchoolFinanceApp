@@ -572,8 +572,13 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
       if (!rowBelongsToAccount(b, selectedBankAccount)) return false;
       const stream = getTransactionStream(b);
       if (stream !== 'fees') return false;
-      // Not already matched with an expense
-      if (b.matched_transaction_id && transactions.some((t) => t.id === b.matched_transaction_id)) return false;
+      // Do not create a second expense when a previous auto-fee request already
+      // stored this bank row id on its expense/ledger record but the Bank-side link is missing.
+      const alreadyRegistered = transactions.some((t) =>
+        (b.matched_transaction_id && Number(t.id) === Number(b.matched_transaction_id)) ||
+        (Number(t.bank_transaction_id || 0) === Number(b.id) && t.kind === 'هزینه')
+      );
+      if (alreadyRegistered) return false;
       return true;
     });
 
