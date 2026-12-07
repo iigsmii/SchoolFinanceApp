@@ -3,49 +3,34 @@ import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
 import { Header } from '../Header';
-import { formatRial, jalaliFromGregorian, todayGregorian, todayJalali, jalaliToIso } from '../../utils/jalali';
+import { formatRial, jalaliFromGregorian, todayJalali, jalaliToIso } from '../../utils/jalali';
 import { matchesStudentSearch, matchTokens } from '../../utils/studentSearch';
 import { PersianSearchInput } from '../PersianSearchInput';
 import {
   Landmark,
   FileSpreadsheet,
-  RefreshCw,
   CheckCircle2,
-  XCircle,
   AlertCircle,
   Check,
   X,
   Upload,
   CreditCard,
   Building,
-  User,
   Sparkles,
-  Wallet,
-  Receipt,
-  Search,
-  Filter,
   Download,
   Link2,
   Unlink,
-  HelpCircle,
   ArrowDownLeft,
   ArrowUpRight,
   Calculator,
-  SlidersHorizontal,
   ChevronDown,
   ChevronUp,
-  Eye,
-  PlusCircle,
   Layers,
-  Printer,
-  GraduationCap,
-  Banknote,
   FileText,
   Tag,
   Calendar,
   CalendarDays,
   CheckCheck,
-  Clock,
   ArrowRightLeft,
   ShieldCheck,
   Zap,
@@ -70,7 +55,6 @@ import {
 } from '../../utils/bankReconcile';
 import { parseBankExcel, sameAccountNumber, type BankExcelKind } from '../../utils/bankExcel';
 import { BankTodoPanel } from '../bank/BankTodoPanel';
-import { openAttachment } from '../../services/attachments';
 import { isUncollectedChequeTx } from '../../utils/cheques';
 import { setNavHint } from '../../utils/alerts';
 
@@ -109,19 +93,15 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     bankTransactions,
     bankAccounts,
     schools,
-    users,
     currentUser,
-    accentColor,
     reconcileBank,
     applyBulkBankMatches,
-    manualReviewTransaction,
     importBankTransactions,
     clearImportedBankTransactions,
     updateBankTransaction,
     unlinkBankMatch,
     updateTransaction,
     addExpense,
-    addPettyCashIncome,
     addTuitionPayment,
     categories,
     setCurrentScreen,
@@ -145,12 +125,11 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   );
   // The page always works on exactly one bank account (chosen on the account list).
   const selectedBankAccount: BankAccount | null = account;
-  const selectedBankAccountId = account.id;
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [streamFilter, setStreamFilter] = useState<'all' | 'pos' | 'petty' | 'fees' | 'other'>('all');
   const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'yesterday' | 'week' | 'month'>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'unmatched' | 'matched'>('all');
+  const [statusFilter] = useState<'all' | 'unmatched' | 'matched'>('all');
 
   // Daily Accordion Collapse state (dates mapped to boolean true = expanded)
   const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
@@ -179,7 +158,6 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   const [pettyCashCards, setPettyCashCards] = useState(DEFAULT_SADERAT_CARDS);
   // Which bank account receives each school's POS money (0 / missing = not specified).
   const [posAccounts, setPosAccounts] = useState<PosAccountRule[]>([]);
-  const [showConfigModal, setShowConfigModal] = useState(false);
 
   // Google Sheets is the shared source of truth; local storage is an offline fallback.
   useEffect(() => {

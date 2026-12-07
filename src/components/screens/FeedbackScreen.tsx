@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useDeferredValue } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Header } from '../Header';
-import { FeedbackType, FeedbackStatus, ManagerFeedback } from '../../types';
+import { FeedbackType, FeedbackStatus } from '../../types';
 import { playClickSound, playSuccessSound } from '../../utils/soundEffects';
 import { matchTokens } from '../../utils/studentSearch';
 import { PersianSearchInput } from '../PersianSearchInput';
@@ -11,24 +11,17 @@ import {
   Lightbulb,
   MessageCircle,
   HelpCircle,
-  Search,
   Filter,
-  CheckCircle2,
-  Clock,
   Trash2,
   Reply,
   Check,
   Send,
-  AlertTriangle,
-  Building,
-  User,
   Smartphone,
   Eye,
-  ExternalLink,
 } from 'lucide-react';
 
 export const FeedbackScreen: React.FC = () => {
-  const { feedbacks, updateFeedbackStatus, deleteFeedback, accentColor, currentUser } = useApp();
+  const { feedbacks, updateFeedbackStatus, deleteFeedback, accentColor } = useApp();
 
   const [searchQuery, setSearchQuery] = useState('');
   const deferredQuery = useDeferredValue(searchQuery);

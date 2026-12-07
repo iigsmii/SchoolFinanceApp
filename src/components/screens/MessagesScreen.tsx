@@ -5,7 +5,7 @@ import { jalaliFromGregorian } from '../../utils/jalali';
 import { Megaphone, Send, Trash2 } from 'lucide-react';
 
 export const MessagesScreen: React.FC = () => {
-  const { seniorMessages, addSeniorMessage, deleteSeniorMessage, currentUser, accentColor } = useApp();
+  const { seniorMessages, addSeniorMessage, deleteSeniorMessage, accentColor } = useApp();
   const [text, setText] = useState('');
 
   const handleSend = (e: React.FormEvent) => {

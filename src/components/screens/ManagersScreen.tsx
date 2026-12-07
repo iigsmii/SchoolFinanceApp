@@ -4,7 +4,7 @@ import { useApp } from '../../context/AppContext';
 import { Header } from '../Header';
 import { User } from '../../types';
 import { postToAppsScript } from '../../services/googleSheets';
-import { UserPlus, UserCog, Edit2, Trash2, X, Check, School } from 'lucide-react';
+import { UserPlus, Edit2, Trash2, X, Check } from 'lucide-react';
 
 export const ManagersScreen: React.FC = () => {
   const { users, schools, bankAccounts, addManager, updateManager, deleteManager, accentColor } = useApp();
@@ -275,12 +275,8 @@ export const ManagersScreen: React.FC = () => {
                   <span>مدارس: {m.role === 'senior' ? 'همه مدارس (مرکزی)' : (m.school_name || 'بدون مدرسه')}</span>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {managerCards(m).map((card) => {
-                    const linkedAccount = bankAccounts.find((account) => Number(account.id) === Number(card.bankAccountId)) || bankAccounts.find((account) => {
-                      const suffix = String(card.accountSuffix || '').replace(/\D/g, '');
-                      return !Number(card.bankAccountId || 0) && suffix && String(account.account_number || '').replace(/\D/g, '').endsWith(suffix);
-                    });
-                    return <div key={card.card} className="flex flex-wrap items-center gap-2 rounded-xl bg-blue-50 border border-blue-100 p-2 text-[11px] text-blue-900">
+                  {managerCards(m).map((card) => (
+                    <div key={card.card} className="flex flex-wrap items-center gap-2 rounded-xl bg-blue-50 border border-blue-100 p-2 text-[11px] text-blue-900">
                       <span>کارت <b className="font-mono" dir="ltr">{card.card}</b></span>
                       <label className="flex items-center gap-1">
                         <span>حساب متصل:</span>
@@ -300,8 +296,8 @@ export const ManagersScreen: React.FC = () => {
                       <button type="button" disabled={cardsSaving} onClick={() => {
                         if (window.confirm('کارت ' + card.card + ' حذف شود؟')) saveManagerCards(pettyCashCards.filter((item) => normalizeCard(item.card) !== normalizeCard(card.card)));
                       }} className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 px-2 py-1 font-bold">حذف</button>
-                    </div>;
-                  })}
+                    </div>
+                  ))}
                   <button type="button" disabled={cardsSaving} onClick={() => openCardDialog(m)} className="rounded-lg bg-blue-700 text-white px-3 py-2 text-[11px] font-bold disabled:opacity-50">+ افزودن کارت تن‌خواه</button>
                   {managerCards(m).length === 0 && m.petty_cash_card && (
                     <span className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 border border-amber-300 px-2.5 py-1.5 text-[11px] text-amber-900">

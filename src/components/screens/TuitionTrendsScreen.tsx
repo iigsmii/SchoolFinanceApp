@@ -18,13 +18,10 @@ import {
 import {
   TrendingUp,
   BarChart3,
-  Calendar,
   School as SchoolIcon,
   CreditCard,
   DollarSign,
   ArrowUpRight,
-  Filter,
-  CheckCircle,
 } from 'lucide-react';
 
 export const TuitionTrendsScreen: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {

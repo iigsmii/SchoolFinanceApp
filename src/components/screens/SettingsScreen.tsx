@@ -43,7 +43,6 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
     accentColor,
     currentUser,
     googleUser,
-    googleAccessToken,
     isConnectedToGoogleSheets,
     spreadsheetId,
     setSpreadsheetId,

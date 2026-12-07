@@ -29,10 +29,8 @@ import {
   Filter,
   Building2,
   BarChart3,
-  Layers,
 } from 'lucide-react';
 import { ReceiptImageUploader } from '../ReceiptImageUploader';
-import { AttachmentImg } from '../AttachmentImg';
 import { AttachmentViewer } from '../AttachmentViewer';
 import { postToAppsScript } from '../../services/googleSheets';
 import { takeNavHint } from '../../utils/alerts';

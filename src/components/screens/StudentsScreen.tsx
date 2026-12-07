@@ -4,23 +4,17 @@ import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
 import { Header } from '../Header';
 import { Student } from '../../types';
-import { buildParsianCode } from '../../utils/parsian';
 import { matchesStudentSearch } from '../../utils/studentSearch';
 import { PersianSearchInput } from '../PersianSearchInput';
 import { latinDigits } from '../../utils/jalali';
 import {
   UserPlus,
-  FileSpreadsheet,
   AlertTriangle,
-  Search,
   Edit2,
-  Trash2,
   X,
-  Check,
   CheckCircle2,
   Upload,
   PhoneCall,
-  UserCheck,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { playClickSound, playSuccessSound } from '../../utils/soundEffects';

@@ -3,7 +3,7 @@ import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
 import { Header } from '../Header';
-import { BankAccount, Transaction, BankTransaction } from '../../types';
+import { BankAccount } from '../../types';
 import { formatRial, jalaliFromGregorian, todayJalali, latinDigits } from '../../utils/jalali';
 import { matchTokens } from '../../utils/studentSearch';
 import { isOutsideMainBank, splitSettlementBySchool } from '../../utils/claims';
@@ -12,7 +12,6 @@ import { useClaimSettlements } from '../../hooks/useClaimSettlements';
 import {
   Landmark,
   PlusCircle,
-  CreditCard,
   Edit2,
   Trash2,
   CheckCircle2,
@@ -22,13 +21,8 @@ import {
   Download,
   Printer,
   Search,
-  Filter,
-  Layers,
   X,
   Check,
-  Building2,
-  FileSpreadsheet,
-  RefreshCw,
   ExternalLink,
   ShieldCheck,
   Receipt,

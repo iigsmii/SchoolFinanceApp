@@ -148,7 +148,8 @@ export const processSignatureImage = (
       }
     };
 
-    img.onerror = (e) => reject(new Error('خطا در بارگذاری تصویر امضا'));
+    img.onload = handleLoaded;
+    img.onerror = () => reject(new Error('خطا در بارگذاری تصویر امضا'));
 
     if (typeof fileOrDataUrl === 'string') {
       img.src = fileOrDataUrl;

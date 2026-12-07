@@ -647,11 +647,11 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>(() => loadFromStorage('bank_accounts', INITIAL_BANK_ACCOUNTS));
 
   // Google Sheets & Cloud Connection State - Hardcoded to official school cloud
-  const [googleUser, setGoogleUser] = useState<any>({
+  const [googleUser] = useState<any>({
     email: OWNER_EMAIL,
     displayName: 'سیدمهدی گلزاری (مدیریت ارشد مدرسة القرآن)',
   });
-  const [googleAccessToken, setGoogleAccessToken] = useState<string | null>('active_cloud');
+  const [googleAccessToken] = useState<string | null>('active_cloud');
   const [spreadsheetId, setSpreadsheetIdState] = useState<string>(DEFAULT_SPREADSHEET_ID);
   const [webAppUrl, setWebAppUrlState] = useState<string>(DEFAULT_WEBAPP_URL);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');

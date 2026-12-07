@@ -39,8 +39,6 @@ const uuid = (): string =>
     ? crypto.randomUUID()
     : `req-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 
-export const newRequestId = uuid;
-
 export async function loadOutbox(): Promise<OutboxEntry[]> {
   if (!cache) cache = ((await idbGet<OutboxEntry[]>(KEY)) || []).slice();
   return cache;
@@ -89,10 +87,6 @@ export async function reorderOutboxEntries(orderedKeys: string[], ownerUsername:
   } finally {
     reordering = false;
   }
-}
-
-export function isOutboxDraining(): boolean {
-  return draining;
 }
 
 export async function enqueue(entry: { action: string; payload: Record<string, any>; entity?: OutboxEntity; owner_username?: string }): Promise<OutboxEntry> {

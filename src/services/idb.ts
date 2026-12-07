@@ -61,23 +61,6 @@ export async function idbSet(key: string, value: any): Promise<boolean> {
   });
 }
 
-export async function idbDelete(key: string): Promise<void> {
-  memoryFallback.delete(key);
-  const db = await openDb();
-  if (!db) return;
-  await new Promise<void>((resolve) => {
-    try {
-      const tx = db.transaction(STORE, 'readwrite');
-      tx.objectStore(STORE).delete(key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
-    } catch {
-      resolve();
-    }
-  });
-}
-
 /** true when real IndexedDB works (otherwise values only live in memory and must not replace localStorage). */
 export async function idbAvailable(): Promise<boolean> {
   return !!(await openDb());

@@ -4,7 +4,7 @@ import { useApp } from '../../context/AppContext';
 import { Header } from '../Header';
 import { School } from '../../types';
 import { getSchoolMoeen } from '../../utils/parsian';
-import { Building2, Plus, Edit2, Trash2, X, Check } from 'lucide-react';
+import { Plus, Edit2, Trash2, X, Check } from 'lucide-react';
 
 export const SchoolsScreen: React.FC = () => {
   const { schools, addSchool, updateSchool, deleteSchool, accentColor } = useApp();

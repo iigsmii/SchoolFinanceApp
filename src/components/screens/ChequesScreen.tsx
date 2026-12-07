@@ -6,7 +6,7 @@ import { Header } from '../Header';
 import { Cheque } from '../../types';
 import { takeNavHint } from '../../utils/alerts';
 import { formatRial, jalaliFromGregorian, todayJalali, jalaliToIso, latinDigits, todayGregorian } from '../../utils/jalali';
-import { chequeStage, CHEQUE_STAGE_LABEL, isCollectibleCheque, daysToDue, ChequeStage, canEditCheque, canReturnCheque } from '../../utils/cheques';
+import { chequeStage, CHEQUE_STAGE_LABEL, daysToDue, ChequeStage, canEditCheque, canReturnCheque } from '../../utils/cheques';
 import { JalaliDatePicker } from '../JalaliDatePicker';
 import { QuickAmountPad } from '../QuickAmountPad';
 import { ReceiptImageUploader } from '../ReceiptImageUploader';
@@ -17,18 +17,13 @@ import {
   AlertTriangle,
   Clock,
   ShieldCheck,
-  Building,
-  User,
   PlusCircle,
   Landmark,
   Eye,
   Trash2,
   X,
   Check,
-  Tag,
-  Shield,
   CreditCard,
-  FileText,
   Pencil,
   RotateCcw,
 } from 'lucide-react';
@@ -78,7 +73,7 @@ export const ChequesScreen: React.FC<{ initialMode?: 'review' | 'list' }> = ({
   const [initialChequeHint] = useState<string | null>(() => takeNavHint('cheques'));
   const initialChequeMatch = initialChequeHint?.match(/^(review|collect|list):cheque:(\d+)$/);
   const initialChequeId = initialChequeMatch ? Number(initialChequeMatch[2]) : null;
-  const [focusChequeId, setFocusChequeId] = useState<number | null>(initialChequeId && Number.isFinite(initialChequeId) ? initialChequeId : null);
+  const [focusChequeId] = useState<number | null>(initialChequeId && Number.isFinite(initialChequeId) ? initialChequeId : null);
   const [activeTab, setActiveTab] = useState<'review' | 'list' | 'collect'>(() => {
     if (initialChequeMatch) return (isSenior ? initialChequeMatch[1] : 'list') as 'review' | 'collect' | 'list';
     if (isSenior && (initialChequeHint === 'collect' || initialChequeHint === 'review')) return initialChequeHint;

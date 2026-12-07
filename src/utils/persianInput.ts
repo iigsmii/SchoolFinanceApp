@@ -16,12 +16,6 @@ export const toLatinDigits = (str: string = ''): string => {
   });
 };
 
-export const toPersianDigits = (str: string | number = ''): string => {
-  if (str === null || str === undefined || str === '') return '';
-  const persianDigits = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
-  return String(str).replace(/[0-9]/g, (w) => persianDigits[Number(w)]);
-};
-
 /**
  * Normalizes general Persian text: converts Arabic Yeh/Kaf to Persian, cleans tatweel,
  * retains proper Persian half-spaces.
@@ -35,34 +29,6 @@ export const normalizePersianCleanText = (str: string = ''): string => {
     .replace(/ـ+/g, '') // strip tatweel
     .replace(/[ \t]+/g, ' ')
     .trim();
-};
-
-export const normalizePersianLiveText = (str: string = ''): string => {
-  if (!str) return '';
-  return toLatinDigits(str)
-    .replace(/[يى]/g, 'ی')
-    .replace(/ك/g, 'ک')
-    .replace(/[ةۀ]/g, 'ه');
-};
-
-/**
- * Parses user-entered amount strings (with commas or Persian numbers) into a valid integer number.
- */
-export const parseAmountValue = (val: string | number): number => {
-  if (typeof val === 'number') return isNaN(val) ? 0 : val;
-  if (!val) return 0;
-  const latin = toLatinDigits(String(val)).replace(/[,٬\s_]/g, '');
-  const parsed = parseInt(latin, 10);
-  return isNaN(parsed) ? 0 : parsed;
-};
-
-/**
- * Formats an amount with standard comma separation.
- */
-export const formatAmountString = (val: string | number): string => {
-  const num = parseAmountValue(val);
-  if (num === 0 && (!val || val === '0')) return val === '0' ? '0' : '';
-  return num.toLocaleString('en-US');
 };
 
 /**
@@ -110,18 +76,4 @@ export const handleAmountInputChange = (
       }
     });
   }
-};
-
-/**
- * Cleans user input for phone numbers, national IDs, or raw digit fields.
- */
-export const cleanNumericString = (val: string = ''): string => {
-  return toLatinDigits(val).replace(/\D/g, '');
-};
-
-/**
- * Safe no-op for backwards compatibility: does NOT hook into window/document events.
- */
-export const installPersianLiveInputNormalizer = () => {
-  return () => {};
 };

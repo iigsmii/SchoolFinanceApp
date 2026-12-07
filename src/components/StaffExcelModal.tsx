@@ -11,13 +11,8 @@ import {
   Download,
   X,
   Check,
-  Building,
-  GraduationCap,
-  Users,
-  Eye,
-  Trash2,
 } from 'lucide-react';
-import { formatRial, latinDigits } from '../utils/jalali';
+import { formatRial } from '../utils/jalali';
 
 interface StaffExcelModalProps {
   isOpen: boolean;

@@ -17,7 +17,6 @@ import {
   ArrowLeftRight,
   BookOpen,
   Wallet,
-  BarChart3,
   ClipboardList,
   Settings,
   Building2,
@@ -25,9 +24,7 @@ import {
   FileSpreadsheet,
   Megaphone,
   Landmark,
-  ChevronLeft,
   AlertCircle,
-  PhoneCall,
   FileText,
   Sparkles,
   Cloud,
@@ -38,12 +35,8 @@ import {
   GraduationCap,
   Upload,
   X,
-  Search,
   ArrowUpDown,
   TrendingUp,
-  PieChart as PieChartIcon,
-  Send,
-  Phone,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -53,11 +46,9 @@ import {
   YAxis,
   Tooltip,
   Cell,
-  PieChart,
-  Pie,
 } from 'recharts';
-import { ScreenType, Student } from '../../types';
-import { formatRial, latinDigits, toPersianDigits } from '../../utils/jalali';
+import { ScreenType } from '../../types';
+import { formatRial, toPersianDigits } from '../../utils/jalali';
 import { playClickSound } from '../../utils/soundEffects';
 import { chequeAlerts, markRejectedSeen, myRejectedTransactions, seenRejectedIds, setNavHint } from '../../utils/alerts';
 
@@ -73,10 +64,8 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     transactions,
     cheques,
     bankTransactions,
-    categories,
     getStudentBalance,
     isConnectedToGoogleSheets,
-    spreadsheetId,
     syncStatus,
     syncProgress,
     syncStageText,
@@ -105,14 +94,6 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
   const [feedbackModalDefaultTab, setFeedbackModalDefaultTab] = useState<'new' | 'history'>('new');
 
   // Feedback calculations
-  const userRepliedFeedbacksCount = useMemo(() => {
-    return feedbacks.filter((f) => f.user_id === currentUser?.id && f.senior_reply).length;
-  }, [feedbacks, currentUser]);
-
-  const myFeedbacksCount = useMemo(() => {
-    return feedbacks.filter((f) => isSenior || f.user_id === currentUser?.id).length;
-  }, [feedbacks, currentUser, isSenior]);
-
   const pendingFeedbackCount = useMemo(() => {
     return feedbacks.filter((f) => f.status === 'pending').length;
   }, [feedbacks]);

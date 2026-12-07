@@ -28,7 +28,7 @@ import { BankAccountsScreen } from './components/screens/BankAccountsScreen';
 import { FeedbackScreen } from './components/screens/FeedbackScreen';
 import { PWAUpdatePrompt } from './components/PWAUpdatePrompt';
 import { AppUpdatePrompt } from './components/AppUpdatePrompt';
-import { LogOut, X, AlertTriangle } from 'lucide-react';
+import { LogOut, AlertTriangle } from 'lucide-react';
 
 export const App: React.FC = () => {
   const {
@@ -38,7 +38,6 @@ export const App: React.FC = () => {
     showExitModal,
     setShowExitModal,
     logout,
-    accentColor,
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
@@ -69,7 +68,7 @@ export const App: React.FC = () => {
         // The top-most open modal/preview closes first; Back only leaves the screen when none is open.
         if (runTopBackHandler()) return;
         // Legacy dialogs that listen for app:back themselves.
-        const overlay = document.querySelector('.invoice-print-root, .quick-invoice-modal');
+        const overlay = document.querySelector('.invoice-print-root');
         if (overlay) {
           window.dispatchEvent(new Event('app:back'));
           return;

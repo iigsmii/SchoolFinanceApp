@@ -1,7 +1,7 @@
 import React from 'react';
 import appLogo from '../assets/images/quran_school_finance_logo_1792312844966.jpg';
 import { useApp } from '../context/AppContext';
-import { ArrowRight, UserCircle, Settings, Cloud, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
+import { ArrowRight, UserCircle, Settings, Cloud, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { FailedSyncDialog } from './FailedSyncDialog';
 import { describeFailedItem } from '../utils/outboxDescribe';

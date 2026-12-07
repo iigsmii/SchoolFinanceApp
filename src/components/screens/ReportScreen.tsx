@@ -4,19 +4,12 @@ import { useApp } from '../../context/AppContext';
 import { Header } from '../Header';
 import { formatRial, todayJalali } from '../../utils/jalali';
 import {
-  BarChart3,
-  TrendingUp,
-  TrendingDown,
   PieChart,
-  Layers,
   FileText,
   Printer,
   Scale,
-  DollarSign,
   ArrowDownLeft,
   ArrowUpRight,
-  Sparkles,
-  BookOpen,
 } from 'lucide-react';
 import { TuitionTrendsScreen } from './TuitionTrendsScreen';
 import { calculateTrialBalance, generateParsianJournalEntries } from '../../utils/parsian';

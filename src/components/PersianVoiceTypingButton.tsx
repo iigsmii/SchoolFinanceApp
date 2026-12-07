@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Mic, MicOff, Volume2, Sparkles, Check } from 'lucide-react';
+import { Mic, Check } from 'lucide-react';
 import { normalizePersianCleanText } from '../utils/persianInput';
 
 interface PersianVoiceTypingButtonProps {

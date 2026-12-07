@@ -12,7 +12,6 @@ import {
 import {
   PARSIAN_ACCOUNTS_TREE,
   SCHOOL_PARSIAN_MAPPINGS,
-  ParsianKolAccount,
 } from '../../data/parsianTreeData';
 import {
   buildPayableChequesFile,
@@ -23,34 +22,22 @@ import {
   isChequeTransaction,
   ParsianExportFile,
 } from '../../utils/parsianExports';
-import { formatRial, jalaliFromGregorian, todayJalali } from '../../utils/jalali';
-import { ParsianCodingConfig, ParsianJournalEntry } from '../../types';
+import { formatRial, todayJalali } from '../../utils/jalali';
+import { ParsianCodingConfig } from '../../types';
 import { useClaimSettlements } from '../../hooks/useClaimSettlements';
 import {
   FileSpreadsheet,
   Download,
   Printer,
   CheckCircle2,
-  AlertTriangle,
-  Filter,
   Search,
   Settings2,
   Layers,
-  Building2,
-  Calendar,
   BookOpen,
-  ArrowDownLeft,
-  ArrowUpRight,
-  ShieldCheck,
-  FileText,
   HelpCircle,
-  RefreshCw,
   FolderTree,
   ChevronDown,
   ChevronLeft,
-  Users,
-  GraduationCap,
-  Sparkles,
   School as SchoolIcon,
   X,
 } from 'lucide-react';
@@ -67,7 +54,6 @@ export const ParsianExportScreen: React.FC = () => {
     users,
     currentUser,
     accentColor,
-    setCurrentScreen,
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
@@ -642,9 +628,7 @@ export const ParsianExportScreen: React.FC = () => {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-gray-100 font-medium">
-                            {entry.rows.map((row) => {
-                              const isDebit = row.debit > 0;
-                              return (
+                            {entry.rows.map((row) => (
                                 <tr key={row.row_number} className="hover:bg-gray-50/60">
                                   <td className="py-2 px-2.5 text-gray-400 font-mono">{row.row_number}</td>
                                   <td className="py-2 px-2.5 font-mono text-purple-900 font-bold">
@@ -671,8 +655,7 @@ export const ParsianExportScreen: React.FC = () => {
                                     {row.tracking_code || '—'}
                                   </td>
                                 </tr>
-                              );
-                            })}
+                            ))}
                           </tbody>
                           <tfoot>
                             <tr className="border-t-2 border-gray-300 font-black bg-purple-50/50">

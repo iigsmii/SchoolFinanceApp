@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Search, X } from 'lucide-react';
-import { toLatinDigits } from '../utils/persianInput';
 
 interface PersianSearchInputProps {
   value: string;

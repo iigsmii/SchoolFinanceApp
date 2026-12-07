@@ -11,33 +11,23 @@ import { PersianSearchInput } from '../PersianSearchInput';
 import { jalaliToIso, jalaliFromGregorian, todayJalali, formatRial, latinDigits } from '../../utils/jalali';
 import { handleAmountInputChange } from '../../utils/persianInput';
 import {
-  Search,
   PlusCircle,
   CreditCard,
   Users,
   Trash2,
   X,
   Check,
-  AlertCircle,
   FileCheck2,
-  Banknote,
-  Camera,
-  Image,
   Sparkles,
-  Tag,
-  Layers,
-  Award,
   CheckCircle2,
   XCircle,
   Clock,
   Eye,
-  AlertTriangle,
 } from 'lucide-react';
 import { ReceiptImageUploader } from '../ReceiptImageUploader';
 import { InvoicePrintModal } from '../InvoicePrintModal';
 import { matchesStudentSearch } from '../../utils/studentSearch';
 import { takeNavHint } from '../../utils/alerts';
-import { AttachmentImg } from '../AttachmentImg';
 import { AttachmentViewer } from '../AttachmentViewer';
 
 const PAYMENT_METHODS = ['پول نقد', 'کارت به کارت', 'کارت خوان', 'چک'];
@@ -474,12 +464,6 @@ export const TuitionScreen: React.FC = () => {
     } catch (err) {
       setFormError(String(err));
     }
-  };
-
-  const handleMockAttachment = () => {
-    // Generate simple data URL receipt preview
-    const sample = 'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=600&auto=format&fit=crop&q=60';
-    setFormAttachment(sample);
   };
 
   // Bulk dialog school filtered students

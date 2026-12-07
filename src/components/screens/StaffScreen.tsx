@@ -3,7 +3,7 @@ import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
 import { Header } from '../Header';
-import { StaffMember, StaffWorkLog, PayrollPayment } from '../../types';
+import { StaffMember, PayrollPayment } from '../../types';
 import { JalaliDatePicker } from '../JalaliDatePicker';
 import { ReceiptImageUploader } from '../ReceiptImageUploader';
 import { PersianSearchInput } from '../PersianSearchInput';
@@ -15,27 +15,12 @@ import {
   Clock,
   CreditCard,
   PlusCircle,
-  Search,
-  Filter,
   Trash2,
   Edit2,
-  Check,
   X,
-  FileText,
   Printer,
   ShieldCheck,
-  Landmark,
-  Building,
-  Phone,
-  Sparkles,
-  AlertCircle,
-  Eye,
-  CheckCircle2,
-  Briefcase,
-  Layers,
-  Banknote,
   Receipt,
-  UserCheck,
   FileSpreadsheet,
   PenTool,
 } from 'lucide-react';

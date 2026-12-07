@@ -23,7 +23,6 @@ import {
   Trash2,
   Shield,
   Smartphone,
-  ChevronLeft,
 } from 'lucide-react';
 
 interface ManagerFeedbackModalProps {

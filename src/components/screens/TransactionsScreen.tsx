@@ -2,7 +2,7 @@ import { setNavHint, takeNavHint } from '../../utils/alerts';
 import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
-import { normalizeSearchText, matchTokens } from '../../utils/studentSearch';
+import { matchTokens } from '../../utils/studentSearch';
 import { Header } from '../Header';
 import SchoolSelect from '../SchoolSelect';
 import { PersianSearchInput } from '../PersianSearchInput';
@@ -11,7 +11,6 @@ import { JalaliDatePicker } from '../JalaliDatePicker';
 import { QuickAmountPad } from '../QuickAmountPad';
 import {
   Trash2,
-  Search,
   Image as ImageIcon,
   Eye,
   X,
@@ -63,7 +62,7 @@ export const TransactionsScreen: React.FC = () => {
   // The hint is consumed once; reading it again (re-render / initializer) would return null.
   const [initialTransactionHint] = useState<string | null>(() => takeNavHint('transactions'));
   const initialTransactionId = initialTransactionHint?.startsWith('transaction:') ? Number(initialTransactionHint.slice('transaction:'.length)) : null;
-  const [focusTransactionId, setFocusTransactionId] = useState<number | null>(initialTransactionId && Number.isFinite(initialTransactionId) ? initialTransactionId : null);
+  const [focusTransactionId] = useState<number | null>(initialTransactionId && Number.isFinite(initialTransactionId) ? initialTransactionId : null);
 
   const [filterKind, setFilterKind] = useState<'all' | 'debt' | 'payment' | 'expense'>('all');
   const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'delete_pending' | 'bank_reconciled' | 'bank_pending'>(() => (initialTransactionHint === 'rejected' ? 'rejected' : 'all'));
@@ -586,7 +585,6 @@ export const TransactionsScreen: React.FC = () => {
             visibleTransactions.map((t) => {
               const isDebt = t.kind === 'شهریه_بدهی';
               const isExpense = t.kind === 'هزینه';
-              const isPayment = t.kind === 'شهریه';
               const isOtherReceipt = t.kind === 'دریافت متفرقه';
               const status = t.review_status || 'approved';
               const isApproved = status === 'approved';

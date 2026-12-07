@@ -354,12 +354,6 @@ export const buildPayrollPayload = (p: PayrollPayment) => ({
   ...attachmentUploadFields(p.attachment_url, `payroll_${p.id}`),
 });
 
-export const apiSaveStudent = async (
-  student: Partial<Student> & { id: number },
-  action: 'add' | 'update' | 'delete' = 'add'
-) => postToAppsScript(buildStudentPayload(student, action));
-
-
 export const buildManagerPayload = (manager: Partial<User> & { id?: number }, action: 'add' | 'update' | 'delete' = 'update') => {
   const payload: Record<string, any> = {
     action: action === 'add' ? 'manager_add' : action === 'delete' ? 'manager_delete' : 'manager_update',
@@ -371,16 +365,12 @@ export const buildManagerPayload = (manager: Partial<User> & { id?: number }, ac
   };
   return payload;
 };
-export const apiSaveManager = async (manager: Partial<User> & { id?: number }, action: 'add' | 'update' | 'delete' = 'update') =>
-  postToAppsScript(buildManagerPayload(manager, action));
 
 export const buildSchoolPayload = (school: Partial<School> & { id?: number }, action: 'add' | 'update' | 'delete' = 'update') => ({
     action: action === 'add' ? 'school_add' : action === 'delete' ? 'school_delete' : 'school_update',
     id: school.id, name: school.name, code: school.code, type: school.type,
     moeen_code: school.moeen_code, expense_kol_code: school.expense_kol_code, income_moeen_code: school.income_moeen_code, tafsili_code: school.tafsili_code, petty_cash_card: school.petty_cash_card, pos_terminal_number: school.pos_terminal_number, active: school.active,
 });
-export const apiSaveSchool = async (school: Partial<School> & { id?: number }, action: 'add' | 'update' | 'delete' = 'update') =>
-  postToAppsScript(buildSchoolPayload(school, action));
 
 export const buildStaffPayload = (staff: Partial<StaffMember> & { id?: number }, action: 'add' | 'update' | 'delete' = 'update') => ({
     action: action === 'add' ? 'staff_add' : action === 'delete' ? 'staff_delete' : 'staff_update',
@@ -393,17 +383,6 @@ export const buildStaffPayload = (staff: Partial<StaffMember> & { id?: number },
     bank_card_or_sheba: staff.bank_card_or_sheba, kol_code: staff.kol_code,
     moeen_code: staff.moeen_code, tafsili_code: staff.tafsili_code, active: staff.active,
 });
-export const apiSaveStaffMember = async (staff: Partial<StaffMember> & { id?: number }, action: 'add' | 'update' | 'delete' = 'update') =>
-  postToAppsScript(buildStaffPayload(staff, action));
-
-
-/** Save Tuition (Payment, Debt or Discount) on Google Sheet via Apps Script */
-export const apiSaveTuition = async (tx: Partial<Transaction> & { amount: number; student_id?: number }) =>
-  postToAppsScript(buildTuitionPayload(tx));
-
-/** Save Expense on Google Sheet via Apps Script with receipt attachment */
-export const apiSaveExpense = async (exp: Partial<Transaction> & { amount: number; category_name?: string }) =>
-  postToAppsScript(buildExpensePayload(exp));
 
 /** Review / Approve or Reject a transaction. `source` identifies the Tuition/Expenses row. */
 export const buildReviewPayload = (
@@ -432,11 +411,6 @@ export const txRowRef = (id: number): Record<string, any> => {
   const isExpense = id >= 100000 && id < 200000000;
   return { source_type: isExpense ? 'expense' : 'tuition', source_id: isExpense ? id - 100000 : id };
 };
-export const apiReviewTransaction = async (id: number, status: 'approved' | 'rejected' | 'pending', rejectionReason?: string) =>
-  postToAppsScript(buildReviewPayload(id, status, rejectionReason));
-
-export const apiSaveCheque = async (cheque: Partial<Cheque> & { amount: number }) =>
-  postToAppsScript(buildChequePayload(cheque));
 
 /**
  * Parses any Excel workbook (.xlsx / .xls) exported from Google Sheets or created locally.
@@ -462,7 +436,6 @@ export const parseExcelWorkbook = (
   const rawSchools = getSheetRows(['Schools', 'مدارس', 'مدرسه']);
   const rawTuition = getSheetRows(['Tuition', 'شهریه', 'شهریه‌ها']);
   const rawExpenses = getSheetRows(['Expenses', 'هزینه', 'هزینه‌ها']);
-  const rawTransactions = getSheetRows(['Transactions', 'تراکنش', 'تراکنش‌ها']);
   const rawCheques = getSheetRows(['Cheques', 'چک', 'چک‌ها']);
   const rawCategories = getSheetRows(['ExpenseCategories', 'سرفصل', 'دسته‌بندی']);
   const rawManagers = getSheetRows(['Managers', 'مدیران']);
@@ -504,9 +477,6 @@ export const parseExcelWorkbook = (
     const motherPhoneIdx = headers.indexOf('motherphone');
     const nidIdx = headers.indexOf('nationalid') >= 0 ? headers.indexOf('nationalid') : headers.indexOf('کدملی');
     const schoolIdx = headers.indexOf('schoolid') >= 0 ? headers.indexOf('schoolid') : headers.indexOf('مدرسه');
-    const kolIdx = headers.indexOf('kolcode') >= 0 ? headers.indexOf('kolcode') : headers.indexOf('کدکل');
-    const moeenIdx = headers.indexOf('moeencode') >= 0 ? headers.indexOf('moeencode') : headers.indexOf('کدمعین');
-    const tafsiliIdx = headers.indexOf('tafsilicode') >= 0 ? headers.indexOf('tafsilicode') : headers.indexOf('کدتفصیل');
 
     for (let i = 1; i < rawStudents.length; i++) {
       const row = rawStudents[i];

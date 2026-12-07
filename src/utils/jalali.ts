@@ -179,13 +179,6 @@ export function formatRial(n: number | string): string {
   return num.toLocaleString('fa-IR');
 }
 
-export function formatNumberLatin(n: number | string): string {
-  if (n === undefined || n === null || n === '') return '0';
-  const num = typeof n === 'string' ? Number(latinDigits(n).replace(/[,٬]/g, '').trim()) : n;
-  if (isNaN(num)) return '0';
-  return num.toLocaleString('en-US');
-}
-
 export function toPersianDigits(n: number | string): string {
   if (n === undefined || n === null || n === '') return '';
   const farsiDigits = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];

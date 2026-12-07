@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useDeferredValue, useRef } from 'react';
+import React, { useState, useMemo, useDeferredValue } from 'react';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
 import { Header } from '../Header';
@@ -10,14 +10,9 @@ import { JalaliDatePicker } from '../JalaliDatePicker';
 import { QuickAmountPad } from '../QuickAmountPad';
 import { matchesStudentSearch } from '../../utils/studentSearch';
 import {
-  Search,
   FileText,
-  Printer,
   BookOpen,
-  ArrowDownLeft,
-  ArrowUpRight,
   Receipt,
-  User,
   Image as ImageIcon,
   Eye,
   X,
@@ -26,7 +21,6 @@ import {
   Lock,
   Check,
   Info,
-  AlertTriangle,
 } from 'lucide-react';
 import { AttachmentImg } from '../AttachmentImg';
 import { AttachmentViewer } from '../AttachmentViewer';
@@ -65,52 +59,6 @@ export const StatementScreen: React.FC = () => {
   const [editTracking, setEditTracking] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editError, setEditError] = useState('');
-  const imagePointers = useRef(new Map<number, { x: number; y: number }>());
-  const pinchStart = useRef<{ distance: number; scale: number } | null>(null);
-  const panStart = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null);
-  const [imageTransform, setImageTransform] = useState({ scale: 1, x: 0, y: 0 });
-  const resetImageTransform = () => {
-    imagePointers.current.clear();
-    pinchStart.current = null;
-    panStart.current = null;
-    setImageTransform({ scale: 1, x: 0, y: 0 });
-  };
-  const distanceBetween = (a: { x: number; y: number }, b: { x: number; y: number }) =>
-    Math.hypot(a.x - b.x, a.y - b.y);
-  const handleImagePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    event.currentTarget.setPointerCapture(event.pointerId);
-    imagePointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    const points = Array.from(imagePointers.current.values());
-    if (points.length === 2) {
-      pinchStart.current = { distance: distanceBetween(points[0], points[1]), scale: imageTransform.scale };
-      panStart.current = null;
-    } else {
-      panStart.current = { x: event.clientX, y: event.clientY, offsetX: imageTransform.x, offsetY: imageTransform.y };
-    }
-  };
-  const handleImagePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!imagePointers.current.has(event.pointerId)) return;
-    imagePointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    const points = Array.from(imagePointers.current.values());
-    if (points.length >= 2 && pinchStart.current) {
-      const scale = Math.min(5, Math.max(1, pinchStart.current.scale * distanceBetween(points[0], points[1]) / Math.max(1, pinchStart.current.distance)));
-      setImageTransform((prev) => ({ ...prev, scale, x: scale === 1 ? 0 : prev.x, y: scale === 1 ? 0 : prev.y }));
-    } else if (points.length === 1 && panStart.current && imageTransform.scale > 1) {
-      setImageTransform((prev) => ({
-        ...prev,
-        x: panStart.current!.offsetX + event.clientX - panStart.current!.x,
-        y: panStart.current!.offsetY + event.clientY - panStart.current!.y,
-      }));
-    }
-  };
-  const handleImagePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
-    imagePointers.current.delete(event.pointerId);
-    if (imagePointers.current.size < 2) pinchStart.current = null;
-    const remaining = Array.from(imagePointers.current.values())[0];
-    panStart.current = remaining && imageTransform.scale > 1
-      ? { x: remaining.x, y: remaining.y, offsetX: imageTransform.x, offsetY: imageTransform.y }
-      : null;
-  };
 
   const availableStudents = useMemo(() => {
     return students.filter((s) => {

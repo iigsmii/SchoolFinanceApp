@@ -6,7 +6,7 @@ import appLogo from '../assets/images/quran_school_finance_logo_1792312844966.jp
 import { Student, Transaction } from '../types';
 import { jalaliFromGregorian, todayJalali, formatRial } from '../utils/jalali';
 import { calculateStudentTuitionBalance } from '../utils/debt';
-import { Printer, Download, X, Sparkles, PenTool, MessageSquare, LoaderCircle } from 'lucide-react';
+import { Printer, X, PenTool, MessageSquare, LoaderCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SignatureUploader } from './SignatureUploader';
 
@@ -173,8 +173,6 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
       setIsPdfLoading(false);
     }
   };
-
-  const handlePrint = () => window.print();
 
   const handlePaymentSms = () => {
     const remaining = getStudentBalance(student.id).debt;

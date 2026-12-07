@@ -9,7 +9,7 @@
  * 3) Deploy as Web app:
  *    Execute as: Me
  *    Who has access: Anyone
- * 4) Copy the /exec URL into Android ApiClient.java.
+ * 4) Copy the /exec URL into the app Settings.
  */
 
 const CFG = {
@@ -18,7 +18,7 @@ const CFG = {
   SESSION_HOURS: 6,
   SHEETS: [
     'Managers','Schools','Students','Tuition','Expenses','Transactions',
-    'Bank','BankDetails','ExpenseCategories','Messages','Attachments','ParsianAccounts','Settings','ActivityLogs','Cheques','Requests','Staff',
+    'Bank','BankDetails','ExpenseCategories','Messages','Attachments','Settings','ActivityLogs','Cheques','Requests','Staff',
     'StaffWorkLogs','PayrollPayments','BankAccounts','ClaimSettlements','SmsLogs'
   ]
 };
@@ -43,7 +43,6 @@ const HEADERS = {
   ExpenseCategories: ['id','name','active','created_at'],
   Messages: ['id','message','created_by','created_at','active','target_school_id','target_role','author_name','target_user_id'],
   Attachments: ['id','source_type','source_id','file_name','mime_type','drive_file_id','url','created_by','created_at'],
-  ParsianAccounts: ['id','account_name','account_code','school_id','category','active'],
   Settings: ['key','value','updated_at'],
   ActivityLogs: ['id','date','user_id','username','user_name','role','school_id','action','entity_type','entity_id','description','details'],
   SmsLogs: ['id','kind','student_id','student_name','school_id','school_name','grade','recipient','phone','amount','overdue_days','message','status','error','sent_at','sent_by','sent_by_id','created_at'],
@@ -67,27 +66,6 @@ const SCHOOLS = [
   [9,'مهد منظریه','MEHR5',true],
   [10,'مهد برهان','BORHAN',true]
 ];
-
-// Existing Managers rows are preserved. Never embed password hashes in source.
-const ATTACHED_MANAGERS = [];
-
-const EXPENSE_CODES = {
-  1:{'هزینه های متفرقه':'0-2-68','هزینه ی تخفیف':'0-3-68','هزینه ی پذیرایی مدرسه':'0-4-68','قبض تلفن':'0-6-68','اینترنت':'0-7-68'},
-  2:{'هزینه های متفرقه':'0-2-69','هزینه ی تخفیف':'0-3-69','هزینه ی پذیرایی مدرسه':'0-4-69','قبض تلفن':'0-6-69','اینترنت':'0-7-69'},
-  3:{'هزینه های متفرقه':'0-2-70','هزینه ی تخفیف':'0-3-70','هزینه ی پذیرایی مدرسه':'0-4-70','قبض تلفن':'0-6-70','اینترنت':'0-7-70'},
-  4:{'هزینه های متفرقه':'0-2-71','هزینه ی تخفیف':'0-3-71','هزینه ی پذیرایی مدرسه':'0-4-71','قبض تلفن':'0-6-71','اینترنت':'0-7-71'},
-  5:{'هزینه ی تخفیف':'0-1-73','هزینه های متفرقه':'0-2-73','قبض تلفن':'0-3-73'},
-  6:{'هزینه ی تخفیف':'0-1-75'},
-  7:{'هزینه ی تخفیف':'0-1-76','قبض تلفن':'0-3-76'},
-  8:{'هزینه ی تخفیف':'0-1-78','قبض تلفن':'0-3-78','هزینه های متفرقه':'0-4-78'},
-  9:{'هزینه ی تخفیف':'0-1-74','قبض تلفن':'0-2-74'}
-};
-
-const GENERIC_EXPENSE = {
-  'قبض آب':'0-4-50','قبض برق':'0-4-50','قبض گاز':'0-4-50',
-  'هزینه ی پذیرایی مدرسه':'0-305-50','هزینه ی عمرانی مدرسه':'0-309-50',
-  'هزینه های متفرقه':'0-8-50','اینترنت':'0-311-50','قبض تلفن':'0-5-50'
-};
 
 function setup() {
   const ss = SpreadsheetApp.openById(CFG.SPREADSHEET_ID);
@@ -139,19 +117,6 @@ function setup() {
     PropertiesService.getScriptProperties().deleteProperty('INITIAL_ADMIN_PASSWORD');
   }
 
-  // Import missing attached managers and synchronize the requested manager/school link.
-  ATTACHED_MANAGERS.forEach(m => {
-    const username=String(m.username||'').trim();
-    if(!username) return;
-    const existing=findManagerByUsername_(username);
-    if(!existing) {
-      managers.appendRow([nextId_('Managers'),String(m.name||''),username,String(m.password_hash||''),m.school_id==null?'':String(m.school_id),'manager',true,now_()]);
-    } else if(username==='آرزو طالب پور') {
-      const schoolId='10';
-      updateRow_('Managers',existing.row,[existing.obj.id,existing.obj.name,existing.obj.username,existing.obj.password,schoolId,existing.obj.role||'manager',existing.obj.active,existing.obj.created_at]);
-    }
-  });
-
   const settings = sheet_('Settings');
   const settingKeys={};
   rows_('Settings').forEach(x=>settingKeys[String(x.obj.key||'').trim()]=true);
@@ -164,7 +129,7 @@ function setup() {
   });
 
   SpreadsheetApp.flush();
-  return {success:true,message:'Setup completed safely',school_added:'مهد برهان',manager_synced:'آرزو طالب پور'};
+  return {success:true,message:'Setup completed safely'};
 }
 
 function findManagerByUsername_(username) {
@@ -181,7 +146,6 @@ function doGet(e) {
     // the same authenticated request context as POST. Handlers still enforce auth_.
     const b=Object.assign({},params);
     if(action==='sync' || action==='all') return json_(syncPayload_(b));
-    if(action==='parsian_export') return json_(parsianExport_(b));
     if(action==='categories' || action==='expense_categories' || action==='expense-categories') return json_(categories_(b));
     if(action==='transactions') return json_(transactions_(b));
     if(action==='students'){ return json_(students_(b)); }
@@ -196,8 +160,6 @@ function doGet(e) {
     if(action==='cheque_list') return json_(chequeList_(b));
     if(action==='cheque_alerts') return json_(chequeAlerts_(b));
     if(action==='bank_review') return json_(bankReview_(b));
-    if(action==='parsian_school_map') return json_(parsianSchoolMap_(b));
-    if(action==='parsian_student_accounts') return json_(parsianStudentAccounts_(b));
     if(action==='summary') return json_(summary_(b));
     if(action==='my_claim') return json_(myClaim_(b));
     if(action==='app_version') return json_(appVersion_(b));
@@ -243,7 +205,7 @@ function doPost(e) {
     if (action === 'sync' || action === 'all') return json_(syncPayload_(body));
 
     // POST carries tokens in its body, but read-only actions do not need a write lock.
-    const reads={alerts_register:alertsRegister_,alerts_unregister:alertsUnregister_,alerts_summary:alertsSummary_,sync_stamp:syncStamp_,claim_settlements:claimSettlements_,cheques_all:chequesAll_,staff_worklogs:staffWorkLogs_,payroll:payroll_,bank_accounts:bankAccounts_,schools:schools_,staff:staff_,students:students_,tuition:tuition_,expenses:expenses_,transactions:transactions_,bank:bank_,bank_review:bankReview_,bank_rules_get:bankRulesGet_,bank_todo:bankTodo_,my_petty_cash_cards:myPettyCashCards_,categories:categories_,messages:messages_,managers:managers_,cheques:cheques_,cheque_list:chequeList_,cheque_alerts:chequeAlerts_,summary:summary_,my_claim:myClaim_,app_version:appVersion_,activity_logs:activityLogs_,sms_logs:smsLogs_,parsian_export:parsianExport_,parsian_school_map:parsianSchoolMap_,parsian_student_accounts:parsianStudentAccounts_,attachment_read:attachmentRead_};
+    const reads={alerts_register:alertsRegister_,alerts_unregister:alertsUnregister_,alerts_summary:alertsSummary_,sync_stamp:syncStamp_,claim_settlements:claimSettlements_,cheques_all:chequesAll_,staff_worklogs:staffWorkLogs_,payroll:payroll_,bank_accounts:bankAccounts_,schools:schools_,staff:staff_,students:students_,tuition:tuition_,expenses:expenses_,transactions:transactions_,bank:bank_,bank_review:bankReview_,bank_rules_get:bankRulesGet_,bank_todo:bankTodo_,my_petty_cash_cards:myPettyCashCards_,categories:categories_,messages:messages_,managers:managers_,cheques:cheques_,cheque_list:chequeList_,cheque_alerts:chequeAlerts_,summary:summary_,my_claim:myClaim_,app_version:appVersion_,activity_logs:activityLogs_,sms_logs:smsLogs_,attachment_read:attachmentRead_};
     if(reads[action])return json_(reads[action](body));
     lock.waitLock(30000);locked=true;writeLockHeld_=true;
     ensureStructure_();
@@ -342,12 +304,7 @@ function doPost(e) {
       case 'manager_add': result=managerAdd_(body); break;
       case 'manager_update': result=managerUpdate_(body); break;
       case 'manager_delete': result=managerDelete_(body); break;
-      case 'manager_import_attached': result=managerImportAttached_(body); break;
       case 'attachment': result=attachment_(body); break;
-      case 'parsian_export': result=parsianExport_(body); break;
-      case 'parsian_school_map': result=parsianSchoolMap_(body); break;
-      case 'parsian_student_accounts': result=parsianStudentAccounts_(body); break;
-      case 'parsian_allocate': result=parsianAllocate_(body); break;
       case 'activity_logs': result=activityLogs_(body); break;
       case 'sms_logs': result=smsLogs_(body); break;
       case 'sms_log_add': result=smsLogAdd_(body); break;
@@ -357,10 +314,10 @@ function doPost(e) {
       case 'app_version': result=appVersion_(body); break;
       case 'update_settings': result=updateSettings_(body); break;
       case 'health': result={success:true}; break;
-      default: result={success:false,error:'Unknown action',action:action,backend_version:'2026-10-05-v2.12-expense-statement-update'};
+      default: result={success:false,error:'Unknown action',action:action,backend_version:'2.25.12'};
     }
     // Audit successful write/actions without storing passwords, base64 files, or raw request bodies.
-    if(result && result.success && action!=='activity_logs' && action!=='summary' && action!=='students' && action!=='tuition' && action!=='expenses' && action!=='transactions' && action!=='bank_review' && action!=='schools' && action!=='managers' && action!=='categories' && action!=='messages' && action!=='parsian_school_map' && action!=='parsian_student_accounts' && action!=='outbox_batch') {
+    if(result && result.success && action!=='activity_logs' && action!=='summary' && action!=='students' && action!=='tuition' && action!=='expenses' && action!=='transactions' && action!=='bank_review' && action!=='schools' && action!=='managers' && action!=='categories' && action!=='messages' && action!=='outbox_batch') {
       try { auditAfterAction_(action, body, result); } catch(_) {}
     }
     if(requestRow){sheet_('Requests').getRange(requestRow,5,1,2).setValues([['DONE',JSON.stringify(result)]]);SpreadsheetApp.flush();}
@@ -471,16 +428,6 @@ function ensureCoreData_() {
     if(!existingCats[String(name).trim()]) cats.appendRow([nextId_('ExpenseCategories'),name,true,now_()]);
   });
 
-  const managers = sheet_('Managers');
-  const existingManagers = {};
-  rows_('Managers').forEach(x => existingManagers[String(x.obj.username||'').trim()] = x.obj);
-  // Accounts are only created explicitly in setup() or by a senior user.
-  ATTACHED_MANAGERS.forEach(m => {
-    const u=String(m.username||'').trim(); if(!u) return;
-    const hit=findManagerByUsername_(u);
-    if(!hit) managers.appendRow([nextId_('Managers'),String(m.name||''),u,String(m.password_hash||''),m.school_id==null?'':String(m.school_id),'manager',true,now_()]);
-    else if(u==='آرزو طالب پور' && String(hit.obj.school_id||'')!=='10') updateRow_('Managers',hit.row,[hit.obj.id,hit.obj.name,hit.obj.username,hit.obj.password,'10',hit.obj.role||'manager',hit.obj.active,hit.obj.created_at]);
-  });
   // Data migrations are explicit maintenance tasks, never side effects of login/read.
   cache.put('core_ready_v24','1',300);
 }
@@ -839,28 +786,8 @@ function schoolMoeen_(schoolId){
   if(x.acc) return x.acc.tuition;
   return x.row?String(x.row.moeen_code||''):'';
 }
-function schoolIncomeCode_(schoolId){
-  const x=schoolAcc_(schoolId);
-  const moeen=x.row&&String(x.row.income_moeen_code||x.row.moeen_code||'').trim();
-  const m=moeen||(x.acc?x.acc.income:'');
-  return m?('0-'+m+'-40'):'';
-}
 function studentAccountCodes_(studentId,grade,schoolId,nationalId){
   return {kol:'67',moeen:schoolMoeen_(schoolId),tafsili:String(nationalId||'').trim()};
-}
-function dedupeStudents_(){
-  const seen={}; let deactivated=0;
-  rows_('Students').forEach(x=>{ const r=x.obj; if(String(r.active)==='false') return; const nid=normalizeNationalId_(r.national_id||''); const key=/^\d{10}$/.test(nid)?'nid:'+nid:'bad:'+(String(r.name||'').trim()+'|'+nid+'|'+digits_(r.phone||'')+'|'+normalizeGrade_(r.grade||'')+'|'+String(r.school_id||'')).toLowerCase(); if(seen[key]){ sheet_('Students').getRange(x.row,10).setValue(false); deactivated++; } else seen[key]=r.id; });
-  return deactivated;
-}
-
-function migrateStudentParsianCodes_(){
-  const sh=sheet_('Students'); const all=rows_('Students');
-  all.forEach(x=>{ const r=x.obj; const nid=String(r.national_id||'').trim(); const c=studentAccountCodes_(r.id,r.grade,r.school_id,nid);
-    if(String(r.kol_code||'')!==c.kol || String(r.moeen_code||'')!==c.moeen || String(r.tafsili_code||'')!==c.tafsili){
-      updateRow_('Students',x.row,[r.id,r.name,r.grade,r.phone,r.national_id,r.school_id,c.kol,c.moeen,c.tafsili,r.active,r.created_at]);
-    }
-  });
 }
 function normalizeGrade_(v){
   let x=String(v===undefined||v===null?'':v);
@@ -3498,26 +3425,6 @@ function managerDelete_(b) {
   return {success:true};
 }
 
-function managerImportAttached_(b) {
-  auth_(b,['senior','admin']);
-  let added=0, updated=0, skipped=0;
-  ATTACHED_MANAGERS.forEach(m=>{
-    const username=String(m.username||'').trim();
-    if(!username) return;
-    const hit=findManagerByUsername_(username);
-    if(!hit){
-      sheet_('Managers').appendRow([nextId_('Managers'),String(m.name||''),username,String(m.password_hash||''),m.school_id==null?'':String(m.school_id),'manager',true,now_()]);
-      added++;
-      return;
-    }
-    if(username==='آرزو طالب پور' && String(hit.obj.school_id||'')!=='10'){
-      updateRow_('Managers',hit.row,[hit.obj.id,hit.obj.name,hit.obj.username,hit.obj.password,'10',hit.obj.role||'manager',hit.obj.active,hit.obj.created_at]);
-      updated++;
-    } else skipped++;
-  });
-  return {success:true,added:added,updated:updated,skipped:skipped,total:ATTACHED_MANAGERS.length};
-}
-
 /* ---------- ATTACHMENTS / DRIVE ---------- */
 
 function attachment_(b) {
@@ -3601,77 +3508,6 @@ function getDriveFolder_() {
   return DriveApp.createFolder(CFG.DRIVE_FOLDER_NAME);
 }
 
-function parsianSchoolMap_(b){ auth_(b); const out=[]; rows_('Schools').filter(x=>String(x.obj.active)!=='false').forEach(x=>{const c=schoolIncomeCode_(x.obj.id);if(c)out.push({school_id:Number(x.obj.id),school_name:String(x.obj.name||''),tuition:{code:c,name:'سرفصل درآمد شهریه مدرسه'}});}); return {success:true,data:out}; }
-function parsianStudentAccounts_(b){const u=auth_(b);let data=rows_('Students').map(x=>x.obj).filter(s=>String(s.active)!=='false'&&(u.role==='senior'||userCanAccessSchool_(u,s.school_id))).map(s=>({code:[s.tafsili_code,s.moeen_code,s.kol_code||'67'].join('-'),name:s.name,id:s.id}));if(b.q){const q=String(b.q).toLowerCase();data=data.filter(x=>String(x.code).toLowerCase().includes(q)||String(x.name).toLowerCase().includes(q));}return {success:true,data:data};}
-function parsianAllocate_(b){ auth_(b); return {success:true,data:{code:'0-'+String(b.moeen||1)+'-67',name:String(b.name||'حساب دانش‌آموز')}}; }
-
-/* ---------- PARSIAN ---------- */
-
-function parsianExport_(b) {
-  const u=auth_(b,['senior','admin']);
-  const cols=['ID','KolCode','MoeenCode','TafsiliCode','HesabName','Comment','Bed','Bes','Factor_Num','Tick','SanadComment','ChkNum','IsRecPayChk','CostCenterCode'];
-  const out=[cols];
-
-  let txs=rows_('Transactions').map(x=>x.obj)
-    .filter(x=>String(x.reconciled)==='true' && String(x.approved)==='true');
-  if(b.school_id) txs=txs.filter(x=>String(x.school_id)===String(b.school_id));
-
-  const students={};
-  rows_('Students').forEach(x=>students[String(x.obj.id)]=x.obj);
-
-  txs.forEach(t=>{
-    const amount=Number(t.amount)||0;
-    if(amount<=0) return;
-    const schoolId=Number(t.school_id);
-
-    if(String(t.kind)==='expense') {
-      const src=findRow_('Expenses',t.source_id);
-      const cat=src?String(src.obj.category):'هزینه های متفرقه';
-      const legacyKey=(schoolAcc_(schoolId).acc||{}).legacy;
-      const account=(legacyKey&&EXPENSE_CODES[legacyKey]&&EXPENSE_CODES[legacyKey][cat])||GENERIC_EXPENSE[cat]||'0-8-50';
-      const parts=account.split('-');
-      const bank='0-1-11'.split('-');
-      out.push(parsianRow_(t.id,parts[2],parts[1],parts[0],cat,t.description,amount,0,t.tracking_code,'',t.tracking_code,'',0,''));
-      out.push(parsianRow_(t.id,bank[2],bank[1],bank[0],'بانک صادرات 002',t.description,0,amount,t.tracking_code,'',t.tracking_code,'',0,''));
-    } else {
-      const tuitionHit=findRow_('Tuition',t.source_id);
-      const tuitionRecord=tuitionHit?tuitionHit.obj:null;
-      const studentId=tuitionRecord?tuitionRecord.student_id:(t.student_id||'');
-      const student=students[String(studentId)] || students[String(t.student_id)];
-      if(!student) return;
-            const taf=String(student.tafsili_code||'');
-      const moe=String(student.moeen_code||'');
-      const kol=String(student.kol_code||'67');
-      if(!taf || !moe || !kol) return;
-      const schoolCode=schoolIncomeCode_(schoolId);
-      if(!schoolCode) return;
-      const sp=schoolCode.split('-');
-      if(String(t.kind)==='payment') {
-        out.push(parsianRow_(t.id,kol,moe,taf,student.name,t.description,amount,0,t.tracking_code,'',t.tracking_code,'',0,''));
-        out.push(parsianRow_(t.id,sp[2],sp[1],sp[0],schoolName_(schoolId),t.description,0,amount,t.tracking_code,'',t.tracking_code,'',0,''));
-      }
-    }
-  });
-
-  const stamp=Utilities.formatDate(new Date(),Session.getScriptTimeZone(),'yyyyMMdd_HHmmss');
-  const temp=SpreadsheetApp.create('Parsian_temp_'+stamp);
-  const tsh=temp.getSheets()[0];
-  tsh.setName('Sheet1');
-  tsh.getRange(1,1,out.length,cols.length).setValues(out);
-  SpreadsheetApp.flush();
-  const exportUrl='https://docs.google.com/spreadsheets/d/'+temp.getId()+'/export?format=xlsx';
-  const response=UrlFetchApp.fetch(exportUrl,{headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},muteHttpExceptions:true});
-  if(response.getResponseCode()<200||response.getResponseCode()>=300){DriveApp.getFileById(temp.getId()).setTrashed(true);throw new Error('ساخت فایل Excel پارسیان انجام نشد.');}
-  const file=getDriveFolder_().createFile(response.getBlob().setName('Parsian_'+stamp+'.xlsx'));
-  DriveApp.getFileById(temp.getId()).setTrashed(true);
-  return {success:true,file_url:file.getUrl(),file_id:file.getId(),rows:out.length-1,columns:cols};
-}
-
-function parsianRow_(id,kol,moeen,taf,name,comment,bed,bes,factor,tick,sanad,chk,isrec,cost) {
-  return [id,kol,moeen,taf,name,comment,bed,bes,factor,tick,sanad,chk,isrec,cost];
-}
-
-
 /* ---------- ACTIVITY LOG ---------- */
 function auditAfterAction_(action,b,result) {
   let u=null;
@@ -3694,7 +3530,7 @@ function auditAfterAction_(action,b,result) {
   sh.appendRow([nextId_('ActivityLogs'),now_(),u.id,u.username||'',u.name||'',u.role||'',u.school_id||'',action,entityType,entityId,description,JSON.stringify(auditDetails_(action,b,result))]);
 }
 function auditDescription_(action,b,r){
-  const map={student_add:'افزودن دانش‌آموز',student_update:'ویرایش دانش‌آموز',student_delete:'حذف/غیرفعال‌کردن دانش‌آموز',students_import:'ورود دانش‌آموزان از Excel',tuition_add:'ثبت بدهی/پرداخت شهریه',tuition_bulk_debt:'ثبت گروهی بدهی شهریه',tuition_update:'ویرایش رکورد شهریه',tuition_delete:'حذف رکورد شهریه',expense_add:'ثبت هزینه',expense_update:'ویرایش هزینه',expense_delete:'حذف هزینه',transaction_delete:'حذف تراکنش',transaction_review:'بررسی تراکنش',bank_reconcile:'تطبیق تراکنش‌های بانک',bank_upload:'ورود فایل بانک',cheque_add:'ثبت چک',cheque_update:'ویرایش چک',cheque_return:'عودت چک',cheque_delete:'حذف چک',staff_worklog_add:'ثبت کارکرد پرسنل',staff_worklog_delete:'حذف کارکرد پرسنل',payroll_add:'ثبت پرداخت حقوق/بیمه',payroll_delete:'حذف پرداخت حقوق/بیمه',bank_account_add:'تعریف حساب بانکی',bank_account_update:'ویرایش حساب بانکی',bank_account_delete:'حذف حساب بانکی',manager_add:'افزودن مدیر',manager_update:'ویرایش مدیر',manager_delete:'حذف/غیرفعال‌کردن مدیر',manager_import_attached:'همگام‌سازی مدیران',school_add:'افزودن مدرسه',school_update:'ویرایش مدرسه',school_delete:'غیرفعال‌کردن مدرسه',message_add:'ارسال پیام به مدیران',message_delete:'حذف پیام',category_add:'افزودن دسته هزینه',category_update:'ویرایش دسته هزینه',category_delete:'غیرفعال‌کردن دسته هزینه',parsian_export:'خروجی Excel پارسیان',claim_settle:'تسویه طلب مدیر'};
+  const map={student_add:'افزودن دانش‌آموز',student_update:'ویرایش دانش‌آموز',student_delete:'حذف/غیرفعال‌کردن دانش‌آموز',students_import:'ورود دانش‌آموزان از Excel',tuition_add:'ثبت بدهی/پرداخت شهریه',tuition_bulk_debt:'ثبت گروهی بدهی شهریه',tuition_update:'ویرایش رکورد شهریه',tuition_delete:'حذف رکورد شهریه',expense_add:'ثبت هزینه',expense_update:'ویرایش هزینه',expense_delete:'حذف هزینه',transaction_delete:'حذف تراکنش',transaction_review:'بررسی تراکنش',bank_reconcile:'تطبیق تراکنش‌های بانک',bank_upload:'ورود فایل بانک',cheque_add:'ثبت چک',cheque_update:'ویرایش چک',cheque_return:'عودت چک',cheque_delete:'حذف چک',staff_worklog_add:'ثبت کارکرد پرسنل',staff_worklog_delete:'حذف کارکرد پرسنل',payroll_add:'ثبت پرداخت حقوق/بیمه',payroll_delete:'حذف پرداخت حقوق/بیمه',bank_account_add:'تعریف حساب بانکی',bank_account_update:'ویرایش حساب بانکی',bank_account_delete:'حذف حساب بانکی',manager_add:'افزودن مدیر',manager_update:'ویرایش مدیر',manager_delete:'حذف/غیرفعال‌کردن مدیر',school_add:'افزودن مدرسه',school_update:'ویرایش مدرسه',school_delete:'غیرفعال‌کردن مدرسه',message_add:'ارسال پیام به مدیران',message_delete:'حذف پیام',category_add:'افزودن دسته هزینه',category_update:'ویرایش دسته هزینه',category_delete:'غیرفعال‌کردن دسته هزینه',claim_settle:'تسویه طلب مدیر'};
   let d=map[action]||action;
   if(action==='tuition_bulk_debt') d+=' | '+String(r.added||0)+' نفر | '+String(r.amount||0)+' ریال | '+String(r.description||'');
   else if(action==='students_import') d+=' | '+String(r.added||0)+' اضافه | '+String(r.skipped||0)+' تکراری | '+String(r.invalid||0)+' نیازمند اصلاح';
@@ -4294,10 +4130,6 @@ function schoolName_(id) {
   return hit ? String(hit.obj.name) : String(id);
 }
 
-function csvEscape_(v) {
-  const s=String(v==null?'':v);
-  return /[",\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s;
-}
 // Supports one school ID or a comma/semicolon-separated list (e.g. "5,6").
 function userSchoolIds_(u){
   return String(u && u.school_id !== undefined ? u.school_id : '').split(/[;,，；]/).map(x=>String(x).trim()).filter(Boolean);
