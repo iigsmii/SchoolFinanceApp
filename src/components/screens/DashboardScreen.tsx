@@ -921,7 +921,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
       </>
       )}
 
-      {isSenior && selectedFinancialSchoolId === 0 && (
+      {overviewOnly && isSenior && selectedFinancialSchoolId === 0 && (
         <div className="bg-white rounded-3xl p-4 sm:p-5 border border-[#e5dde8] shadow-xs space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
