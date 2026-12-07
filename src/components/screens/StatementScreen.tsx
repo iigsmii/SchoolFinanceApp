@@ -276,8 +276,28 @@ export const StatementScreen: React.FC = () => {
                         </button>
                       )}
                     </div>
-                    <div className="font-black font-mono text-purple-900 text-sm">
-                      {formatRial(t.amount)} ریال
+                    <div className="flex flex-col items-end gap-2 shrink-0">
+                      <div className="font-black font-mono text-purple-900 text-sm">{formatRial(t.amount)} ریال</div>
+                      <div className="flex items-center gap-1">
+                        {(() => {
+                          const permission = editability(t);
+                          return permission.ok ? (
+                            <button type="button" onClick={() => handleEditTx(t)} className="rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1.5 text-[10px] font-bold text-indigo-800 inline-flex items-center gap-1">
+                              <Pencil className="w-3 h-3" /> ویرایش
+                            </button>
+                          ) : permission.reason ? (
+                            <button type="button" onClick={() => window.alert(permission.reason)} title={permission.reason} className="p-1.5 text-gray-400"><Lock className="w-3.5 h-3.5" /></button>
+                          ) : null;
+                        })()}
+                        {t.review_status !== 'delete_pending' && (
+                          <button type="button" onClick={() => {
+                            const needsRequest = (t.review_status || 'approved') === 'approved' && !isSenior;
+                            if (window.confirm(needsRequest ? 'این سند تأیید شده است. درخواست حذف برای بررسی مدیر ارشد ارسال شود؟' : 'آیا از حذف این تراکنش مطمئن هستید؟')) deleteTransaction(t.id);
+                          }} className="rounded-lg p-1.5 text-gray-400 hover:bg-rose-50 hover:text-rose-600" title={t.review_status === 'approved' && !isSenior ? 'درخواست حذف' : 'حذف تراکنش'}>
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
