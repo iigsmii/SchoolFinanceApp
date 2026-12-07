@@ -541,22 +541,28 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
   const [currentScreen, setCurrentScreenState] = useState<ScreenType>('dashboard');
   const [screenHistory, setScreenHistory] = useState<ScreenType[]>([]);
+  const screenHistoryRef = useRef<ScreenType[]>([]);
   const [showExitModal, setShowExitModal] = useState<boolean>(false);
 
-  // AppContext owns the in-app screen stack. Browser history is handled only
-  // by App.tsx as a back-event guard, avoiding duplicate history stacks.
+  // Central navigation stack: every screen transition records its origin.
+  // A ref keeps Back deterministic even when Android fires repeated hardware events quickly.
   const setCurrentScreen = (newScreen: ScreenType) => {
-    setCurrentScreenState((prev) => {
-      if (prev !== newScreen) setScreenHistory((h) => [...h, prev]);
-      return newScreen;
-    });
+    if (currentScreen !== newScreen) {
+      const nextHistory = [...screenHistoryRef.current, currentScreen];
+      screenHistoryRef.current = nextHistory;
+      setScreenHistory(nextHistory);
+      setCurrentScreenState(newScreen);
+    }
   };
 
   const goBack = () => {
-    if (screenHistory.length > 0) {
-      const prevScreen = screenHistory[screenHistory.length - 1];
-      setScreenHistory((prev) => prev.slice(0, -1));
-      setCurrentScreenState(prevScreen);
+    const history = screenHistoryRef.current;
+    if (history.length > 0) {
+      const previousScreen = history[history.length - 1];
+      const nextHistory = history.slice(0, -1);
+      screenHistoryRef.current = nextHistory;
+      setScreenHistory(nextHistory);
+      setCurrentScreenState(previousScreen);
     } else if (currentScreen !== 'dashboard') {
       setCurrentScreenState('dashboard');
     } else {
