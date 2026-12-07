@@ -871,7 +871,15 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         const keyOf = (b: { date: string; amount: number; tracking_code?: string; reference_number?: string; pos_reference_code?: string; terminal_number?: string; direction?: string; source_card_number?: string }) =>
           [b.date, b.amount, b.tracking_code || '', b.reference_number || '', b.pos_reference_code || '', normalizeTerminal(b.terminal_number), b.direction || '', normalizeCard(b.source_card_number)].join('|');
         const existing = new Set(bankTransactions.filter((b) => rowBelongsToAccount(b, account)).map(keyOf));
-        const fresh = parsed.rows.filter((r) => !existing.has(keyOf(r)));
+        // Also deduplicate rows within the file being imported. A filter against
+        // the pre-import set alone lets identical rows in the same workbook all pass.
+        const seen = new Set(existing);
+        const fresh = parsed.rows.filter((r) => {
+          const key = keyOf(r);
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
         const duplicates = parsed.rows.length - fresh.length;
         const label = kind === 'pos' ? 'پوز' : 'صورتحساب';
         if (!fresh.length) {
