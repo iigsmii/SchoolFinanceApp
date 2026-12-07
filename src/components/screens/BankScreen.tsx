@@ -1118,7 +1118,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         return;
       }
       const details = `${dry.deleted} ردیف تکراری کارمزد در ${dry.duplicate_groups || 0} گروه شناسایی شد. از هر گروه یک ردیف باقی می‌ماند. ردیف‌های دارای پیوند حسابداری یا یادداشت حذف نمی‌شوند.`;
-      if (!window.confirm(details + '\\nادامه می‌دهید؟')) return;
+      if (!window.confirm(details + '\nادامه می‌دهید؟')) return;
       const res = await postToAppsScript({ ...payload, dry_run: false });
       if (!res?.success) throw new Error(res?.error || res?.message || 'خطای سرور');
       await refreshBankData({ force: true });
