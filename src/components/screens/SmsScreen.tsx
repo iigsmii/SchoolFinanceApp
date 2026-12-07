@@ -9,6 +9,7 @@ import { calculateStudentOverdue, DEFAULT_SMS_TEMPLATE, formatSmsTemplate } from
 import { PersianVoiceTypingButton } from '../PersianVoiceTypingButton';
 import { PersianSearchInput } from '../PersianSearchInput';
 import { Student } from '../../types';
+import { setNavHint } from '../../utils/alerts';
 import {
   formatSmsSentAt,
   isNativeSmsAvailable,
@@ -19,6 +20,7 @@ import {
 } from '../../services/nativeSms';
 import {
   MessageSquare,
+  FileText,
   Send,
   Users,
   AlertTriangle,
@@ -53,6 +55,7 @@ interface SmsTarget {
 export const SmsScreen: React.FC = () => {
   const {
     currentUser,
+    setCurrentScreen,
     accentColor,
     students,
     schools,
@@ -946,6 +949,18 @@ export const SmsScreen: React.FC = () => {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto self-end sm:self-auto justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNavHint('statement', `student:${st.id}`);
+                              setCurrentScreen('statement');
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl border border-purple-200 bg-white hover:bg-purple-50 text-[#62205f] text-xs font-bold transition-all flex items-center gap-1"
+                            title="مشاهده گردش حساب دانش‌آموز"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            ریز گردش حساب
+                          </button>
                           {motherPhone && (
                             <button
                               type="button"
