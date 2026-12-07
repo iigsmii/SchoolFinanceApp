@@ -4,6 +4,7 @@ import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
 import { normalizeSearchText, matchTokens } from '../../utils/studentSearch';
 import { Header } from '../Header';
+import SchoolSelect from '../SchoolSelect';
 import { PersianSearchInput } from '../PersianSearchInput';
 import { formatRial, jalaliFromGregorian, jalaliToIso, latinDigits, todayJalali } from '../../utils/jalali';
 import { JalaliDatePicker } from '../JalaliDatePicker';
@@ -54,6 +55,7 @@ export const TransactionsScreen: React.FC = () => {
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
+  const [selectedSchool, setSelectedSchool] = useState<number>(0);
   // The hint is consumed once; reading it again (re-render / initializer) would return null.
   const [initialTransactionHint] = useState<string | null>(() => takeNavHint('transactions'));
   const initialTransactionId = initialTransactionHint?.startsWith('transaction:') ? Number(initialTransactionHint.slice('transaction:'.length)) : null;
@@ -76,7 +78,7 @@ export const TransactionsScreen: React.FC = () => {
 
   useEffect(() => {
     setTransactionPage(0);
-  }, [filterAccount, filterKind, filterStatus, deferredQuery]);
+  }, [filterAccount, filterKind, filterStatus, deferredQuery, selectedSchool]);
   const [selectedAttachment, setSelectedAttachment] = useState<{ url: string; title: string } | null>(null);
   useBackClose(!!selectedAttachment, () => setSelectedAttachment(null));
 
@@ -86,11 +88,15 @@ export const TransactionsScreen: React.FC = () => {
   const [rejectionReasonInput, setRejectionReasonInput] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
+  // مدیر ارشد می‌تواند همه مدارس یا یک مدرسه مشخص را ببیند؛ سایر کاربران همیشه فقط مدرسه خودشان را می‌بینند.
   const scopedTxs = useMemo(() => {
-    return isSenior
-      ? transactions
-      : transactions.filter((t) => t.school_id === currentUser?.school_id);
-  }, [transactions, isSenior, currentUser]);
+    if (!isSenior) {
+      return transactions.filter((t) => Number(t.school_id) === Number(currentUser?.school_id));
+    }
+    return selectedSchool > 0
+      ? transactions.filter((t) => Number(t.school_id) === selectedSchool)
+      : transactions;
+  }, [transactions, isSenior, currentUser?.school_id, selectedSchool]);
 
   const counts = useMemo(() => {
     let pending = 0;
@@ -308,6 +314,21 @@ export const TransactionsScreen: React.FC = () => {
               );
             })}
           </div>
+
+          {isSenior && (
+            <label className="block text-xs font-bold text-gray-700">
+              فیلتر مدرسه
+              <SchoolSelect
+                schools={schools}
+                value={selectedSchool}
+                onChange={(value) => setSelectedSchool(Number(value))}
+                className="mt-1 w-full rounded-xl border border-[#e5dde8] bg-white p-3 text-sm"
+                includeAll
+                allValue={0}
+                allLabel={`همه مدارس مجموعه (${schools.length} مرکز)`}
+              />
+            </label>
+          )}
 
           {/* Search Box with dedicated button */}
           <div className="pt-1">
