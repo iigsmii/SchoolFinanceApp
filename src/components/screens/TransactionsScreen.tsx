@@ -220,10 +220,41 @@ export const TransactionsScreen: React.FC = () => {
       .sort((a, b) => String(b[0].date).localeCompare(String(a[0].date)));
   }, [scopedTxs]);
 
+  // Only groups linked to the exact same bank transaction identifier are eligible
+  // for bulk cleanup. Similar descriptions/tracking codes remain review-only.
+  const bankIdentifierDuplicateGroups = useMemo(
+    () => duplicateGroups.filter((group) => {
+      const bankId = Number(group[0]?.bank_transaction_id || 0);
+      return bankId > 0 && group.every((tx) => Number(tx.bank_transaction_id || 0) === bankId);
+    }),
+    [duplicateGroups]
+  );
+
   const duplicateExpenseRows = useMemo(
     () => duplicateGroups.flat().sort((a, b) => String(b.date).localeCompare(String(a.date)) || Number(a.id) - Number(b.id)),
     [duplicateGroups]
   );
+
+  const removeBankIdentifierDuplicates = () => {
+    if (!isSenior) return;
+    const duplicateIds = bankIdentifierDuplicateGroups.flatMap((group) =>
+      group.slice(1).map((tx) => tx.id)
+    );
+    if (duplicateIds.length === 0) return;
+    const keepCount = bankIdentifierDuplicateGroups.length;
+    const message = [
+      `از ${bankIdentifierDuplicateGroups.length.toLocaleString('fa-IR')} گروه دارای شناسه بانکی یکسان، قدیمی‌ترین سند هر گروه باقی می‌ماند.`,
+      `تعداد سندهایی که حذف می‌شوند: ${duplicateIds.length.toLocaleString('fa-IR')}`,
+      `تعداد سندهای باقی‌مانده: ${keepCount.toLocaleString('fa-IR')}`,
+      '',
+      'این عملیات فقط گروه‌های دارای شناسه بانکی یکسان و مبلغ یکسان را شامل می‌شود. موارد مشابه بدون شناسه بانکی حذف نمی‌شوند.',
+      '',
+      'آیا ادامه می‌دهید؟',
+    ].join('\\n');
+    if (!window.confirm(message)) return;
+    duplicateIds.forEach((id) => deleteTransaction(id));
+    window.alert(`درخواست حذف ${duplicateIds.length.toLocaleString('fa-IR')} سند تکراری ثبت شد. حذف نهایی پس از همگام‌سازی با سرور انجام می‌شود.`);
+  };
 
   const exportDuplicateExpenseReport = () => {
     const columns = [
@@ -492,6 +523,16 @@ export const TransactionsScreen: React.FC = () => {
                 <Download className="h-4 w-4" />
                 خروجی کامل گزارش CSV
               </button>
+              {bankIdentifierDuplicateGroups.length > 0 && (
+                <button
+                  type="button"
+                  onClick={removeBankIdentifierDuplicates}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-800 hover:bg-rose-100"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  حذف تکراری‌های شناسه بانکی ({bankIdentifierDuplicateGroups.reduce((sum, group) => sum + group.length - 1, 0).toLocaleString('fa-IR')})
+                </button>
+              )}
               <span className="text-[10px] text-amber-900">خروجی شامل شناسه سند، مدرسه، تاریخ، مبلغ، شرح، کد پیگیری و شناسه بانکی است.</span>
             </div>
             {duplicateGroups.slice(0, 30).map((group) => (
