@@ -314,7 +314,11 @@ export function autoMatchBankRows(
   };
 
   const out: AutoMatch[] = [];
-  const open = bankRows.filter((b) => !b.reconciled && !Number(b.matched_transaction_id || 0) && Number(b.amount) > 0);
+  const reconciledTxIds = new Set<number>(transactions.filter((t) => t.reconciled).map((t) => Number(t.id)));
+  const open = bankRows.filter((b) =>
+    !b.reconciled &&
+    (!Number(b.matched_transaction_id || 0) || !reconciledTxIds.has(Number(b.matched_transaction_id))) &&
+    Number(b.amount) > 0);
 
   const take = (b: BankTransaction, t: Transaction, tier: AutoMatch['tier'], schoolId: number) => {
     used.add(t.id);
@@ -322,8 +326,32 @@ export function autoMatchBankRows(
   };
   const done = new Set<number>();
 
+  // Tier 0 — Recover explicit 1-to-1 links (e.g. bank_transaction_id on an auto-fee or desynced matched_transaction_id)
+  // before falling through to code/date heuristics so linked rows never get stuck waiting for reconciliation.
+  open.forEach((b) => {
+    const owner = ownerOfRow(b, ctx.registry, ctx.cards, ctx.account);
+    const feeRow = isBankFeeRow(b);
+    const explicitHit = eligible.find((t) => {
+      if (used.has(t.id) || Number(t.amount) !== Number(b.amount) || !compatible(b, t)) return false;
+      const linkedToBank = Number(t.bank_transaction_id || 0) === Number(b.id) || Number(b.matched_transaction_id || 0) === Number(t.id);
+      if (!linkedToBank) return false;
+      if (feeRow && isFeeExpenseTx(t)) return true;
+      return !owner.candidateSchoolIds.length || owner.candidateSchoolIds.includes(Number(t.school_id));
+    });
+    if (explicitHit) {
+      take(
+        b,
+        explicitHit,
+        isFeeExpenseTx(explicitHit) && feeRow ? 'bank_fee' : 'reference',
+        owner.schoolId || Number(explicitHit.school_id) || 0,
+      );
+      done.add(b.id);
+    }
+  });
+
   // Tier 1a — same code (tracking_code OR reference_number OR pos_reference_code) + exact amount within ±5 days.
   open.forEach((b) => {
+    if (done.has(b.id)) return;
     const codes = bankRowCodes(b);
     if (!codes.length) return;
     const owner = ownerOfRow(b, ctx.registry, ctx.cards, ctx.account);
@@ -394,14 +422,6 @@ export function autoMatchBankRows(
     const owner = ownerOfRow(b, ctx.registry, ctx.cards, ctx.account);
     const knownSchoolId = owner.schoolId || Number(b.school_id || 0) || Number(ctx.account?.school_id || 0);
 
-    const explicitHit = eligible.find((t) =>
-      !used.has(t.id) &&
-      t.kind === 'هزینه' &&
-      Number(t.amount) === Number(b.amount) &&
-      Number(t.bank_transaction_id || 0) === Number(b.id) &&
-      (!knownSchoolId || Number(t.school_id) === knownSchoolId));
-    if (explicitHit) { take(b, explicitHit, 'bank_fee', knownSchoolId); done.add(b.id); return; }
-
     const candidates = eligible
       .filter((t) => {
         if (used.has(t.id) || !isFeeExpenseTx(t)) return false;
@@ -419,6 +439,16 @@ export function autoMatchBankRows(
     if (nearest.length === 1 || distinctSchools.size === 1) {
       take(b, nearest[0], 'bank_fee', knownSchoolId || Number(nearest[0].school_id) || 0);
       done.add(b.id);
+      return;
+    }
+    const rowDescNorm = normalizeBankText(b.description);
+    if (rowDescNorm.length >= 5) {
+      const descHits = nearest.filter((t) => normalizeBankText(t.description).includes(rowDescNorm));
+      const descSchools = new Set(descHits.map((t) => Number(t.school_id)));
+      if (descHits.length === 1 || (descHits.length > 1 && descSchools.size === 1)) {
+        take(b, descHits[0], 'bank_fee', knownSchoolId || Number(descHits[0].school_id) || 0);
+        done.add(b.id);
+      }
     }
   });
 

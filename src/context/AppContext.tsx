@@ -39,7 +39,7 @@ import {
 } from '../data/initialData';
 import { buildParsianCode, setSchoolRegistry } from '../utils/parsian';
 import { isUncollectedChequeTx } from '../utils/cheques';
-import { bankMatchesTxCode, isBankFeeRow, isFeeExpenseTx, safeDayDiff } from '../utils/bankReconcile';
+import { bankMatchesTxCode, isBankFeeRow, isFeeExpenseTx, normalizeBankText, safeDayDiff, type AutoMatch } from '../utils/bankReconcile';
 import { jalaliFromGregorian, todayGregorian, todayJalali, latinDigits } from '../utils/jalali';
 import { calculateStudentOverdue, calculateStudentTuitionBalance, DEFAULT_SMS_TEMPLATE, formatSmsTemplate } from '../utils/debt';
 import {
@@ -263,7 +263,8 @@ interface AppContextType {
   setShowExitModal: (show: boolean) => void;
 
   // Bank reconciliation ops
-  reconcileBank: (opts?: { feeSchoolId?: number }) => { matched: number; unmatched: number };
+  reconcileBank: (opts?: { feeSchoolId?: number; silent?: boolean }) => { matched: number; unmatched: number };
+  applyBulkBankMatches: (matches: AutoMatch[], opts?: { feeSchoolId?: number; skipQueue?: boolean }) => number;
   manualReviewTransaction: (id: number, approve: boolean, note?: string) => void;
   importBankTransactions: (txs: Array<Omit<BankTransaction, 'id' | 'reconciled'> & { reconciled?: boolean }>, opts?: { feeSchoolId?: number }) => number;
   clearImportedBankTransactions: () => void;
@@ -1362,6 +1363,15 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         if (!gasResult.partialError) { lastStamp.current = await stampPromise; lastFullSyncAt.current = Date.now(); } else { lastStamp.current = null; }
         setSyncProgress(90);
         setSyncStageText('بروزرسانی داده‌ها و ثبت در حافظه...');
+        if (drain && drain.sent > 0) {
+          const stillPendingBankBulk = outboxSnapshot().some(
+            (e) => !e.failed && (e.action === 'bank_reconcile' || e.action === 'bank_upload')
+          );
+          if (!stillPendingBankBulk) {
+            wholeTableJournal.current.delete('bank_txs');
+            wholeTableJournal.current.delete('transactions');
+          }
+        }
         applyRemoteData(gasResult);
         const mapRemoteLogs = (rows: any[]): ActivityLog[] => rows.map((row: any) => ({
           id: String(row.id || ''),
@@ -2215,10 +2225,24 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     })();
   };
 
-  const reconcileBank = (opts?: { feeSchoolId?: number }) => {
+  const computeReconciledState = (
+    bankList: BankTransaction[],
+    txList: Transaction[],
+    chequeList: Cheque[],
+    userList: User[],
+  ) => {
     let matchedCount = 0;
-    const updatedBank = bankTransactions.map((b) => ({ ...b }));
-    const updatedTxs = transactions.map((t) => ({ ...t }));
+    const updatedBank = bankList.map((b) => ({ ...b }));
+    const updatedTxs = txList.map((t) => ({ ...t }));
+    const bankById = new Map<number, BankTransaction>();
+    const txById = new Map<number, Transaction>();
+    const usedTxIds = new Set<number>();
+
+    updatedBank.forEach((b) => bankById.set(Number(b.id), b));
+    updatedTxs.forEach((t) => {
+      txById.set(Number(t.id), t);
+      if (t.reconciled) usedTxIds.add(Number(t.id));
+    });
 
     const applyMatch = (bt: BankTransaction, matchedTx: Transaction) => {
       bt.reconciled = true;
@@ -2235,25 +2259,69 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       }
       matchedTx.reconciled = true;
       matchedTx.bank_transaction_id = bt.id;
+      usedTxIds.add(Number(matchedTx.id));
       matchedCount++;
     };
 
+    // Step A: Repair one-sided desynced links where Bank row is already reconciled
+    updatedBank.forEach((bt) => {
+      if (!bt.reconciled) return;
+      const linked = (bt.matched_transaction_id ? txById.get(Number(bt.matched_transaction_id)) : undefined) ||
+        updatedTxs.find((t) => Number(t.bank_transaction_id || 0) === Number(bt.id));
+      if (linked && (!linked.reconciled || Number(linked.bank_transaction_id || 0) !== Number(bt.id) || Number(bt.matched_transaction_id || 0) !== Number(linked.id))) {
+        applyMatch(bt, linked);
+      }
+    });
+
+    // Step A2: Repair ledger tx pointing to an already-reconciled bank row
+    updatedTxs.forEach((t) => {
+      if (t.reconciled || !t.bank_transaction_id) return;
+      const bt = bankById.get(Number(t.bank_transaction_id));
+      if (bt && bt.reconciled) {
+        applyMatch(bt, t);
+      }
+    });
+
+    const compatible = (bt: BankTransaction, t: Transaction) => {
+      if (bt.direction === 'withdrawal' && t.kind !== 'هزینه') return false;
+      if ((bt.direction === 'deposit' || bt.direction === 'pos_sale') && t.kind === 'هزینه') return false;
+      return true;
+    };
+
+    // Step B (Tier 0): Recover explicit 1-to-1 links (e.g. bank_transaction_id on fees or matched_transaction_id when reconciled===false)
+    updatedBank.forEach((bt) => {
+      if (bt.reconciled) return;
+      const feeRow = isBankFeeRow(bt);
+      const explicitTx = updatedTxs.find((t) => {
+        if (t.reconciled || usedTxIds.has(Number(t.id))) return false;
+        if (t.review_status === 'rejected' || t.review_status === 'delete_pending') return false;
+        if (isUncollectedChequeTx(t, chequeList)) return false;
+        if (Number(t.amount) !== Number(bt.amount)) return false;
+        if (!compatible(bt, t)) return false;
+        const linked = Number(t.bank_transaction_id || 0) === Number(bt.id) || Number(bt.matched_transaction_id || 0) === Number(t.id);
+        if (!linked) return false;
+        if (feeRow && isFeeExpenseTx(t)) return true;
+        return !bt.school_id || Number(t.school_id) === Number(bt.school_id);
+      });
+      if (explicitTx) applyMatch(bt, explicitTx);
+    });
+
+    // Step C: Standard auto-matching tiers (Code 5d/45d, Petty Card, Fee Tier 4)
     updatedBank.forEach((bt) => {
       if (bt.reconciled) return;
       const bankCard = latinDigits(String(bt.source_card_number || bt.card_number || bt.bank_account || '')).replace(/\D/g, '');
       const cardManager = bankCard.length >= 4
-        ? users.find((u) => {
+        ? userList.find((u) => {
             const managerCard = latinDigits(String(u.petty_cash_card || '')).replace(/\D/g, '');
             return u.role === 'manager' && managerCard.length >= 4 &&
               (bankCard.endsWith(managerCard) || managerCard.endsWith(bankCard));
           })
         : undefined;
       const codeHits = updatedTxs.filter((t) => {
-        if (t.reconciled || Number(t.amount) !== Number(bt.amount)) return false;
+        if (t.reconciled || usedTxIds.has(Number(t.id)) || Number(t.amount) !== Number(bt.amount)) return false;
         if (t.review_status === 'rejected' || t.review_status === 'delete_pending') return false;
-        if (isUncollectedChequeTx(t, cheques)) return false;
-        if (bt.direction === 'withdrawal' && t.kind !== 'هزینه') return false;
-        if ((bt.direction === 'deposit' || bt.direction === 'pos_sale') && t.kind === 'هزینه') return false;
+        if (isUncollectedChequeTx(t, chequeList)) return false;
+        if (!compatible(bt, t)) return false;
         if (bt.school_id && Number(t.school_id) !== Number(bt.school_id)) return false;
         return bankMatchesTxCode(bt, t.tracking_code);
       });
@@ -2265,8 +2333,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       }
       if (!matchedTx) {
         const pettyHits = updatedTxs.filter((t) => {
-          if (t.reconciled || Number(t.amount) !== Number(bt.amount)) return false;
-          if (isUncollectedChequeTx(t, cheques)) return false;
+          if (t.reconciled || usedTxIds.has(Number(t.id)) || Number(t.amount) !== Number(bt.amount)) return false;
+          if (t.review_status === 'rejected' || t.review_status === 'delete_pending') return false;
+          if (isUncollectedChequeTx(t, chequeList)) return false;
           const managerOwnsSchool = !!cardManager && (
             Number(t.school_id) === Number(cardManager.school_id) ||
             (cardManager.school_ids || []).map(Number).includes(Number(t.school_id))
@@ -2274,8 +2343,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           if (!cardManager || t.payment_source !== 'petty_cash' ||
               !managerOwnsSchool ||
               (bt.school_id && Number(t.school_id) !== Number(bt.school_id))) return false;
-          if (bt.direction === 'withdrawal' && t.kind !== 'هزینه') return false;
-          if ((bt.direction === 'deposit' || bt.direction === 'pos_sale') && t.kind === 'هزینه') return false;
+          if (!compatible(bt, t)) return false;
           return safeDayDiff(bt.date, t.date) <= 5;
         });
         if (pettyHits.length === 1) matchedTx = pettyHits[0];
@@ -2283,7 +2351,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       if (!matchedTx && isBankFeeRow(bt)) {
         const feeCands = updatedTxs
           .filter((t) => {
-            if (t.reconciled || !isFeeExpenseTx(t)) return false;
+            if (t.reconciled || usedTxIds.has(Number(t.id)) || !isFeeExpenseTx(t)) return false;
             if (t.review_status === 'rejected' || t.review_status === 'delete_pending') return false;
             if (Number(t.amount) !== Number(bt.amount)) return false;
             if (bt.school_id && Number(t.school_id) !== Number(bt.school_id)) return false;
@@ -2294,22 +2362,206 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           const minDiff = safeDayDiff(bt.date, feeCands[0].date);
           const nearest = feeCands.filter((t) => safeDayDiff(bt.date, t.date) === minDiff);
           const distinctSchools = new Set(nearest.map((t) => Number(t.school_id)));
-          if (nearest.length === 1 || distinctSchools.size === 1) matchedTx = nearest[0];
+          if (nearest.length === 1 || distinctSchools.size === 1) {
+            matchedTx = nearest[0];
+          } else {
+            const rowDescNorm = normalizeBankText(bt.description);
+            if (rowDescNorm.length >= 5) {
+              const descHits = nearest.filter((t) => normalizeBankText(t.description).includes(rowDescNorm));
+              const descSchools = new Set(descHits.map((t) => Number(t.school_id)));
+              if (descHits.length === 1 || (descHits.length > 1 && descSchools.size === 1)) {
+                matchedTx = descHits[0];
+              }
+            }
+          }
         }
       }
       if (matchedTx) applyMatch(bt, matchedTx);
     });
 
-    setBankTransactions(updatedBank);
-    setTransactions(updatedTxs);
+    return { matchedCount, updatedBank, updatedTxs };
+  };
+
+  const lastAutoReconcileSigRef = useRef<string>('');
+
+  // Automatically repair desynced bank links and match standalone bank fees on startup and after every sync.
+  useEffect(() => {
+    if (!currentUser || (currentUser.role !== 'senior' && currentUser.role !== 'admin')) return;
+    const timer = setTimeout(() => {
+      const { matchedCount, updatedBank, updatedTxs } = computeReconciledState(
+        bankTransactions,
+        transactions,
+        cheques,
+        users,
+      );
+
+      if (matchedCount > 0) {
+        setBankTransactions(updatedBank);
+        setTransactions(updatedTxs);
+      }
+
+      const postUnrecFeeTxs = updatedTxs.filter(
+        (t) =>
+          !t.reconciled &&
+          t.review_status !== 'rejected' &&
+          t.review_status !== 'delete_pending' &&
+          (isFeeExpenseTx(t) || Number(t.bank_transaction_id || 0) > 0),
+      );
+      const postUnrecBankFees = updatedBank.filter((b) => !b.reconciled && isBankFeeRow(b));
+
+      if (matchedCount === 0 && postUnrecFeeTxs.length === 0 && postUnrecBankFees.length === 0) return;
+
+      const txIds = postUnrecFeeTxs.map((t) => Number(t.id)).sort((a, b) => a - b);
+      const bankIds = postUnrecBankFees.map((b) => Number(b.id)).sort((a, b) => a - b);
+      const postSig = `${txIds.length}:${txIds[0] || 0}:${txIds[txIds.length - 1] || 0}|${bankIds.length}:${bankIds[0] || 0}:${bankIds[bankIds.length - 1] || 0}`;
+
+      const hasPendingBulk = outboxSnapshot().some(
+        (e) => !e.failed && (e.action === 'bank_reconcile' || e.action === 'bank_upload'),
+      );
+      if (hasPendingBulk) {
+        lastAutoReconcileSigRef.current = postSig;
+        return;
+      }
+
+      const activeSchools = schools.filter((s) => s.active !== false);
+      const inferredFeeSchoolId = (() => {
+        if (activeSchools.length === 1) return Number(activeSchools[0].id);
+        const candidates = new Set<number>();
+        postUnrecBankFees.forEach((b) => {
+          if (Number(b.school_id || 0) > 0) { candidates.add(Number(b.school_id)); return; }
+          const acc = bankAccounts.find((a) =>
+            (b.bank_account && (b.bank_account === a.account_number || b.bank_account === a.name || b.bank_account === String(a.id))) ||
+            (b.account_suffix && String(a.account_number || '').replace(/\D/g, '').endsWith(String(b.account_suffix).replace(/\D/g, '')))
+          );
+          if (acc && Number(acc.school_id || 0) > 0) candidates.add(Number(acc.school_id));
+        });
+        return candidates.size === 1 ? Array.from(candidates)[0] : 0;
+      })();
+
+      const serverWorkNeeded =
+        matchedCount > 0 ||
+        postUnrecFeeTxs.some((t) => Number(t.bank_transaction_id || 0) > 0 || updatedBank.some((b) => !b.reconciled && isBankFeeRow(b) && Number(b.amount) === Number(t.amount))) ||
+        (postUnrecBankFees.length > 0 && lastAutoReconcileSigRef.current !== postSig);
+
+      if (serverWorkNeeded && (matchedCount > 0 || lastAutoReconcileSigRef.current !== postSig)) {
+        lastAutoReconcileSigRef.current = postSig;
+        queue('bank_reconcile', inferredFeeSchoolId ? { fee_school_id: inferredFeeSchoolId } : {});
+      }
+    }, 300);
+
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser?.id, currentUser?.role, bankTransactions, transactions, cheques, bankAccounts, schools, users]);
+
+  const reconcileBank = (opts?: { feeSchoolId?: number; silent?: boolean }) => {
+    const { matchedCount, updatedBank, updatedTxs } = computeReconciledState(
+      bankTransactions,
+      transactions,
+      cheques,
+      users,
+    );
+
+    if (matchedCount > 0) {
+      setBankTransactions(updatedBank);
+      setTransactions(updatedTxs);
+    }
     const unmatchedCount = updatedBank.filter((b) => !b.reconciled).length;
     // The server applies the saved reconciliation rules to every row and its result is what
     // every device sees after the next sync.
     if (currentUser?.role === 'senior' || currentUser?.role === 'admin') {
-      queue('bank_reconcile', opts?.feeSchoolId ? { fee_school_id: opts.feeSchoolId } : {});
+      const alreadyQueued = outboxSnapshot().some((e) => !e.failed && (e.action === 'bank_reconcile' || e.action === 'bank_upload'));
+      if (!alreadyQueued) {
+        queue('bank_reconcile', opts?.feeSchoolId ? { fee_school_id: opts.feeSchoolId } : {});
+      }
     }
-    logActivity('تطبیق هوشمند تراکنش‌های بانک', `${matchedCount} مورد تطبیق موفق، ${unmatchedCount} مورد نیازمند بررسی`);
+    if (!opts?.silent) {
+      logActivity('تطبیق هوشمند تراکنش‌های بانک', `${matchedCount} مورد تطبیق موفق، ${unmatchedCount} مورد نیازمند بررسی`);
+    }
     return { matched: matchedCount, unmatched: unmatchedCount };
+  };
+
+  const applyBulkBankMatches = (matches: AutoMatch[], opts?: { feeSchoolId?: number; skipQueue?: boolean }): number => {
+    if (!matches.length) return 0;
+    const byBankId = new Map<number, AutoMatch>();
+    const byTxId = new Map<number, AutoMatch>();
+    const txById = new Map(transactions.map((t) => [Number(t.id), t]));
+    matches.forEach((m) => {
+      byBankId.set(Number(m.bankId), m);
+      byTxId.set(Number(m.txId), m);
+    });
+
+    setBankTransactions((prev) =>
+      prev.map((row) => {
+        const m = byBankId.get(Number(row.id));
+        if (!m) return row;
+        const hit = txById.get(Number(m.txId));
+        return {
+          ...row,
+          reconciled: true,
+          matched_transaction_id: m.txId,
+          assigned_student_id: row.assigned_student_id ?? hit?.student_id,
+          assigned_student_name: row.assigned_student_name ?? hit?.student_name,
+          assigned_purpose:
+            row.assigned_purpose ||
+            (hit?.student_name
+              ? `شهریه دانش‌آموز: ${hit.student_name}`
+              : hit?.expense_category_name
+                ? `${hit.expense_category_name}${hit.description && hit.description !== hit.expense_category_name ? ` — ${hit.description}` : ''}`
+                : (hit?.description || 'تطبیق خودکار')),
+          school_id: m.schoolId || row.school_id || hit?.school_id || 0,
+        };
+      })
+    );
+
+    setTransactions((prev) =>
+      prev.map((t) => {
+        const m = byTxId.get(Number(t.id));
+        if (!m) return t;
+        return { ...t, reconciled: true, bank_transaction_id: m.bankId };
+      })
+    );
+
+    if (!opts?.skipQueue && (currentUser?.role === 'senior' || currentUser?.role === 'admin')) {
+      const bankById = new Map(bankTransactions.map((b) => [Number(b.id), b]));
+      matches
+        .filter((m) => m.tier === 'petty_card' || m.tier === 'pos_terminal')
+        .forEach((m) => {
+          const row = bankById.get(Number(m.bankId));
+          const matchedTx = txById.get(Number(m.txId));
+          const route = matchedTx ? txRoute(matchedTx.id, matchedTx.kind) : undefined;
+          if (row && matchedTx && route && route.base !== 'ledger') {
+            touchLocal('bank_txs', row.id);
+            touchLocal('transactions', matchedTx.id);
+            queue(
+              'bank_match',
+              {
+                ...(isTempId(row.id) ? {} : { id: row.id }),
+                school_id: m.schoolId || row.school_id || matchedTx.school_id,
+                date: row.date,
+                amount: row.amount,
+                tracking_code: row.tracking_code || row.reference_number || row.pos_reference_code || matchedTx.tracking_code || '',
+                reference_number: row.reference_number || '',
+                pos_reference_code: row.pos_reference_code || '',
+                source_type: route.base === 'expense' ? 'expense' : 'tuition',
+                source_id: txServerId(matchedTx.id),
+              },
+              { type: 'bank:match', id: matchedTx.id }
+            );
+          }
+        });
+      const needsServerReconcile = matches.some((m) => m.tier === 'bank_fee' || m.tier === 'reference');
+      if (needsServerReconcile) {
+        const alreadyQueued = outboxSnapshot().some(
+          (e) => !e.failed && (e.action === 'bank_reconcile' || e.action === 'bank_upload')
+        );
+        if (!alreadyQueued) {
+          queue('bank_reconcile', opts?.feeSchoolId ? { fee_school_id: opts.feeSchoolId } : {});
+        }
+      }
+    }
+
+    logActivity('تطبیق خودکار تراکنش‌های بانک', `${matches.length} مورد تطبیق داده شد`);
+    return matches.length;
   };
 
   const manualReviewTransaction = (id: number, approve: boolean, note?: string) => {
@@ -3120,6 +3372,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         showExitModal,
         setShowExitModal,
         reconcileBank,
+        applyBulkBankMatches,
         manualReviewTransaction,
         importBankTransactions,
         clearImportedBankTransactions,

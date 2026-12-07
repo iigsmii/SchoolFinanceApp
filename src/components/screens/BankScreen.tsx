@@ -113,6 +113,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     currentUser,
     accentColor,
     reconcileBank,
+    applyBulkBankMatches,
     manualReviewTransaction,
     importBankTransactions,
     clearImportedBankTransactions,
@@ -608,25 +609,9 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
       cards: pettyCashCards,
       account: selectedBankAccount,
     });
-    matches.forEach((m) => {
-      matchedBankIdsOut?.add(m.bankId);
-      const hit = transactions.find((t) => t.id === m.txId);
-      const row = accountRows.find((b) => b.id === m.bankId);
-      updateBankTransaction(m.bankId, {
-        reconciled: true,
-        matched_transaction_id: m.txId,
-        assigned_student_id: hit?.student_id,
-        assigned_student_name: hit?.student_name,
-        assigned_purpose: hit?.student_name
-          ? `شهریه دانش‌آموز: ${hit.student_name}`
-          : hit?.expense_category_name
-            ? `${hit.expense_category_name}${hit.description && hit.description !== hit.expense_category_name ? ` — ${hit.description}` : ''}`
-            : (hit?.description || 'تطبیق خودکار'),
-        school_id: m.schoolId || row?.school_id || 0,
-      });
-      updateTransaction(m.txId, { reconciled: true, bank_transaction_id: m.bankId });
-    });
-    return matches.length;
+    if (!matches.length) return 0;
+    matches.forEach((m) => matchedBankIdsOut?.add(m.bankId));
+    return applyBulkBankMatches(matches, { feeSchoolId: effectiveFeeSchoolId || undefined });
   };
 
   // AUTOMATIC BANK FEE INGESTION DIRECTLY INTO EXPENSES
@@ -662,6 +647,18 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         });
       }
       return { registeredCount: 0, registeredTotal: 0, skippedNoSchool: 0 };
+    }
+
+    if (unregisteredFees.length > 5 && isSenior && effectiveFeeSchoolId > 0) {
+      reconcileBank({ feeSchoolId: effectiveFeeSchoolId });
+      const totalAmt = unregisteredFees.reduce((s, b) => s + Number(b.fee_amount || b.amount || 0), 0);
+      if (!opts?.silent) {
+        setBannerNotice({
+          text: `درخواست ثبت و تطبیق گروهی ${unregisteredFees.length} ردیف کارمزد (${formatRial(totalAmt)} ریال) در یک درخواست به سرور ارسال شد.`,
+          type: 'success',
+        });
+      }
+      return { registeredCount: unregisteredFees.length, registeredTotal: totalAmt, skippedNoSchool: 0 };
     }
 
     let registeredCount = 0;
@@ -956,13 +953,13 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     reader.readAsArrayBuffer(file);
   };
 
-  // Run the automatic matching and automatic fee registration once freshly imported rows are in state.
+  // Run automatic matching on freshly imported rows (server handles bulk fee auto-registration inside bank_upload).
   useEffect(() => {
     if (!pendingAutoMatch) return;
     setPendingAutoMatch(false);
     const matchedIds = new Set<number>();
     const count = runAutoMatch(matchedIds);
-    const feeRes = isSenior
+    const feeRes = isSenior && !effectiveFeeSchoolId
       ? autoRegisterAllBankFees({ silent: true, excludeBankIds: matchedIds })
       : { registeredCount: 0, registeredTotal: 0, skippedNoSchool: 0 };
     if (count > 0 || feeRes.registeredCount > 0) {

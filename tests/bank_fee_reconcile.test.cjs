@@ -122,7 +122,7 @@ try {
     ],
   );
 
-  // Shared account with two DIFFERENT schools both having 7,200 fees must NOT guess arbitrarily
+  // Shared account with two DIFFERENT schools both having 7,200 fees and generic descriptions must NOT guess arbitrarily
   const ambiguousShared = autoMatchBankRows(
     [{ ...feePaya, id: 20, bank_account: '010002' }],
     [tx(11, { school_id: 1 }), tx(12, { school_id: 2 })],
@@ -130,6 +130,54 @@ try {
     { registry, cards: [], account: accShared },
   );
   assert.equal(ambiguousShared.length, 0);
+
+  // Shared account Tier 4 disambiguation by bank description when only one school matches description text
+  const descMatchShared = autoMatchBankRows(
+    [{ ...feePaya, id: 21, bank_account: '010002', description: 'کارمزد وارده پایا-شاپرک' }],
+    [
+      tx(13, { school_id: 1, description: 'کارمزد عادی' }),
+      tx(14, { school_id: 2, description: 'کارمزد و خدمات بانکی خودکار - کارمزد وارده پایا-شاپرک' }),
+    ],
+    [],
+    { registry, cards: [], account: accShared },
+  );
+  assert.deepEqual(
+    descMatchShared.map((m) => [m.bankId, m.txId, m.tier]),
+    [[21, 14, 'bank_fee']],
+  );
+
+  // Tier 0 recovery: reproduces googleSheets.ts attaching matched_transaction_id when reconciled===false & Bank.school_id===0
+  const tier0Shaparak = {
+    id: 22,
+    date: '2026-12-06',
+    school_id: 0,
+    amount: 30000,
+    description: 'کارمزد وارده پایا-شاپرک · (SHAPARAK)',
+    tracking_code: '',
+    bank_account: '010002',
+    direction: 'withdrawal',
+    reconciled: false,
+    matched_transaction_id: 100501,
+  };
+  const tier0Tx = tx(100501, {
+    date: '2026-12-06',
+    school_id: 1,
+    amount: 30000,
+    tracking_code: 'کارمزد بانکی',
+    description: 'کارمزد و خدمات بانکی خودکار - کارمزد وارده پایا-شاپرک · (SHAPARAK)',
+    bank_transaction_id: 22,
+    reconciled: false,
+  });
+  const recovered = autoMatchBankRows(
+    [tier0Shaparak],
+    [tier0Tx],
+    [],
+    { registry, cards: [], account: accShared },
+  );
+  assert.deepEqual(
+    recovered.map((m) => [m.bankId, m.txId, m.tier]),
+    [[22, 100501, 'bank_fee']],
+  );
 } finally {
   fs.rmSync(outDir, { recursive: true, force: true });
 }
@@ -294,5 +342,42 @@ const dupCheck = post({
 assert.equal(dupCheck.success, true);
 assert.equal(dupCheck.duplicate, true);
 assert.equal(store.Expenses.getLastRow() - 1, expCountBefore);
+
+// Regression test: pre-existing fee expense with reconciled=false, school_id='0' on Bank, and explicit bank_transaction_id
+// recovers both Transactions + Expenses + Bank flags on bank_reconcile without creating duplicates
+const preBankId = 99;
+store.Bank.appendRow(rowOf('Bank', {
+  id: preBankId, date: '2026-12-06', school_id: '0', amount: 30000,
+  description: 'کارمزد وارده پایا-شاپرک · (SHAPARAK)', tracking_code: '',
+  bank_account: '010001', created_at: '2026-12-06', matched_transaction_id: '', matched: false, approved: true,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', {
+  bank_id: preBankId, direction: 'withdrawal', fee_amount: 30000,
+}));
+store.Expenses.appendRow(rowOf('Expenses', {
+  id: 50, date: '2026-12-06', school_id: '1', category: 'کارمزد بانک', amount: 30000,
+  description: 'کارمزد و خدمات بانکی خودکار - کارمزد وارده پایا-شاپرک · (SHAPARAK)',
+  tracking_code: 'کارمزد بانکی', created_by: 1, reconciled: false, approved: true,
+  payment_source: 'bank', category_id: '10', bank_transaction_id: preBankId,
+}));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 50, date: '2026-12-06', school_id: '1', kind: 'expense', amount: 30000,
+  description: 'کارمزد و خدمات بانکی خودکار - کارمزد وارده پایا-شاپرک · (SHAPARAK)',
+  tracking_code: 'کارمزد بانکی', created_by: 1, reconciled: false, approved: true,
+  source_id: 50, payment_source: 'bank', bank_transaction_id: '',
+}));
+const expCountBeforePre = store.Expenses.getLastRow() - 1;
+const preRec = post({ action: 'bank_reconcile', token: senior });
+assert.equal(preRec.success, true);
+assert.equal(preRec.fees_registered, 0, 'Must NOT duplicate linked fee expense');
+assert.equal(store.Expenses.getLastRow() - 1, expCountBeforePre);
+const bankAfter = run("rows_('Bank')").find((r) => Number(r.obj.id) === preBankId).obj;
+const txAfter = run("rows_('Transactions')").find((r) => Number(r.obj.id) === 50).obj;
+const expAfter = run("rows_('Expenses')").find((r) => Number(r.obj.id) === 50).obj;
+assert.equal(String(bankAfter.matched), 'true', 'Bank row must be matched');
+assert.equal(String(bankAfter.matched_transaction_id), '50', 'Bank matched_transaction_id must point to Tx 50');
+assert.equal(String(txAfter.reconciled), 'true', 'Transactions row must be reconciled');
+assert.equal(String(txAfter.bank_transaction_id), String(preBankId), 'Transactions bank_transaction_id must be synced');
+assert.equal(String(expAfter.reconciled), 'true', 'Expenses row must be reconciled');
 
 console.log('bank_fee_reconcile.test.cjs: ALL ASSERTIONS PASSED');
