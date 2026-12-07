@@ -222,13 +222,21 @@ export const TransactionsScreen: React.FC = () => {
 
   // Only groups linked to the exact same bank transaction identifier are eligible
   // for bulk cleanup. Similar descriptions/tracking codes remain review-only.
-  const bankIdentifierDuplicateGroups = useMemo(
-    () => duplicateGroups.filter((group) => {
-      const bankId = Number(group[0]?.bank_transaction_id || 0);
-      return bankId > 0 && group.every((tx) => Number(tx.bank_transaction_id || 0) === bankId);
-    }),
-    [duplicateGroups]
-  );
+  const bankIdentifierDuplicateGroups = useMemo(() => {
+    const groups = new Map<string, Transaction[]>();
+    scopedTxs.filter((tx) => tx.kind === 'هزینه').forEach((tx) => {
+      const bankId = Number(tx.bank_transaction_id || 0);
+      const schoolId = Number(tx.school_id || 0);
+      if (bankId <= 0 || schoolId <= 0) return;
+      const key = `${schoolId}|${bankId}`;
+      const group = groups.get(key) || [];
+      group.push(tx);
+      groups.set(key, group);
+    });
+    return Array.from(groups.values())
+      .filter((group) => group.length > 1)
+      .map((group) => group.sort((a, b) => Number(a.id) - Number(b.id)));
+  }, [scopedTxs]);
 
   const duplicateExpenseRows = useMemo(
     () => duplicateGroups.flat().sort((a, b) => String(b.date).localeCompare(String(a.date)) || Number(a.id) - Number(b.id)),
@@ -247,7 +255,7 @@ export const TransactionsScreen: React.FC = () => {
       `تعداد سندهایی که حذف می‌شوند: ${duplicateIds.length.toLocaleString('fa-IR')}`,
       `تعداد سندهای باقی‌مانده: ${keepCount.toLocaleString('fa-IR')}`,
       '',
-      'این عملیات فقط گروه‌های دارای شناسه بانکی یکسان و مبلغ یکسان را شامل می‌شود. موارد مشابه بدون شناسه بانکی حذف نمی‌شوند.',
+      'این عملیات فقط هزینه‌های دارای شناسه بانکی یکسان در یک مدرسه را شامل می‌شود؛ مبلغ یا شرح متفاوت مانع گروه‌بندی نیست. موارد مشابه بدون شناسه بانکی حذف نمی‌شوند.',
       '',
       'آیا ادامه می‌دهید؟',
     ].join('\\n');
