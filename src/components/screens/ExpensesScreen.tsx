@@ -36,6 +36,7 @@ import { ReceiptImageUploader } from '../ReceiptImageUploader';
 import { AttachmentImg } from '../AttachmentImg';
 import { openAttachment } from '../../services/attachments';
 import { postToAppsScript } from '../../services/googleSheets';
+import { takeNavHint } from '../../utils/alerts';
 
 const amountInTomanWords = (rawAmount: string): string => {
   const amount = Number(latinDigits(rawAmount).replace(/[^0-9]/g, ''));
@@ -525,6 +526,15 @@ export const ExpensesScreen: React.FC = () => {
     setFormError('');
     setIsModalOpen(true);
   };
+
+  // Open the complete expense-entry form when navigation comes from the transactions ledger.
+  useEffect(() => {
+    const hint = takeNavHint('expenses');
+    if (!hint?.startsWith('edit-expense:')) return;
+    const id = Number(hint.slice('edit-expense:'.length));
+    const tx = transactions.find((item) => Number(item.id) === id && item.kind === 'هزینه');
+    if (tx) openEditModal(tx);
+  }, []);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
