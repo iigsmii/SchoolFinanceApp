@@ -270,7 +270,7 @@ export function autoMatchBankRows(
   };
 
   const out: AutoMatch[] = [];
-  const open = bankRows.filter((b) => !b.reconciled && Number(b.amount) > 0);
+  const open = bankRows.filter((b) => !b.reconciled && !Number(b.matched_transaction_id || 0) && Number(b.amount) > 0);
 
   const take = (b: BankTransaction, t: Transaction, tier: AutoMatch['tier'], schoolId: number) => {
     used.add(t.id);
