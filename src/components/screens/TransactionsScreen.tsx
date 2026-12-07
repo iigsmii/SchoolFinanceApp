@@ -183,7 +183,7 @@ export const TransactionsScreen: React.FC = () => {
   const duplicateGroups = useMemo(() => {
     const groups = new Map<string, Transaction[]>();
     const normalize = (value: unknown) => String(value ?? '').trim().toLocaleLowerCase('fa-IR')
-      .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[\\s\\u200c]+/g, ' ');
+      .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[\s\u200c]+/g, ' ');
     scopedTxs.forEach((tx) => {
       const amount = Number(tx.amount || 0);
       const date = String(tx.date || '').slice(0, 10);
