@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Lock, User, Eye, EyeOff, ShieldCheck, Loader2, CheckCircle2, WifiOff } from 'lucide-react';
 import { toPersianDigits } from '../../utils/jalali';
@@ -19,10 +19,8 @@ export const LoginScreen: React.FC = () => {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [loginProgress, setLoginProgress] = useState(0);
   const [loginStage, setLoginStage] = useState('');
-  const [showOfflineSwitch, setShowOfflineSwitch] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [isExiting, setIsExiting] = useState(false);
-  const loginAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     try {
@@ -44,15 +42,6 @@ export const LoginScreen: React.FC = () => {
     };
   }, []);
 
-  useEffect(() => {
-    if (!isLoggingIn || !isOnline || isSuccess) {
-      setShowOfflineSwitch(false);
-      return;
-    }
-    const timer = setTimeout(() => setShowOfflineSwitch(true), 2500);
-    return () => clearTimeout(timer);
-  }, [isLoggingIn, isOnline, isSuccess]);
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isLoggingIn) return;
@@ -64,12 +53,9 @@ export const LoginScreen: React.FC = () => {
       return;
     }
 
-    const controller = new AbortController();
-    loginAbortRef.current = controller;
     setIsLoggingIn(true);
-    setShowOfflineSwitch(false);
     setLoginProgress(15);
-    setLoginStage(isOnline ? 'برقراری ارتباط امن با سرور ابری...' : 'بررسی ورود آفلاین روی دستگاه...');
+    setLoginStage('بررسی اطلاعات ورود روی دستگاه...');
 
     try {
       const success = await login(
@@ -78,8 +64,7 @@ export const LoginScreen: React.FC = () => {
         (pct, stage) => {
           setLoginProgress(pct);
           setLoginStage(stage);
-        },
-        { signal: controller.signal }
+        }
       );
 
       if (!success) {
@@ -89,7 +74,6 @@ export const LoginScreen: React.FC = () => {
         setError('نام کاربری یا رمز عبور نامعتبر است یا حساب غیرفعال شده است');
       } else {
         setIsSuccess(true);
-        setShowOfflineSwitch(false);
         setLoginProgress(100);
         setLoginStage('ورود با موفقیت انجام شد! خوش آمدید...');
         playSuccessSound();
@@ -112,22 +96,11 @@ export const LoginScreen: React.FC = () => {
       }
     } catch (err: any) {
       setIsLoggingIn(false);
-      setShowOfflineSwitch(false);
       setLoginProgress(0);
       setLoginStage('');
       setIsConnectionError(['offline', 'timeout', 'network', 'server'].includes(err?.kind));
       setError(err?.message || 'ورود انجام نشد. اینترنت را بررسی کنید و دوباره تلاش کنید.');
-    } finally {
-      if (loginAbortRef.current === controller) {
-        loginAbortRef.current = null;
-      }
     }
-  };
-
-  const handleSwitchToOffline = () => {
-    if (!isLoggingIn || isSuccess) return;
-    setLoginStage('در حال انتقال به ورود آفلاین...');
-    loginAbortRef.current?.abort();
   };
 
   return (
@@ -266,17 +239,6 @@ export const LoginScreen: React.FC = () => {
                     }}
                   />
                 </div>
-
-                {showOfflineSwitch && !isSuccess && (
-                  <button
-                    type="button"
-                    onClick={handleSwitchToOffline}
-                    className="w-full py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors"
-                  >
-                    <WifiOff className="w-3.5 h-3.5" />
-                    <span>اینترنت کند است؟ ورود فوری در حالت آفلاین</span>
-                  </button>
-                )}
               </div>
             )}
 

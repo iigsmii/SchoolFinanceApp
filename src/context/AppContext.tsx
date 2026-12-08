@@ -99,6 +99,7 @@ import {
   setSoundEnabled as persistSoundEnabled,
 } from '../utils/soundEffects';
 import {
+  hasOfflineCredential,
   saveOfflineCredential,
   verifyOfflineCredential,
   removeOfflineCredential,
@@ -670,16 +671,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const [syncProgress, setSyncProgress] = useState<number>(0);
   const [syncStageText, setSyncStageText] = useState<string>('');
   const [syncError, setSyncError] = useState<string | null>(null);
-  const [isOfflineSession, setIsOfflineSession] = useState<boolean>(() => {
-    try {
-      return typeof localStorage !== 'undefined' && (
-        localStorage.getItem('school_finance_offline_session') === '1' ||
-        !localStorage.getItem('school_finance_auth_token')
-      );
-    } catch {
-      return false;
-    }
-  });
+  const [isOfflineSession, setIsOfflineSession] = useState<boolean>(false);
   const [lastSyncTime, setLastSyncTime] = useState<string | null>(() =>
     loadFromStorage('last_sync_time', null)
   );
@@ -2758,6 +2750,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       school_name: assignedNames.join('، ') || undefined,
     };
     setUsers((prev) => [...prev, newUser]);
+    if (password && newUser.username && newUser.active !== false) {
+      void saveOfflineCredential(newUser, password);
+    }
     queue('manager_add', { ...buildManagerPayload({ ...newUser, ...(password ? { password } : {}) }, 'add'), id: undefined }, { type: 'manager', id: newId });
     logActivity('افزودن مدیر جدید', `ثبت مدیر ${m.name} برای ${assignedNames.join('، ') || 'مدرسه'}`, 'manager', newId);
   };
@@ -2765,6 +2760,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const updateManager = (id: number, m: Partial<User>) => {
     // Passwords are sent only to the authenticated server and never persisted in local state.
     const { password, ...safeChanges } = m;
+    let updatedSnapshot: User | null = null;
     setUsers((prev) =>
       prev.map((u) => {
         if (u.id !== id) return u;
@@ -2775,10 +2771,19 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           updated.school_ids = assignedIds;
           updated.school_name = assignedIds.map((schoolId) => schools.find((school) => Number(school.id) === schoolId)?.name).filter(Boolean).join('، ') || undefined;
         }
+        updatedSnapshot = updated;
         return updated;
       })
     );
     const existingManager = users.find((u) => u.id === id);
+    const resolvedManager = updatedSnapshot || (existingManager ? { ...existingManager, ...safeChanges } : null);
+    if (resolvedManager?.username) {
+      if (resolvedManager.active === false) {
+        removeOfflineCredential(resolvedManager.username);
+      } else if (password) {
+        void saveOfflineCredential(resolvedManager, password);
+      }
+    }
     if (existingManager) {
       const payload = buildManagerPayload({ ...existingManager, ...safeChanges, ...(password ? { password } : {}), id }, 'update');
       void (async () => {
@@ -2790,6 +2795,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   };
 
   const deleteManager = (id: number) => {
+    const existingManager = users.find((u) => u.id === id);
+    if (existingManager?.username) removeOfflineCredential(existingManager.username);
     setUsers((prev) => prev.map((u) => u.id === id ? { ...u, active: false } : u));
     void (async () => {
       if (isTempId(id) && await cancelQueued(id, ['manager'], 'manager')) return;
@@ -3297,42 +3304,79 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const cleanUsername = username.trim();
     if (!cleanUsername || !pass) return false;
 
-    const completeOfflineLogin = async (fallbackKind?: string, fallbackError?: string): Promise<boolean> => {
-      onProgress?.(75, 'بررسی اعتبارسنجی آفلاین روی این دستگاه...');
-      const offlineRes = await verifyOfflineCredential(cleanUsername, pass);
-      if (offlineRes.ok) {
-        onProgress?.(92, 'ورود آفلاین تأیید شد؛ در حال آماده‌سازی میز کار...');
-        const authenticatedUser = normalizeAuthenticatedUser(offlineRes.user);
-        setIsOfflineSession(true);
-        try { localStorage.setItem('school_finance_offline_session', '1'); } catch {}
-        onProgress?.(100, 'ورود آفلاین با موفقیت انجام شد! در حال انتقال...');
-        setSyncError(null);
-        setSyncStatus('idle');
-        setCurrentUser(authenticatedUser);
-        setCurrentScreen('dashboard');
-        logActivity('ورود آفلاین به سیستم', `ورود آفلاین کاربر ${authenticatedUser.name}`);
-        return true;
-      }
-      const err: any = new Error(
-        offlineRes.reason === 'missing' && fallbackError
-          ? `${fallbackError} (برای ورود آفلاین، ابتدا یک‌بار با اینترنت وارد این حساب شوید.)`
-          : offlineRes.error
-      );
-      err.kind = offlineRes.reason === 'locked'
-        ? 'locked'
-        : offlineRes.reason === 'credentials'
-        ? 'credentials'
-        : (fallbackKind || 'offline');
-      throw err;
+    const refreshSessionInBackground = (expectedUsername: string, rawPassword: string) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      void (async () => {
+        try {
+          const bgRes = await apiLogin(expectedUsername, rawPassword);
+          if (bgRes.success && bgRes.user) {
+            const freshUser = normalizeAuthenticatedUser(bgRes.user as User);
+            await saveOfflineCredential(freshUser, rawPassword);
+            setIsOfflineSession(false);
+            try { localStorage.removeItem('school_finance_offline_session'); } catch {}
+            setCurrentUserState((prev) => (prev && prev.username === expectedUsername ? freshUser : prev));
+            void syncWithGoogleSheets(spreadsheetId).catch(() => {});
+          } else if (bgRes.kind === 'credentials' || bgRes.kind === 'locked') {
+            // If an admin updated the password or disabled the user on the sheet, revoke local access.
+            if (/غیرفعال|اشتباه/.test(String(bgRes.error || ''))) {
+              removeOfflineCredential(expectedUsername);
+            }
+            try { localStorage.removeItem('school_finance_auth_token'); } catch {}
+            setCurrentUserState((prev) => (prev && prev.username === expectedUsername ? null : prev));
+          }
+        } catch {
+          // Offline or temporary network issue in background: user stays logged in smoothly.
+        }
+      })();
     };
 
     const isDeviceOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (options?.offlineOnly || isDeviceOffline) {
-      onProgress?.(35, isDeviceOffline ? 'دستگاه آفلاین است؛ ورود از طریق حافظه امن...' : 'در حال ورود در حالت آفلاین...');
-      return await completeOfflineLogin('offline');
+    const hasLocal = hasOfflineCredential(cleanUsername);
+
+    // Local-first authentication: verify against the device's cached credential immediately
+    // without blocking on Google Sheets, then silently refresh the session & sync in background.
+    if (hasLocal) {
+      onProgress?.(45, 'بررسی اطلاعات ورود ذخیره‌شده روی دستگاه...');
+      const localRes = await verifyOfflineCredential(cleanUsername, pass);
+      if (localRes.ok) {
+        onProgress?.(92, 'تأیید شد؛ در حال باز کردن میز کار...');
+        const authenticatedUser = normalizeAuthenticatedUser(localRes.user);
+        setIsOfflineSession(false);
+        try { localStorage.removeItem('school_finance_offline_session'); } catch {}
+        setSyncError(null);
+        setSyncStatus('idle');
+        onProgress?.(100, 'ورود با موفقیت انجام شد! در حال انتقال...');
+        setCurrentUser(authenticatedUser);
+        setCurrentScreen('dashboard');
+        logActivity('ورود به سیستم', `ورود کاربر ${authenticatedUser.name}`);
+        refreshSessionInBackground(cleanUsername, pass);
+        return true;
+      }
+
+      if (localRes.reason === 'locked') {
+        const lockedErr: any = new Error(localRes.error);
+        lockedErr.kind = 'locked';
+        throw lockedErr;
+      }
+
+      // If password didn't match the cached copy and internet is off (or offline-only), reject now.
+      if (options?.offlineOnly || isDeviceOffline) {
+        const badErr: any = new Error(localRes.error);
+        badErr.kind = 'credentials';
+        throw badErr;
+      }
+      // Otherwise fall through once to Google Sheets in case the manager's password was changed on the server.
     }
 
-    onProgress?.(15, 'برقراری ارتباط امن با سرور ابری...');
+    if (options?.offlineOnly || isDeviceOffline) {
+      const missingErr: any = new Error(
+        'اطلاعات ورود این حساب هنوز روی این گوشی ذخیره نشده است؛ فقط برای اولین ورود اتصال اینترنت لازم است.'
+      );
+      missingErr.kind = 'offline';
+      throw missingErr;
+    }
+
+    onProgress?.(15, 'برقراری ارتباط امن با سرور ابری برای اولین ورود...');
     let currentPct = 15;
     const progressInterval = setInterval(() => {
       if (currentPct < 82) {
@@ -3341,8 +3385,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         const stageMsg = currentPct < 40
           ? 'برقراری ارتباط امن با سرور ابری...'
           : currentPct < 65
-          ? 'بررسی مجوزهای دسترسی و اعتبارسنجی حساب...'
-          : 'دریافت مشخصات مدیر و اطلاعات واحد آموزشی...';
+          ? 'دریافت و تأیید اطلاعات کاربری از شیت...'
+          : 'ذخیره اطلاعات ورود روی گوشی و آماده‌سازی میز کار...';
         onProgress?.(currentPct, stageMsg);
       }
     }, 240);
@@ -3363,15 +3407,13 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           if (/غیرفعال/.test(String(result.error || ''))) {
             removeOfflineCredential(cleanUsername);
           }
-          const failure: any = new Error(result.error || 'نام کاربری یا رمز عبور اشتباه است.');
-          failure.kind = result.kind;
-          throw failure;
         }
-        // Network/timeout/server/offline/user-aborted: seamlessly fall back to local cryptographic verification.
-        return await completeOfflineLogin(result.kind || 'network', result.aborted ? undefined : result.error);
+        const failure: any = new Error(result.error || 'نام کاربری یا رمز عبور اشتباه است.');
+        failure.kind = result.kind || 'server';
+        throw failure;
       }
 
-      onProgress?.(90, 'ذخیره دسترسی آفلاین و آماده‌سازی میز کار...');
+      onProgress?.(90, 'ذخیره اطلاعات ورود روی دستگاه و آماده‌سازی میز کار...');
       const authenticatedUser = normalizeAuthenticatedUser(result.user as User);
       await saveOfflineCredential(authenticatedUser, pass);
       setIsOfflineSession(false);

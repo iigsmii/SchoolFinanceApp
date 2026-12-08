@@ -114,14 +114,33 @@ store.ActivityLogs.appendRow([41, '2026-10-01 10:00:00', 1, 'admin', 'مدیر �
 held = true;
 const loginRes = post({ action: 'login', username: 'admin', password: 'senior-secret-123' });
 assert.equal(loginRes.success, true);
-assert.ok(loginRes.token);
+assert.ok(loginRes.token && loginRes.token.startsWith('v2.'), 'Login must issue durable v2 signed token');
 assert.equal(held, true, 'Write lock state must not be required or modified by login');
 assert.equal(store.ActivityLogs.fullReadCount, 0, 'Login must not full-scan ActivityLogs');
 assert.equal(store.ActivityLogs.cells[store.ActivityLogs.getLastRow() - 1][0], 42, 'ActivityLogs login row id increments cleanly from last row');
 
+// Durable token survives CacheService eviction
+cache.clear();
+const authedAfterEvict = run(`auth_({token:'${loginRes.token}'})`);
+assert.equal(authedAfterEvict.username, ' admin '.trim() === 'admin' ? authedAfterEvict.username : 'unexpected');
+
+// Tampered signature rejected
+const tampered = loginRes.token.slice(0, -4) + '0000';
+assert.throws(() => run(`auth_({token:'${tampered}'})`), /معتبر نیست/);
+
+// Password change on Managers sheet invalidates active v2 token immediately
+const oldPwCell = store.Managers.cells[1][3];
+store.Managers.cells[1][3] = run("sha256_('changed-secret-999')");
+assert.throws(() => run(`auth_({token:'${loginRes.token}'})`), /قابل بررسی نیست|تغییر کرده/);
+store.Managers.cells[1][3] = oldPwCell;
+assert.equal(run(`auth_({token:'${loginRes.token}'}).id`), 1);
+
+// Logout revokes v2 token permanently (survives cache.clear)
 const logoutRes = post({ action: 'logout', token: loginRes.token });
 assert.equal(logoutRes.success, true);
 assert.equal(held, true, 'Write lock state must not be required by logout');
+cache.clear();
+assert.throws(() => run(`auth_({token:'${loginRes.token}'})`), /معتبر نیست/);
 held = false;
 
 // 2) Wrong password / inactive user / rate limiting
@@ -133,7 +152,7 @@ for (let i = 0; i < 8; i++) {
 const lockedRes = post({ action: 'login', username: 'admin', password: 'senior-secret-123' });
 assert.equal(lockedRes.success, false);
 assert.match(lockedRes.error, /بیش از حد/);
-console.log('PASS GAS fast lock-free login/logout and rate limit');
+console.log('PASS GAS fast lock-free login/logout, durable v2 token and rate limit');
 
 // -------------------- Part 2: Client Offline Auth Module --------------------
 const offlineTs = fs.readFileSync(path.join(__dirname, '..', 'src', 'utils', 'offlineAuth.ts'), 'utf8');

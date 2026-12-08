@@ -360,6 +360,71 @@ function appendAuthActivity_(user, actionName, description) {
   } catch (_) {}
 }
 
+const SESSION_TTL_MS_ = 30 * 24 * 3600 * 1000;
+
+function sessionSecret_() {
+  const props = PropertiesService.getScriptProperties();
+  let s = props.getProperty('SESSION_HMAC_SECRET_V1');
+  if (!s) {
+    s = sha256_(Utilities.getUuid() + ':' + Utilities.getUuid() + ':' + Date.now());
+    props.setProperty('SESSION_HMAC_SECRET_V1', s);
+  }
+  return s;
+}
+
+function signToken_(payload) {
+  const ascii = encodeURIComponent(JSON.stringify(payload));
+  const body = Utilities.base64Encode(ascii).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  const secret = sessionSecret_();
+  const sig = sha256_(secret + '\n' + sha256_(secret + ':' + body));
+  return 'v2.' + body + '.' + sig;
+}
+
+function verifyTokenSig_(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3 || parts[0] !== 'v2' || !parts[1] || !parts[2]) return null;
+  const secret = sessionSecret_();
+  const expected = sha256_(secret + '\n' + sha256_(secret + ':' + parts[1]));
+  if (parts[2].length !== expected.length) return null;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ parts[2].charCodeAt(i);
+  if (diff !== 0) return null;
+  let std = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+  while (std.length % 4) std += '=';
+  const bytes = Utilities.base64Decode(std);
+  const ascii = bytes.map(function(b) { return String.fromCharCode(b & 0xff); }).join('');
+  return JSON.parse(decodeURIComponent(ascii));
+}
+
+function isTokenRevoked_(jti) {
+  if (!jti) return false;
+  if (CacheService.getScriptCache().get('rev_' + jti)) return true;
+  try {
+    const raw = PropertiesService.getScriptProperties().getProperty('REVOKED_TOKENS_V1');
+    if (!raw) return false;
+    const list = JSON.parse(raw);
+    return Array.isArray(list) && list.some(function(x) { return x && x.jti === jti; });
+  } catch (_) {
+    return false;
+  }
+}
+
+function revokeToken_(jti, exp) {
+  if (!jti) return;
+  CacheService.getScriptCache().put('rev_' + jti, '1', 21600);
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const raw = props.getProperty('REVOKED_TOKENS_V1');
+    const now = Date.now();
+    let list = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(list)) list = [];
+    list = list.filter(function(x) { return x && x.exp > now && x.jti !== jti; });
+    list.push({ jti: jti, exp: Number(exp || now + SESSION_TTL_MS_) });
+    if (list.length > 100) list = list.slice(list.length - 100);
+    props.setProperty('REVOKED_TOKENS_V1', JSON.stringify(list));
+  } catch (_) {}
+}
+
 function login_(b) {
   const username = String(b.username || '').trim();
   const password = String(b.password || '');
@@ -391,10 +456,18 @@ function login_(b) {
         return {success:false,error:'نام کاربری یا رمز عبور اشتباه است.'};
       }
       loginCache.remove(attemptKey);
-      const token = Utilities.getUuid()+'-'+Utilities.getUuid();
+      const pwFingerprint = sha256_(String(r.password || ''));
+      const exp = Date.now() + SESSION_TTL_MS_;
+      const jti = Utilities.getUuid();
+      const token = signToken_({
+        id: r.id,
+        jti: jti,
+        exp: exp,
+        pwf: pwFingerprint
+      });
       CacheService.getScriptCache().put('sess_'+token, JSON.stringify({
         id:r.id,name:r.name,username:r.username,school_id:r.school_id,role:(String(r.role)==='senior'?'admin':r.role),
-        expires_at:Date.now()+CFG.SESSION_HOURS*3600000,password_fingerprint:sha256_(String(r.password))
+        expires_at:exp,password_fingerprint:pwFingerprint
       }), CFG.SESSION_HOURS*3600);
       const user={id:r.id,name:r.name,username:r.username,school_id:r.school_id,role:(String(r.role)==='senior'?'admin':r.role)};
       appendAuthActivity_(user, 'login', 'ورود به سامانه');
@@ -407,7 +480,14 @@ function login_(b) {
 
 function logout_(b) {
   let u=null; try {u=auth_(b);} catch(_) {}
-  if (b.token) CacheService.getScriptCache().remove('sess_'+String(b.token));
+  if (b.token) {
+    const tok = String(b.token);
+    CacheService.getScriptCache().remove('sess_' + tok);
+    try {
+      const parsed = verifyTokenSig_(tok);
+      if (parsed && parsed.jti) revokeToken_(parsed.jti, parsed.exp);
+    } catch (_) {}
+  }
   if(u) appendAuthActivity_(u, 'logout', 'خروج از سامانه');
   return {success:true};
 }
@@ -423,12 +503,33 @@ function auth_(b, roles) {
     if(roles && roles.length && roles.indexOf(cachedUser.role)<0) throw new Error('شما مجوز انجام این عملیات را ندارید.');
     return cachedUser;
   }
-  const raw = CacheService.getScriptCache().get('sess_' + token);
-  if (!raw) {
-    throw new Error('نشست ورود معتبر نیست یا منقضی شده است؛ دوباره وارد سامانه شوید.');
+  let u = null;
+  if (token.indexOf('v2.') === 0) {
+    try {
+      const signed = verifyTokenSig_(token);
+      if (!signed || !signed.id) throw new Error('نشست ورود معتبر نیست.');
+      if (signed.exp && Number(signed.exp) <= Date.now()) throw new Error('نشست ورود منقضی شده است.');
+      if (isTokenRevoked_(signed.jti)) throw new Error('نشست ورود لغو شده است.');
+      u = {
+        id: signed.id,
+        expires_at: signed.exp,
+        password_fingerprint: signed.pwf
+      };
+    } catch (_) {
+      throw new Error('نشست ورود معتبر نیست یا منقضی شده است؛ دوباره وارد سامانه شوید.');
+    }
+  } else {
+    const raw = CacheService.getScriptCache().get('sess_' + token);
+    if (!raw) {
+      throw new Error('نشست ورود معتبر نیست یا منقضی شده است؛ دوباره وارد سامانه شوید.');
+    }
+    try {
+      u = JSON.parse(raw);
+    } catch (_) {
+      throw new Error('نشست ورود قابل بررسی نیست؛ دوباره وارد سامانه شوید.');
+    }
   }
   try {
-    const u = JSON.parse(raw);
     if (u.expires_at && Number(u.expires_at) <= Date.now()) throw new Error('نشست ورود منقضی شده است.');
     const current = findRow_('Managers', u.id);
     if (!current || String(current.obj.active).toLowerCase() === 'false') {

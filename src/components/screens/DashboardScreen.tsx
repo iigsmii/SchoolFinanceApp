@@ -37,7 +37,6 @@ import {
   X,
   ArrowUpDown,
   TrendingUp,
-  WifiOff,
   Lock,
   Loader2,
 } from 'lucide-react';
@@ -481,34 +480,6 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
         </div>
       )}
 
-      {isOfflineSession && (
-        <section className="rounded-3xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-2.5 shadow-xs" dir="rtl">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-              <WifiOff className="w-4 h-4" />
-            </span>
-            <div className="min-w-0">
-              <div className="text-xs font-black text-amber-950">حالت کار آفلاین فعال است</div>
-              <p className="text-[11px] text-amber-800 leading-5">
-                ثبت‌ها در حافظه گوشی نگهداری می‌شوند. پس از اتصال اینترنت، برای ارسال به سرور ورود آنلاین را تأیید کنید.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setReauthError('');
-              setReauthPassword('');
-              setReauthOpen(true);
-            }}
-            className="rounded-xl bg-[#62205f] hover:opacity-95 px-3.5 py-2 text-[11px] font-bold text-white shadow-2xs active:scale-95 transition-all shrink-0"
-            style={{ backgroundColor: accentColor }}
-          >
-            تأیید و اتصال آنلاین
-          </button>
-        </section>
-      )}
-
       {(syncError || failedSyncItems.length > 0 || pendingSyncCount > 0) && (
         <section
           className={`rounded-3xl border p-4 space-y-3 shadow-xs ${failedSyncItems.length > 0 || syncError ? 'border-rose-200 bg-gradient-to-br from-rose-50 to-white' : 'border-amber-200 bg-amber-50/60'}`}
@@ -533,10 +504,26 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           </div>
 
           {syncError && (
-            <button type="button" onClick={() => setCurrentScreen('settings')} className="w-full text-right rounded-2xl border border-rose-200 bg-white p-3 text-[11px] text-rose-800 font-semibold">
-              {syncError}
-              <span className="block mt-1 text-[10px] font-black underline decoration-dotted">بررسی در تنظیمات ←</span>
-            </button>
+            <div className="rounded-2xl border border-rose-200 bg-white p-3 space-y-2.5">
+              <button type="button" onClick={() => setCurrentScreen('settings')} className="w-full text-right text-[11px] text-rose-800 font-semibold">
+                {syncError}
+                <span className="block mt-1 text-[10px] font-black underline decoration-dotted">بررسی در تنظیمات ←</span>
+              </button>
+              {isOfflineSession && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReauthError('');
+                    setReauthPassword('');
+                    setReauthOpen(true);
+                  }}
+                  className="rounded-xl px-3.5 py-2 text-[11px] font-bold text-white shadow-2xs active:scale-95 transition-all"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  تأیید و اتصال آنلاین
+                </button>
+              )}
+            </div>
           )}
 
           {pendingSyncCount > 0 && failedSyncItems.length === 0 && !syncError && (
