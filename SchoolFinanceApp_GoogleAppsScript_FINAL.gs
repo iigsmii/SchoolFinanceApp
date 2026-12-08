@@ -203,6 +203,8 @@ function doPost(e) {
     const actionAliases = {'students/import':'students_import','api/students/import':'students_import','student_import':'students_import','api/student/import':'students_import','expense_categories':'categories','expense-categories':'categories','api/expense-categories':'categories','api/expense_categories':'categories','api/finance-transaction':'finance_transaction'};
     action = actionAliases[action] || action;
 
+    if (action === 'login') return json_(login_(body));
+    if (action === 'logout') return json_(logout_(body));
     if (action === 'sync' || action === 'all') return json_(syncPayload_(body));
 
     // POST carries tokens in its body, but read-only actions do not need a write lock.
@@ -233,8 +235,6 @@ function doPost(e) {
     }
     let result;
     switch(action) {
-      case 'login': result=login_(body); break;
-      case 'logout': result=logout_(body); break;
       case 'schools': result=schools_(body); break;
       case 'school_add': result=schoolAdd_(body); break;
       case 'school_update': result=schoolUpdate_(body); break;
@@ -333,6 +333,33 @@ function doPost(e) {
 
 /* ---------- AUTH ---------- */
 
+function appendAuthActivity_(user, actionName, description) {
+  try {
+    const sh = sheetRaw_('ActivityLogs');
+    if (!sh) return;
+    const lastRow = sh.getLastRow();
+    let nextId = 1;
+    if (lastRow >= 2) {
+      const lastVal = Number(sh.getRange(lastRow, 1).getValues()[0][0]);
+      nextId = (isFinite(lastVal) && lastVal > 0) ? lastVal + 1 : lastRow;
+    }
+    sh.appendRow([
+      nextId,
+      now_(),
+      user.id,
+      user.username || '',
+      user.name || '',
+      user.role || '',
+      user.school_id || '',
+      actionName,
+      'system',
+      '',
+      description,
+      ''
+    ]);
+  } catch (_) {}
+}
+
 function login_(b) {
   const username = String(b.username || '').trim();
   const password = String(b.password || '');
@@ -341,10 +368,22 @@ function login_(b) {
   const attempts=Number(loginCache.get(attemptKey)||0);
   if(attempts>=8)return {success:false,error:'تلاش‌های ورود بیش از حد مجاز است؛ ۱۵ دقیقه بعد دوباره تلاش کنید.'};
 
+  const mgrSh = sheetRaw_('Managers');
+  if (!mgrSh || mgrSh.getLastRow() < 2) {
+    const bootLock = LockService.getScriptLock();
+    bootLock.waitLock(15000);
+    try {
+      ensureStructure_();
+      ensureCoreData_();
+    } finally {
+      bootLock.releaseLock();
+    }
+  }
+
   const rows = rows_('Managers');
   for (let i=0;i<rows.length;i++) {
     const r=rows[i].obj;
-    if (String(r.username)===username && String(r.active)!=='false') {
+    if (String(r.username || '').trim()===username && String(r.active).toLowerCase()!=='false') {
       const storedPassword=String(r.password||'');
       const passwordMatches = storedPassword === sha256_(password) || storedPassword === password;
       if (!passwordMatches) {
@@ -358,7 +397,7 @@ function login_(b) {
         expires_at:Date.now()+CFG.SESSION_HOURS*3600000,password_fingerprint:sha256_(String(r.password))
       }), CFG.SESSION_HOURS*3600);
       const user={id:r.id,name:r.name,username:r.username,school_id:r.school_id,role:(String(r.role)==='senior'?'admin':r.role)};
-      try { sheet_('ActivityLogs').appendRow([nextId_('ActivityLogs'),now_(),user.id,user.username,user.name,user.role,user.school_id,'login','system','','ورود به سامانه','']); } catch(_) {}
+      appendAuthActivity_(user, 'login', 'ورود به سامانه');
       return {success:true,token:token,user:user};
     }
   }
@@ -369,7 +408,7 @@ function login_(b) {
 function logout_(b) {
   let u=null; try {u=auth_(b);} catch(_) {}
   if (b.token) CacheService.getScriptCache().remove('sess_'+String(b.token));
-  if(u) try { sheet_('ActivityLogs').appendRow([nextId_('ActivityLogs'),now_(),u.id,u.username||'',u.name||'',u.role||'',u.school_id||'','logout','system','','خروج از سامانه','']); } catch(_) {}
+  if(u) appendAuthActivity_(u, 'logout', 'خروج از سامانه');
   return {success:true};
 }
 

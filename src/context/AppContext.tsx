@@ -98,6 +98,11 @@ import {
   isSoundEnabled,
   setSoundEnabled as persistSoundEnabled,
 } from '../utils/soundEffects';
+import {
+  saveOfflineCredential,
+  verifyOfflineCredential,
+  removeOfflineCredential,
+} from '../utils/offlineAuth';
 
 interface AppContextType {
   // Official Signature
@@ -316,7 +321,14 @@ interface AppContextType {
   };
 
   // Auth
-  login: (username: string, pass?: string, onProgress?: (percent: number, stage: string) => void) => Promise<boolean>;
+  isOfflineSession: boolean;
+  login: (
+    username: string,
+    pass?: string,
+    onProgress?: (percent: number, stage: string) => void,
+    options?: { offlineOnly?: boolean; signal?: AbortSignal }
+  ) => Promise<boolean>;
+  reauthenticateOnline: (password: string) => Promise<{ success: boolean; error?: string; kind?: string }>;
   logout: () => void;
 }
 
@@ -658,6 +670,16 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const [syncProgress, setSyncProgress] = useState<number>(0);
   const [syncStageText, setSyncStageText] = useState<string>('');
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [isOfflineSession, setIsOfflineSession] = useState<boolean>(() => {
+    try {
+      return typeof localStorage !== 'undefined' && (
+        localStorage.getItem('school_finance_offline_session') === '1' ||
+        !localStorage.getItem('school_finance_auth_token')
+      );
+    } catch {
+      return false;
+    }
+  });
   const [lastSyncTime, setLastSyncTime] = useState<string | null>(() =>
     loadFromStorage('last_sync_time', null)
   );
@@ -1276,6 +1298,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
    * نکرده باشد فقط صف ارسال خالی می‌شود و جدول‌ها دوباره دانلود نمی‌شوند. دکمه‌های دستی همیشه کامل همگام می‌کنند.
    */
   const syncIfChanged = async (): Promise<boolean> => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+    if (typeof localStorage !== 'undefined' && !localStorage.getItem('school_finance_auth_token')) return false;
     const stale = Date.now() - lastFullSyncAt.current > 10 * 60 * 1000;
     if (!stale && lastStamp.current) {
       const stamp = await fetchSyncStamp(DEFAULT_WEBAPP_URL);
@@ -1311,6 +1335,22 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const runSync = async (targetSheetId?: string, pull: boolean = true, onHeartbeat?: () => void): Promise<boolean> => {
     await bigReady;
     const sId = extractSpreadsheetId(targetSheetId || spreadsheetId || DEFAULT_SPREADSHEET_ID);
+    const hasAuthToken = typeof localStorage !== 'undefined' && !!localStorage.getItem('school_finance_auth_token');
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setSyncProgress(0);
+      setSyncStageText('');
+      setSyncStatus('error');
+      setSyncError(NET_MESSAGES.offline);
+      return false;
+    }
+    if (!hasAuthToken) {
+      setIsOfflineSession(true);
+      setSyncProgress(0);
+      setSyncStageText('');
+      setSyncStatus('error');
+      setSyncError('این جلسه به صورت آفلاین باز شده است؛ برای همگام‌سازی ابری، تأیید رمز ورود آنلاین را بزنید.');
+      return false;
+    }
     setSyncStatus('syncing');
     setSyncError(null);
     setSyncProgress(20);
@@ -1351,6 +1391,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       setSyncProgress(0);
       setSyncStageText('');
       if (drain?.authExpired) {
+        setIsOfflineSession(true);
         setSyncStatus('error');
         setSyncError(authMessage);
         return false;
@@ -1371,7 +1412,10 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
     // What went wrong, if anything — used for a precise message at the end.
     let failure: { kind: NetErrorKind | 'auth'; message: string } | null = null;
-    if (drain?.authExpired) failure = { kind: 'auth', message: authMessage };
+    if (drain?.authExpired) {
+      setIsOfflineSession(true);
+      failure = { kind: 'auth', message: authMessage };
+    }
 
     // 2) Google Apps Script Web App (authoritative backend)
     try {
@@ -1441,6 +1485,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         return true;
       }
       if (gasResult && gasResult.success !== true) {
+        if (gasResult.errorKind === 'auth') setIsOfflineSession(true);
         // Preserve the detailed error returned by the sync service even when an older
         // backend/client path omits errorKind. Never replace it with the generic message.
         failure = {
@@ -3223,61 +3268,114 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     })();
   };
 
+  const normalizeAuthenticatedUser = (backendUser: User): User => {
+    // Managers may be assigned multiple school IDs in Sheets (e.g. "5,6").
+    const assignedSchoolIds = String((backendUser as any).school_id || '')
+      .split(/[;,،；]/).map((value) => Number(value.trim())).filter((value) => Number.isFinite(value) && value > 0);
+    const primarySchoolId = assignedSchoolIds[0] || Number(backendUser.school_id || 0) || undefined;
+    const matchedSchool = schools.find((school) => String(school.id) === String(primarySchoolId));
+    const authenticatedRole = backendUser.role === 'admin' ? 'senior' : backendUser.role;
+    const isSeniorAccount = authenticatedRole === 'senior';
+    return {
+      ...backendUser,
+      school_id: primarySchoolId,
+      school_ids: assignedSchoolIds,
+      active: true,
+      role: authenticatedRole,
+      // A senior manager represents the whole organization, not the first/default school.
+      // Ignore any stale school_name accidentally stored on the senior account in Sheets.
+      school_name: isSeniorAccount ? undefined : (backendUser.school_name || matchedSchool?.name),
+    };
+  };
+
   const login = async (
     username: string,
     pass?: string,
-    onProgress?: (percent: number, stage: string) => void
+    onProgress?: (percent: number, stage: string) => void,
+    options?: { offlineOnly?: boolean; signal?: AbortSignal }
   ): Promise<boolean> => {
-    if (!username.trim() || !pass) return false;
-    onProgress?.(15, 'بررسی و اعتبارسنجی ورودی...');
+    const cleanUsername = username.trim();
+    if (!cleanUsername || !pass) return false;
 
+    const completeOfflineLogin = async (fallbackKind?: string, fallbackError?: string): Promise<boolean> => {
+      onProgress?.(75, 'بررسی اعتبارسنجی آفلاین روی این دستگاه...');
+      const offlineRes = await verifyOfflineCredential(cleanUsername, pass);
+      if (offlineRes.ok) {
+        onProgress?.(92, 'ورود آفلاین تأیید شد؛ در حال آماده‌سازی میز کار...');
+        const authenticatedUser = normalizeAuthenticatedUser(offlineRes.user);
+        setIsOfflineSession(true);
+        try { localStorage.setItem('school_finance_offline_session', '1'); } catch {}
+        onProgress?.(100, 'ورود آفلاین با موفقیت انجام شد! در حال انتقال...');
+        setSyncError(null);
+        setSyncStatus('idle');
+        setCurrentUser(authenticatedUser);
+        setCurrentScreen('dashboard');
+        logActivity('ورود آفلاین به سیستم', `ورود آفلاین کاربر ${authenticatedUser.name}`);
+        return true;
+      }
+      const err: any = new Error(
+        offlineRes.reason === 'missing' && fallbackError
+          ? `${fallbackError} (برای ورود آفلاین، ابتدا یک‌بار با اینترنت وارد این حساب شوید.)`
+          : offlineRes.error
+      );
+      err.kind = offlineRes.reason === 'locked'
+        ? 'locked'
+        : offlineRes.reason === 'credentials'
+        ? 'credentials'
+        : (fallbackKind || 'offline');
+      throw err;
+    };
+
+    const isDeviceOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (options?.offlineOnly || isDeviceOffline) {
+      onProgress?.(35, isDeviceOffline ? 'دستگاه آفلاین است؛ ورود از طریق حافظه امن...' : 'در حال ورود در حالت آفلاین...');
+      return await completeOfflineLogin('offline');
+    }
+
+    onProgress?.(15, 'برقراری ارتباط امن با سرور ابری...');
     let currentPct = 15;
     const progressInterval = setInterval(() => {
-      if (currentPct < 85) {
-        currentPct += Math.floor(Math.random() * 8) + 4;
-        if (currentPct > 85) currentPct = 85;
+      if (currentPct < 82) {
+        currentPct += Math.floor(Math.random() * 6) + 3;
+        if (currentPct > 82) currentPct = 82;
         const stageMsg = currentPct < 40
           ? 'برقراری ارتباط امن با سرور ابری...'
-          : currentPct < 70
+          : currentPct < 65
           ? 'بررسی مجوزهای دسترسی و اعتبارسنجی حساب...'
           : 'دریافت مشخصات مدیر و اطلاعات واحد آموزشی...';
         onProgress?.(currentPct, stageMsg);
       }
-    }, 180);
+    }, 240);
 
     try {
-      const result = await apiLogin(username.trim(), pass);
+      const result = await apiLogin(cleanUsername, pass, {
+        signal: options?.signal,
+        onAttempt: (attempt, total) => {
+          if (attempt > 1) {
+            onProgress?.(35 + attempt * 12, `تلاش مجدد خودکار اتصال به سرور (${attempt} از ${total})...`);
+          }
+        },
+      });
       clearInterval(progressInterval);
 
       if (!result.success || !result.user) {
-        // Report the real reason. Only a definite answer from the server means "wrong password";
-        // a dead/slow connection or a bad server reply must never look like a credentials error.
-        // (The old offline fallback accepted ANY password for a known username and was removed.)
-        console.warn('Login failed:', result.kind, result.error);
-        const failure: any = new Error(result.error || 'ورود انجام نشد. دوباره تلاش کنید.');
-        failure.kind = result.kind || 'server';
-        throw failure;
+        if (result.kind === 'credentials' || result.kind === 'locked') {
+          if (/غیرفعال/.test(String(result.error || ''))) {
+            removeOfflineCredential(cleanUsername);
+          }
+          const failure: any = new Error(result.error || 'نام کاربری یا رمز عبور اشتباه است.');
+          failure.kind = result.kind;
+          throw failure;
+        }
+        // Network/timeout/server/offline/user-aborted: seamlessly fall back to local cryptographic verification.
+        return await completeOfflineLogin(result.kind || 'network', result.aborted ? undefined : result.error);
       }
 
-      onProgress?.(90, 'تکمیل مجوزهای کاربری و آماده‌سازی میز کار...');
-      const backendUser = result.user as User;
-      // Managers may be assigned multiple school IDs in Sheets (e.g. "5,6").
-      const assignedSchoolIds = String((backendUser as any).school_id || '')
-        .split(/[;,،；]/).map((value) => Number(value.trim())).filter((value) => Number.isFinite(value) && value > 0);
-      const primarySchoolId = assignedSchoolIds[0] || Number(backendUser.school_id || 0) || undefined;
-      const matchedSchool = schools.find((school) => String(school.id) === String(primarySchoolId));
-      const authenticatedRole = backendUser.role === 'admin' ? 'senior' : backendUser.role;
-      const isSeniorAccount = authenticatedRole === 'senior';
-      const authenticatedUser: User = {
-        ...backendUser,
-        school_id: primarySchoolId,
-        school_ids: assignedSchoolIds,
-        active: true,
-        role: authenticatedRole,
-        // A senior manager represents the whole organization, not the first/default school.
-        // Ignore any stale school_name accidentally stored on the senior account in Sheets.
-        school_name: isSeniorAccount ? undefined : (backendUser.school_name || matchedSchool?.name),
-      };
+      onProgress?.(90, 'ذخیره دسترسی آفلاین و آماده‌سازی میز کار...');
+      const authenticatedUser = normalizeAuthenticatedUser(result.user as User);
+      await saveOfflineCredential(authenticatedUser, pass);
+      setIsOfflineSession(false);
+      try { localStorage.removeItem('school_finance_offline_session'); } catch {}
 
       onProgress?.(100, 'ورود با موفقیت انجام شد! در حال انتقال...');
       setCurrentUser(authenticatedUser);
@@ -3292,9 +3390,35 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     }
   };
 
+  const reauthenticateOnline = async (password: string): Promise<{ success: boolean; error?: string; kind?: string }> => {
+    const cleanUsername = String(currentUser?.username || '').trim();
+    if (!cleanUsername || !password) {
+      return { success: false, kind: 'credentials', error: 'رمز عبور را وارد کنید.' };
+    }
+    const result = await apiLogin(cleanUsername, password);
+    if (!result.success || !result.user) {
+      if (result.kind === 'credentials' && /غیرفعال/.test(String(result.error || ''))) {
+        removeOfflineCredential(cleanUsername);
+      }
+      return { success: false, kind: result.kind, error: result.error || 'تأیید ورود آنلاین انجام نشد.' };
+    }
+    const authenticatedUser = normalizeAuthenticatedUser(result.user as User);
+    await saveOfflineCredential(authenticatedUser, password);
+    setCurrentUser(authenticatedUser);
+    setIsOfflineSession(false);
+    try { localStorage.removeItem('school_finance_offline_session'); } catch {}
+    setSyncError(null);
+    void syncWithGoogleSheets(spreadsheetId).catch((err) => console.warn('Re-auth sync failed:', err));
+    return { success: true };
+  };
+
   const logout = () => {
     void disableBackgroundAlerts(DEFAULT_WEBAPP_URL);
-    try { localStorage.removeItem('school_finance_auth_token'); } catch {}
+    try {
+      localStorage.removeItem('school_finance_auth_token');
+      localStorage.removeItem('school_finance_offline_session');
+    } catch {}
+    setIsOfflineSession(false);
     saveToStorage('current_user', null);
     setCurrentUser(null);
     setCurrentScreen('dashboard');
@@ -3429,7 +3553,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         addPayrollPayment,
         deletePayrollPayment,
         calculateStaffPayroll,
+        isOfflineSession,
         login,
+        reauthenticateOnline,
         logout,
       }}
     >

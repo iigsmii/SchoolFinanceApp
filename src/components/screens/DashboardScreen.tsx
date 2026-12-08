@@ -37,6 +37,9 @@ import {
   X,
   ArrowUpDown,
   TrendingUp,
+  WifiOff,
+  Lock,
+  Loader2,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -79,9 +82,16 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     connectWithGoogle,
     loadOfflineExcel,
     feedbacks,
+    isOfflineSession,
+    reauthenticateOnline,
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
+
+  const [reauthOpen, setReauthOpen] = useState(false);
+  const [reauthPassword, setReauthPassword] = useState('');
+  const [reauthBusy, setReauthBusy] = useState(false);
+  const [reauthError, setReauthError] = useState('');
 
   const [openFailedKey, setOpenFailedKey] = useState<string | null>(null);
   const openFailed = openFailedKey ? failedSyncItems.find((i) => i.key === openFailedKey) : undefined;
@@ -471,6 +481,34 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
         </div>
       )}
 
+      {isOfflineSession && (
+        <section className="rounded-3xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-2.5 shadow-xs" dir="rtl">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <WifiOff className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-black text-amber-950">حالت کار آفلاین فعال است</div>
+              <p className="text-[11px] text-amber-800 leading-5">
+                ثبت‌ها در حافظه گوشی نگهداری می‌شوند. پس از اتصال اینترنت، برای ارسال به سرور ورود آنلاین را تأیید کنید.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setReauthError('');
+              setReauthPassword('');
+              setReauthOpen(true);
+            }}
+            className="rounded-xl bg-[#62205f] hover:opacity-95 px-3.5 py-2 text-[11px] font-bold text-white shadow-2xs active:scale-95 transition-all shrink-0"
+            style={{ backgroundColor: accentColor }}
+          >
+            تأیید و اتصال آنلاین
+          </button>
+        </section>
+      )}
+
       {(syncError || failedSyncItems.length > 0 || pendingSyncCount > 0) && (
         <section
           className={`rounded-3xl border p-4 space-y-3 shadow-xs ${failedSyncItems.length > 0 || syncError ? 'border-rose-200 bg-gradient-to-br from-rose-50 to-white' : 'border-amber-200 bg-amber-50/60'}`}
@@ -528,6 +566,83 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
         </section>
       )}
       {openFailed && <FailedSyncDialog item={openFailed} onClose={() => setOpenFailedKey(null)} />}
+      {reauthOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4" onClick={() => !reauthBusy && setReauthOpen(false)}>
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl border border-[#e5dde8] space-y-4" onClick={(e) => e.stopPropagation()} dir="rtl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="w-9 h-9 rounded-xl bg-purple-50 text-[#62205f] flex items-center justify-center">
+                  <Lock className="w-4 h-4" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-black text-[#341648]">اتصال و همگام‌سازی آنلاین</h3>
+                  <p className="text-[11px] text-gray-500">حساب: {currentUser?.name}</p>
+                </div>
+              </div>
+              <button type="button" onClick={() => !reauthBusy && setReauthOpen(false)} className="text-gray-400 hover:text-gray-600 p-1">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {reauthError && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                {reauthError}
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (reauthBusy || !reauthPassword) return;
+                setReauthBusy(true);
+                setReauthError('');
+                const res = await reauthenticateOnline(reauthPassword);
+                setReauthBusy(false);
+                if (res.success) {
+                  setReauthOpen(false);
+                  setReauthPassword('');
+                } else {
+                  setReauthError(res.error || 'تأیید ورود آنلاین انجام نشد.');
+                }
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-xs font-bold text-[#341648] mb-1">رمز عبور خود را وارد کنید</label>
+                <input
+                  type="password"
+                  value={reauthPassword}
+                  onChange={(e) => setReauthPassword(e.target.value)}
+                  disabled={reauthBusy}
+                  placeholder="••••••••"
+                  className="w-full px-3.5 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-sm font-mono focus:outline-hidden focus:border-[#62205f]"
+                  dir="ltr"
+                  autoFocus
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReauthOpen(false)}
+                  disabled={reauthBusy}
+                  className="flex-1 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold"
+                >
+                  انصراف
+                </button>
+                <button
+                  type="submit"
+                  disabled={reauthBusy || !reauthPassword}
+                  className="flex-1 py-2.5 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  {reauthBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  <span>{reauthBusy ? 'در حال اتصال...' : 'تأیید و ارسال صف'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {offlineSuccessNotice && (
         <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-semibold flex items-center justify-between gap-2">

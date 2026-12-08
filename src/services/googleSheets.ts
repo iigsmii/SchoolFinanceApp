@@ -108,10 +108,16 @@ export const classifyFetchError = (err: any): { kind: NetErrorKind; message: str
 const requestJson = async (
   url: string,
   init: RequestInit,
-  timeoutMs: number
+  timeoutMs: number,
+  externalSignal?: AbortSignal
 ): Promise<{ ok: boolean; status: number; data: any; parseFailed: boolean }> => {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort(externalSignal.reason);
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(new DOMException('Request timeout', 'TimeoutError')), timeoutMs);
   try {
     const res = await fetch(url, { ...init, signal: controller.signal });
     let data: any = null;
@@ -119,12 +125,13 @@ const requestJson = async (
     try {
       data = await res.json();
     } catch (e: any) {
-      if (e?.name === 'AbortError') throw e;
+      if (e?.name === 'AbortError' || e?.name === 'TimeoutError') throw e;
       parseFailed = true;
     }
     return { ok: res.ok, status: res.status, data, parseFailed };
   } finally {
     clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
   }
 };
 
@@ -195,38 +202,92 @@ export const postToAppsScript = async (
 
 export type LoginFailureKind = 'credentials' | 'locked' | NetErrorKind;
 
+const sleepMs = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal?.aborted) { resolve(); return; }
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
+  });
+
 /** Authenticate against the Apps Script Managers table. Password hashes never leave the server. */
 export const apiLogin = async (
   username: string,
-  password: string
-): Promise<{ success: boolean; token?: string; user?: User; error?: string; kind?: LoginFailureKind }> => {
-  try {
-    // 25 s: the server may be starting up or waiting behind another write.
-    const r = await requestJson(DEFAULT_WEBAPP_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action: 'login', username: username.trim(), password }),
-      mode: 'cors',
-    }, 25000);
-
-    if (r.parseFailed || !r.data) {
-      return { success: false, kind: 'server', error: r.ok ? NET_MESSAGES.server : `خطای سرور (${r.status})؛ چند لحظه بعد دوباره تلاش کنید.` };
-    }
-    const result = r.data;
-    if (r.ok && result.success && result.token && result.user) {
-      if (typeof localStorage !== 'undefined') localStorage.setItem('school_finance_auth_token', result.token);
-      return { success: true, token: result.token, user: result.user };
-    }
-
-    // Only a definite "no" from the server is reported as a credentials problem.
-    const msg = String(result.error || '').trim();
-    if (/بیش از حد/.test(msg)) return { success: false, kind: 'locked', error: msg };
-    if (/اشتباه|الزامی|غیرفعال/.test(msg)) return { success: false, kind: 'credentials', error: msg };
-    return { success: false, kind: 'server', error: msg ? `خطای سرور: ${msg}` : NET_MESSAGES.server };
-  } catch (err: any) {
-    const c = classifyFetchError(err);
-    return { success: false, kind: c.kind, error: c.message };
+  password: string,
+  options?: { signal?: AbortSignal; onAttempt?: (attempt: number, maxAttempts: number) => void }
+): Promise<{ success: boolean; token?: string; user?: User; error?: string; kind?: LoginFailureKind; aborted?: boolean }> => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { success: false, kind: 'offline', error: NET_MESSAGES.offline };
   }
+
+  const timeouts = [12000, 15000, 18000];
+  const payload = JSON.stringify({ action: 'login', username: username.trim(), password });
+  let lastFailure: { success: false; kind: LoginFailureKind; error: string } = {
+    success: false,
+    kind: 'network',
+    error: NET_MESSAGES.network,
+  };
+
+  for (let attempt = 0; attempt < timeouts.length; attempt++) {
+    if (options?.signal?.aborted) {
+      return { success: false, kind: 'offline', error: 'ورود آنلاین توسط کاربر متوقف شد.', aborted: true };
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { success: false, kind: 'offline', error: NET_MESSAGES.offline };
+    }
+
+    options?.onAttempt?.(attempt + 1, timeouts.length);
+    try {
+      const r = await requestJson(
+        DEFAULT_WEBAPP_URL,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: payload,
+          mode: 'cors',
+        },
+        timeouts[attempt],
+        options?.signal
+      );
+
+      if (r.parseFailed || !r.data) {
+        lastFailure = {
+          success: false,
+          kind: 'server',
+          error: r.ok ? NET_MESSAGES.server : `خطای سرور (${r.status})؛ چند لحظه بعد دوباره تلاش کنید.`,
+        };
+      } else {
+        const result = r.data;
+        if (r.ok && result.success && result.token && result.user) {
+          if (typeof localStorage !== 'undefined') localStorage.setItem('school_finance_auth_token', result.token);
+          return { success: true, token: result.token, user: result.user };
+        }
+
+        // Definite server rejections must never be retried or overridden offline.
+        const msg = String(result.error || '').trim();
+        if (/بیش از حد/.test(msg)) return { success: false, kind: 'locked', error: msg };
+        if (/اشتباه|الزامی|غیرفعال/.test(msg)) return { success: false, kind: 'credentials', error: msg };
+
+        lastFailure = {
+          success: false,
+          kind: 'server',
+          error: msg ? `خطای سرور: ${msg}` : NET_MESSAGES.server,
+        };
+      }
+    } catch (err: any) {
+      if (options?.signal?.aborted) {
+        return { success: false, kind: 'offline', error: 'ورود آنلاین توسط کاربر متوقف شد.', aborted: true };
+      }
+      const c = classifyFetchError(err);
+      lastFailure = { success: false, kind: c.kind, error: c.message };
+      if (c.kind === 'offline') return lastFailure;
+    }
+
+    if (attempt < timeouts.length - 1) {
+      await sleepMs(attempt === 0 ? 350 : 700, options?.signal);
+    }
+  }
+
+  return lastFailure;
 };
 
 export const isDataUrl = (u?: string | null): boolean => !!u && u.startsWith('data:');

@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Lock, User, Eye, EyeOff, ShieldCheck, Loader2, CheckCircle2 } from 'lucide-react';
+import { Lock, User, Eye, EyeOff, ShieldCheck, Loader2, CheckCircle2, WifiOff } from 'lucide-react';
 import { toPersianDigits } from '../../utils/jalali';
 import { playSuccessSound } from '../../utils/soundEffects';
 
@@ -13,15 +13,18 @@ export const LoginScreen: React.FC = () => {
   const [error, setError] = useState('');
   // true when the problem is the connection/server, not the username or password
   const [isConnectionError, setIsConnectionError] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true));
 
   // Live percentage progress & stage feedback
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [loginProgress, setLoginProgress] = useState(0);
   const [loginStage, setLoginStage] = useState('');
+  const [showOfflineSwitch, setShowOfflineSwitch] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [isExiting, setIsExiting] = useState(false);
+  const loginAbortRef = useRef<AbortController | null>(null);
 
-  React.useEffect(() => {
+  useEffect(() => {
     try {
       if (localStorage.getItem('schoolfinance_remember_login') === '1') {
         setUsername(localStorage.getItem('schoolfinance_saved_username') || '');
@@ -29,6 +32,26 @@ export const LoginScreen: React.FC = () => {
       }
     } catch {}
   }, []);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isLoggingIn || !isOnline || isSuccess) {
+      setShowOfflineSwitch(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowOfflineSwitch(true), 2500);
+    return () => clearTimeout(timer);
+  }, [isLoggingIn, isOnline, isSuccess]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,9 +64,12 @@ export const LoginScreen: React.FC = () => {
       return;
     }
 
+    const controller = new AbortController();
+    loginAbortRef.current = controller;
     setIsLoggingIn(true);
+    setShowOfflineSwitch(false);
     setLoginProgress(15);
-    setLoginStage('بررسی و اعتبارسنجی ورودی...');
+    setLoginStage(isOnline ? 'برقراری ارتباط امن با سرور ابری...' : 'بررسی ورود آفلاین روی دستگاه...');
 
     try {
       const success = await login(
@@ -52,7 +78,8 @@ export const LoginScreen: React.FC = () => {
         (pct, stage) => {
           setLoginProgress(pct);
           setLoginStage(stage);
-        }
+        },
+        { signal: controller.signal }
       );
 
       if (!success) {
@@ -62,6 +89,7 @@ export const LoginScreen: React.FC = () => {
         setError('نام کاربری یا رمز عبور نامعتبر است یا حساب غیرفعال شده است');
       } else {
         setIsSuccess(true);
+        setShowOfflineSwitch(false);
         setLoginProgress(100);
         setLoginStage('ورود با موفقیت انجام شد! خوش آمدید...');
         playSuccessSound();
@@ -84,11 +112,22 @@ export const LoginScreen: React.FC = () => {
       }
     } catch (err: any) {
       setIsLoggingIn(false);
+      setShowOfflineSwitch(false);
       setLoginProgress(0);
       setLoginStage('');
       setIsConnectionError(['offline', 'timeout', 'network', 'server'].includes(err?.kind));
       setError(err?.message || 'ورود انجام نشد. اینترنت را بررسی کنید و دوباره تلاش کنید.');
+    } finally {
+      if (loginAbortRef.current === controller) {
+        loginAbortRef.current = null;
+      }
     }
+  };
+
+  const handleSwitchToOffline = () => {
+    if (!isLoggingIn || isSuccess) return;
+    setLoginStage('در حال انتقال به ورود آفلاین...');
+    loginAbortRef.current?.abort();
   };
 
   return (
@@ -124,6 +163,13 @@ export const LoginScreen: React.FC = () => {
             )}
           </div>
 
+          {!isOnline && !error && (
+            <div className="p-3 mb-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold flex items-center gap-2">
+              <WifiOff className="w-4 h-4 shrink-0 text-amber-600" />
+              <span>اینترنت دستگاه قطع است؛ کاربرانی که قبلاً با این دستگاه وارد شده‌اند، بلافاصله به‌صورت آفلاین وارد می‌شوند.</span>
+            </div>
+          )}
+
           {error && (
             <div
               className={`p-3 mb-4 rounded-xl border text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-200 ${
@@ -133,10 +179,7 @@ export const LoginScreen: React.FC = () => {
               }`}
             >
               <span className="shrink-0">{isConnectionError ? '📡' : '⚠️'}</span>
-              <span>
-                {error}
-                {isConnectionError && ' (نام کاربری و رمز عبور شما بررسی نشده است.)'}
-              </span>
+              <span>{error}</span>
             </div>
           )}
 
@@ -191,7 +234,7 @@ export const LoginScreen: React.FC = () => {
               />
               ذخیره نام کاربری و رمز عبور در این دستگاه
             </label>
-            <p className="text-[10px] text-amber-700">این گزینه را فقط روی دستگاه شخصی و محافظت‌شده فعال کنید.</p>
+            <p className="text-[10px] text-amber-700">این گزینه را فقط روی دستگاه شخصی و محافظت‌شده فعال کنید. امکان ورود آفلاین پس از اولین ورود، حتی بدون فعال بودن این گزینه برقرار است.</p>
 
             {/* Live Progress Bar with Exact Percentage & Persian Stage Description */}
             {isLoggingIn && (
@@ -223,6 +266,17 @@ export const LoginScreen: React.FC = () => {
                     }}
                   />
                 </div>
+
+                {showOfflineSwitch && !isSuccess && (
+                  <button
+                    type="button"
+                    onClick={handleSwitchToOffline}
+                    className="w-full py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <WifiOff className="w-3.5 h-3.5" />
+                    <span>اینترنت کند است؟ ورود فوری در حالت آفلاین</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -247,7 +301,7 @@ export const LoginScreen: React.FC = () => {
               ) : (
                 <>
                   <ShieldCheck className="w-5 h-5" />
-                  <span>ورود به سامانه</span>
+                  <span>{isOnline ? 'ورود به سامانه' : 'ورود آفلاین به سامانه'}</span>
                 </>
               )}
             </button>
@@ -261,3 +315,4 @@ export const LoginScreen: React.FC = () => {
     </div>
   );
 };
+
