@@ -295,6 +295,7 @@ export interface StaffWorkLog {
   absent_hours?: number; // ساعات غیبت یا کسر کار
   leave_paid_hours?: number; // مرخصی با حقوق (ساعت)
   leave_unpaid_hours?: number; // مرخصی بدون حقوق (ساعت)
+  seniority_monthly_amount?: number; // snapshot پایه سنوات همان سال در زمان تأیید کارکرد
   recorded_by: string;
   date: string;
   notes?: string;
