@@ -3538,7 +3538,7 @@ function staffWorkLogs_(b){
   if(!isSenior_(u)) data=data.filter(x=>userCanAccessSchool_(u,x.school_id));
   data=data.map(x=>{
     ['id','staff_id','school_id'].forEach(k=>x[k]=Number(x[k]));
-    ['work_hours','overtime_hours','sessions_count','absent_hours','leave_paid_hours','leave_unpaid_hours'].forEach(k=>x[k]=Number(x[k]||0));
+    ['work_hours','overtime_hours','sessions_count','absent_hours','leave_paid_hours','leave_unpaid_hours','seniority_monthly_amount'].forEach(k=>x[k]=Number(x[k]||0));
     return x;
   });
   return {success:true,data:data};
