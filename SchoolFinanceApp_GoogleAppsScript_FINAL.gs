@@ -28,13 +28,13 @@ const HEADERS = {
   Requests: ['id','user_id','action','payload_hash','status','result','created_at'],
   Managers: ['id','name','username','password','school_id','role','active','created_at','petty_cash_card','petty_cash_bank','petty_cash_shaba','petty_cash_limit','petty_cash_balance','gender'],
   Schools: ['id','name','code','active','created_at','petty_cash_card','type','moeen_code','expense_kol_code','income_moeen_code','tafsili_code'],
-  Staff: ['id','school_id','school_name','name','national_id','phone','role_title','contract_type','hourly_rate','base_salary','insurance_employer_share','insurance_employee_share','bank_card_or_sheba','kol_code','moeen_code','tafsili_code','active','created_at','photo_url','school_ids','is_all_schools','father_name','birth_date','id_number','personnel_code','marital_status','spouse_alive','children_count','unmarried_daughters','under18_sons','education_degree','education_field','experience_years','weekly_hours','teaching_grade','student_count','private_teaching','address','home_phone','eitaa_phone','shad_phone','bank_account_number','sheba_number','total_insurance_years','quran_school_insurance_years','insurance_code','updated_at'],
+  Staff: ['id','school_id','school_name','name','national_id','phone','role_title','contract_type','hourly_rate','base_salary','insurance_employer_share','insurance_employee_share','bank_card_or_sheba','kol_code','moeen_code','tafsili_code','active','created_at','photo_url','school_ids','is_all_schools','father_name','birth_date','id_number','personnel_code','marital_status','spouse_alive','children_count','unmarried_daughters','under18_sons','education_degree','education_field','experience_years','weekly_hours','teaching_grade','student_count','private_teaching','address','home_phone','eitaa_phone','shad_phone','bank_account_number','sheba_number','total_insurance_years','quran_school_insurance_years','insurance_code','updated_at','hire_year','seniority_monthly_amount'],
   Students: ['id','name','grade','phone','national_id','school_id','kol_code','moeen_code','tafsili_code','active','created_at','father_phone','mother_phone'],
   // New columns are ALWAYS appended at the end so positional writers of older code keep working.
   Tuition: ['id','date','student_id','school_id','type','amount','description','tracking_code','image_url','created_by','created_at','reconciled','approved','payment_source','review_status','rejection_reason','kind','discount_reason','debt_item_type','installment_index','total_installments','pos_terminal_number'],
   Expenses: ['id','date','school_id','category','amount','description','tracking_code','image_url','created_by','created_at','reconciled','approved','payment_source','category_id','review_status','rejection_reason','petty_cash_card','linked_account_name','bank_transaction_id'],
   Transactions: ['id','date','school_id','kind','amount','description','tracking_code','image_url','created_by','created_at','reconciled','approved','source_id','payment_source','review_status','rejection_reason','petty_cash_card','linked_account_name','bank_transaction_id'],
-  StaffWorkLogs: ['id','staff_id','staff_name','school_id','school_name','month_name','work_hours','overtime_hours','sessions_count','absent_hours','recorded_by','date','notes','created_at','active'],
+  StaffWorkLogs: ['id','staff_id','staff_name','school_id','school_name','month_name','work_hours','overtime_hours','sessions_count','absent_hours','recorded_by','date','notes','created_at','active','leave_paid_hours','leave_unpaid_hours'],
   PayrollPayments: ['id','staff_id','staff_name','school_id','school_name','month_name','payment_type','gross_amount','insurance_deduction','net_paid_amount','payment_date','tracking_code','source','image_url','notes','created_at','active','created_by'],
   BankAccounts: ['id','name','bank_name','branch_name','account_number','card_number','sheba_number','school_id','school_name','pos_terminal_number','kol_code','moeen_code','tafsili_code','initial_balance','is_active','notes','created_at','created_by'],
   Bank: ['id','date','school_id','amount','description','tracking_code','bank_account','created_at','matched_transaction_id','matched','approved'],
@@ -3535,7 +3535,7 @@ function staffWorkLogs_(b){
   if(!isSenior_(u)) data=data.filter(x=>userCanAccessSchool_(u,x.school_id));
   data=data.map(x=>{
     ['id','staff_id','school_id'].forEach(k=>x[k]=Number(x[k]));
-    ['work_hours','overtime_hours','sessions_count','absent_hours'].forEach(k=>x[k]=Number(x[k]||0));
+    ['work_hours','overtime_hours','sessions_count','absent_hours','leave_paid_hours','leave_unpaid_hours'].forEach(k=>x[k]=Number(x[k]||0));
     return x;
   });
   return {success:true,data:data};
@@ -3550,9 +3550,27 @@ function staffWorkLogAdd_(b){
   if(!isSenior_(u)&&!userCanAccessSchool_(u,schoolId)) throw new Error('دسترسی به این مدرسه مجاز نیست.');
   const month=String(b.month_name||'').trim(); if(!month) throw new Error('ماه کارکرد الزامی است.');
   const num=(k)=>{const n=Number(b[k]||0); if(!isFinite(n)||n<0) throw new Error('مقدار '+k+' نامعتبر است.'); return n;};
+  const values={
+    staff_id:String(staff.obj.id),staff_name:String(staff.obj.name||''),school_id:schoolId,
+    school_name:schoolName_(schoolId),month_name:month,work_hours:num('work_hours'),
+    overtime_hours:num('overtime_hours'),sessions_count:num('sessions_count'),absent_hours:num('absent_hours'),
+    leave_paid_hours:num('leave_paid_hours'),leave_unpaid_hours:num('leave_unpaid_hours'),
+    recorded_by:String(b.recorded_by||u.name||''),date:String(b.date||''),notes:String(b.notes||''),active:true
+  };
+  // Keep one monthly record per employee, school and month; subsequent confirmations update it.
+  const existing=rows_('StaffWorkLogs').find(x =>
+    String(x.obj.active)!=='false' &&
+    String(x.obj.staff_id)===String(staff.obj.id) &&
+    String(x.obj.school_id)===String(schoolId) &&
+    String(x.obj.month_name)===month
+  );
+  if(existing){
+    patchRow_('StaffWorkLogs',existing.row,values);
+    return {success:true,id:Number(existing.obj.id),updated:true};
+  }
   const id=nextId_('StaffWorkLogs');
-  appendObj_('StaffWorkLogs',{id:id,staff_id:String(staff.obj.id),staff_name:String(staff.obj.name||''),school_id:schoolId,school_name:schoolName_(schoolId),month_name:month,work_hours:num('work_hours'),overtime_hours:num('overtime_hours'),sessions_count:num('sessions_count'),absent_hours:num('absent_hours'),recorded_by:String(b.recorded_by||u.name||''),date:String(b.date||''),notes:String(b.notes||''),created_at:now_(),active:true});
-  return {success:true,id:id};
+  appendObj_('StaffWorkLogs',{id:id,...values,created_at:now_()});
+  return {success:true,id:id,updated:false};
 }
 function staffWorkLogDelete_(b){
   const u=auth_(b);
