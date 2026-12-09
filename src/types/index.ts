@@ -251,6 +251,8 @@ export interface StaffMember {
   education_degree?: string; // مدرک تحصیلی
   education_field?: string; // رشته تحصیلی
   experience_years?: string; // سابقه کار تا پایان شهریور ۱۴۰۵
+  hire_year?: number; // سال شروع همکاری با مدرسه (شمسی)
+  seniority_monthly_amount?: number; // مبلغ ماهانه پایه سنوات مصوب سال جاری (ریال)
   weekly_hours?: string; // ساعت تدریس هفتگی
   teaching_grade?: string; // پایه تدریس
   student_count?: string; // تعداد دانش‌آموزان
@@ -291,6 +293,8 @@ export interface StaffWorkLog {
   overtime_hours: number; // ساعات اضافه کار
   sessions_count?: number; // تعداد جلسات تدریس
   absent_hours?: number; // ساعات غیبت یا کسر کار
+  leave_paid_hours?: number; // مرخصی با حقوق (ساعت)
+  leave_unpaid_hours?: number; // مرخصی بدون حقوق (ساعت)
   recorded_by: string;
   date: string;
   notes?: string;
