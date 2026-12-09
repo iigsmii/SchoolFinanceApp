@@ -78,7 +78,22 @@ const gasContext = vm.createContext({
   Math,
   SpreadsheetApp: { openById: () => ({ getSheetByName: (n) => store[n], insertSheet: (n) => (store[n] = new Sheet(n, [])) }), flush() {} },
   LockService: { getScriptLock: () => ({ waitLock() { if (held) throw Error('Write lock busy'); held = true; }, releaseLock() { held = false; } }) },
-  CacheService: { getScriptCache: () => ({ get: (k) => cache.get(k) || null, put: (k, v) => cache.set(k, v), remove: (k) => cache.delete(k) }) },
+  CacheService: {
+    getScriptCache: () => ({
+      get: (k) => {
+        if (String(k).length > 250) throw new Error('Invalid argument: key');
+        return cache.get(k) || null;
+      },
+      put: (k, v) => {
+        if (String(k).length > 250) throw new Error('Invalid argument: key');
+        cache.set(k, v);
+      },
+      remove: (k) => {
+        if (String(k).length > 250) throw new Error('Invalid argument: key');
+        cache.delete(k);
+      },
+    }),
+  },
   PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props.get(k) || null, setProperty: (k, v) => props.set(k, v), deleteProperty: (k) => props.delete(k) }) },
   Utilities: {
     getUuid: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, '0')}`,
@@ -115,6 +130,7 @@ held = true;
 const loginRes = post({ action: 'login', username: 'admin', password: 'senior-secret-123' });
 assert.equal(loginRes.success, true);
 assert.ok(loginRes.token && loginRes.token.startsWith('v2.'), 'Login must issue durable v2 signed token');
+assert.ok(loginRes.token.length > 250, 'v2 token exceeds 250 chars so CacheService keys must be hashed');
 assert.equal(held, true, 'Write lock state must not be required or modified by login');
 assert.equal(store.ActivityLogs.fullReadCount, 0, 'Login must not full-scan ActivityLogs');
 assert.equal(store.ActivityLogs.cells[store.ActivityLogs.getLastRow() - 1][0], 42, 'ActivityLogs login row id increments cleanly from last row');

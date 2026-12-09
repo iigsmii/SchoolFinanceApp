@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useDeferredValue } from 'react';
+import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
 import SchoolSelect from '../SchoolSelect';
 import { useApp } from '../../context/AppContext';
 import { matchesStudentSearch } from '../../utils/studentSearch';
@@ -7,6 +7,8 @@ import { FailedSyncDialog } from '../FailedSyncDialog';
 import { describeFailedItem } from '../../utils/outboxDescribe';
 import { TuitionMonthlyChart } from '../TuitionMonthlyChart';
 import { ManagerFeedbackModal } from '../ManagerFeedbackModal';
+import { StaffOccasionSmsModal, type AudienceFilter } from '../StaffOccasionSmsModal';
+import { AttachmentImg } from '../AttachmentImg';
 import { PersianSearchInput } from '../PersianSearchInput';
 import {
   Users,
@@ -39,6 +41,9 @@ import {
   TrendingUp,
   Lock,
   Loader2,
+  Cake,
+  Send,
+  User as UserIcon,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -53,6 +58,15 @@ import { ScreenType } from '../../types';
 import { formatRial, toPersianDigits } from '../../utils/jalali';
 import { playClickSound } from '../../utils/soundEffects';
 import { chequeAlerts, markRejectedSeen, myRejectedTransactions, seenRejectedIds, setNavHint } from '../../utils/alerts';
+import { getStaffSchoolNames } from '../../utils/staffHelpers';
+import {
+  dismissBirthdayBannerToday,
+  formatBirthdayCountdownLabel,
+  getUpcomingStaffBirthdays,
+  isBirthdayBannerDismissedToday,
+  notifyUpcomingBirthdaysOncePerDay,
+  wasStaffGreetedRecently,
+} from '../../utils/staffBirthdays';
 
 const CHART_COLORS = ['#62205f', '#10b981', '#f59e0b', '#3b82f6', '#ec4899', '#8b5cf6', '#14b8a6', '#f43f5e'];
 
@@ -81,6 +95,8 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     connectWithGoogle,
     loadOfflineExcel,
     feedbacks,
+    staffMembers,
+    smsLogs,
     isOfflineSession,
     reauthenticateOnline,
   } = useApp();
@@ -101,6 +117,31 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
   // Manager Feedback modal state
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
   const [feedbackModalDefaultTab, setFeedbackModalDefaultTab] = useState<'new' | 'history'>('new');
+
+  // Staff Occasion & Birthday SMS Modal state
+  const [staffSmsModal, setStaffSmsModal] = useState<{
+    open: boolean;
+    templateId?: string;
+    staffIds?: number[];
+    audience?: AudienceFilter;
+  }>({ open: false });
+  const [birthdayDismissTick, setBirthdayDismissTick] = useState(0);
+
+  const upcomingBirthdays = useMemo(
+    () => getUpcomingStaffBirthdays(staffMembers, currentUser, schools, 7),
+    [staffMembers, currentUser, schools]
+  );
+
+  useEffect(() => {
+    if (!currentUser || upcomingBirthdays.length === 0) return;
+    notifyUpcomingBirthdaysOncePerDay(upcomingBirthdays, currentUser.id);
+  }, [currentUser, upcomingBirthdays]);
+
+  const showDashboardBirthdays = useMemo(() => {
+    if (!currentUser || upcomingBirthdays.length === 0) return false;
+    return !isBirthdayBannerDismissedToday(currentUser.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser, upcomingBirthdays, birthdayDismissTick]);
 
   // Feedback calculations
   const pendingFeedbackCount = useMemo(() => {
@@ -304,6 +345,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     { id: 'tuition', label: 'دریافت شهریه', icon: CreditCard, color: 'text-emerald-600', bg: 'bg-emerald-50' },
     { id: 'finance_overview', label: 'گزارش مالی و بدهکاران', icon: TrendingUp, color: 'text-purple-600', bg: 'bg-purple-50' },
     { id: 'staff', label: 'معلمان و پرسنل', icon: GraduationCap, color: 'text-amber-600', bg: 'bg-amber-50' },
+    { id: 'staff_sms', label: 'پیامک به پرسنل', icon: Cake, color: 'text-amber-700', bg: 'bg-amber-50' },
     { id: 'sms_reminders', label: 'سامانه پیامک شهریه', icon: MessageSquare, color: 'text-purple-600', bg: 'bg-purple-50' },
     { id: 'announcements', label: 'اطلاع‌رسانی به والدین', icon: Megaphone, color: 'text-amber-700', bg: 'bg-amber-50' },
     { id: 'cheque_list', label: 'لیست چک‌ها', icon: FileCheck, color: 'text-amber-600', bg: 'bg-amber-50' },
@@ -813,6 +855,119 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
         </div>
       )}
 
+      {/* Colleague Birthdays Alert Card (7 days ahead) */}
+      {showDashboardBirthdays && (
+        <section className="rounded-3xl bg-white border border-amber-200 p-4 shadow-xs space-y-3" dir="rtl">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-2xl bg-amber-50 border border-amber-200/80 text-amber-700 flex items-center justify-center shrink-0">
+                <Cake className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-xs sm:text-sm font-black text-[#341648] truncate">
+                  یادآوری تولد همکاران ({toPersianDigits(upcomingBirthdays.length)} نفر در ۷ روز آینده)
+                </h3>
+                <p className="text-[11px] text-gray-500 mt-0.5 truncate">
+                  ارسال پیامک تبریک تولد یا مناسبت‌های دیگر با نام همکار
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-auto">
+              {upcomingBirthdays.some((b) => b.hasValidPhone) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setStaffSmsModal({
+                      open: true,
+                      templateId: 'birthday_warm',
+                      staffIds: upcomingBirthdays.filter((b) => b.hasValidPhone).map((b) => b.staff.id),
+                      audience: 'birthdays_week',
+                    });
+                  }}
+                  className="px-3 py-2 rounded-xl text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs active:scale-95 transition-all whitespace-nowrap"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>تبریک به همه</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (currentUser) dismissBirthdayBannerToday(currentUser.id);
+                  setBirthdayDismissTick((n) => n + 1);
+                }}
+                className="p-2 rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+                title="مخفی کردن تا فردا"
+                aria-label="بستن یادآوری تولد امروز"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="divide-y divide-gray-100 rounded-2xl border border-[#ede5ef] bg-[#fcfaff] overflow-hidden">
+            {upcomingBirthdays.slice(0, 6).map((item) => {
+              const greeted = wasStaffGreetedRecently(item.staff, smsLogs, 10);
+              const schoolNames = getStaffSchoolNames(item.staff, schools).join('، ');
+              return (
+                <div
+                  key={item.staff.id}
+                  className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {item.staff.photo_url ? (
+                      <div className="w-9 h-9 rounded-xl overflow-hidden border border-[#e5dde8] bg-white shrink-0">
+                        <AttachmentImg
+                          src={item.staff.photo_url}
+                          alt={item.staff.name}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    ) : (
+                      <div className="w-9 h-9 rounded-xl bg-white border border-[#e5dde8] text-[#62205f] flex items-center justify-center shrink-0">
+                        <UserIcon className="w-4 h-4" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-bold text-[#341648] truncate">{item.staff.name}</div>
+                      <div className="text-[11px] text-gray-500 mt-0.5 truncate">
+                        {formatBirthdayCountdownLabel(item.daysUntil)} · {item.jalaliDateLabel} · {item.staff.role_title} · {schoolNames}
+                        {greeted ? ' · تبریک ارسال شد' : ''}
+                      </div>
+                    </div>
+                  </div>
+
+                  {item.hasValidPhone ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setStaffSmsModal({
+                          open: true,
+                          templateId: 'birthday_warm',
+                          staffIds: [item.staff.id],
+                          audience: 'birthdays_week',
+                        });
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-white border border-purple-200 hover:bg-purple-50 text-[#62205f] text-[11px] font-bold shrink-0 whitespace-nowrap"
+                    >
+                      {greeted ? 'ارسال مجدد' : 'ارسال تبریک'}
+                    </button>
+                  ) : (
+                    <span className="text-[10px] text-rose-600 font-semibold shrink-0 whitespace-nowrap">
+                      بدون موبایل معتبر
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* 4. Compact Quick Access Menu Grid (Less Scrolling) */}
       <div>
         <div className="text-xs font-bold text-[#341648] mb-2 flex items-center justify-between">
@@ -830,6 +985,12 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   if (item.id === 'feedback_modal') {
                     setFeedbackModalDefaultTab('new');
                     setIsFeedbackModalOpen(true);
+                  } else if (item.id === 'staff_sms') {
+                    setStaffSmsModal({
+                      open: true,
+                      templateId: upcomingBirthdays.length > 0 ? 'birthday_warm' : 'eid_nowruz',
+                      audience: 'all',
+                    });
                   } else {
                     setCurrentScreen(item.id as ScreenType);
                   }
@@ -1247,6 +1408,15 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
         isOpen={isFeedbackModalOpen}
         onClose={() => setIsFeedbackModalOpen(false)}
         defaultTab={feedbackModalDefaultTab}
+      />
+
+      {/* Staff Occasion & Birthday SMS Center */}
+      <StaffOccasionSmsModal
+        isOpen={staffSmsModal.open}
+        onClose={() => setStaffSmsModal({ open: false })}
+        initialTemplateId={staffSmsModal.templateId}
+        initialSelectedStaffIds={staffSmsModal.staffIds}
+        initialAudienceFilter={staffSmsModal.audience}
       />
     </div>
   );

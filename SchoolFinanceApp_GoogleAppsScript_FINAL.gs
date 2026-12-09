@@ -172,7 +172,7 @@ function doGet(e) {
 function ensureStructure_() {
   const cache=CacheService.getScriptCache();
   const ss = SpreadsheetApp.openById(CFG.SPREADSHEET_ID);
-  if(cache.get('structure_ready_v227')==='1' && ss.getSheetByName('Requests') && ss.getSheetByName('SmsLogs')) return;
+  if(cache.get('structure_ready_v228')==='1' && ss.getSheetByName('Requests') && ss.getSheetByName('SmsLogs')) return;
   CFG.SHEETS.forEach(name => {
     let sh = ss.getSheetByName(name);
     if (!sh) sh = ss.insertSheet(name);
@@ -184,7 +184,7 @@ function ensureStructure_() {
     }
     sh.setFrozenRows(1);
   });
-  cache.put('structure_ready_v227','1',300);
+  cache.put('structure_ready_v228','1',300);
 }
 
 let writeLockHeld_=false;
@@ -465,10 +465,15 @@ function login_(b) {
         exp: exp,
         pwf: pwFingerprint
       });
-      CacheService.getScriptCache().put('sess_'+token, JSON.stringify({
-        id:r.id,name:r.name,username:r.username,school_id:r.school_id,role:(String(r.role)==='senior'?'admin':r.role),
-        expires_at:exp,password_fingerprint:pwFingerprint
-      }), CFG.SESSION_HOURS*3600);
+      // v2 tokens are verified statelessly via HMAC + REVOKED_TOKENS_V1 + Managers pwf.
+      // Never pass raw >250-char keys into CacheService (throws Invalid argument: key in Apps Script).
+      try {
+        const cacheKey = 'sess_' + (token.length > 180 ? sha256_(token) : token);
+        CacheService.getScriptCache().put(cacheKey, JSON.stringify({
+          id:r.id,name:r.name,username:r.username,school_id:r.school_id,role:(String(r.role)==='senior'?'admin':r.role),
+          expires_at:exp,password_fingerprint:pwFingerprint
+        }), CFG.SESSION_HOURS*3600);
+      } catch (_) {}
       const user={id:r.id,name:r.name,username:r.username,school_id:r.school_id,role:(String(r.role)==='senior'?'admin':r.role)};
       appendAuthActivity_(user, 'login', 'ورود به سامانه');
       return {success:true,token:token,user:user};
@@ -482,7 +487,10 @@ function logout_(b) {
   let u=null; try {u=auth_(b);} catch(_) {}
   if (b.token) {
     const tok = String(b.token);
-    CacheService.getScriptCache().remove('sess_' + tok);
+    try {
+      const cacheKey = 'sess_' + (tok.length > 180 ? sha256_(tok) : tok);
+      CacheService.getScriptCache().remove(cacheKey);
+    } catch (_) {}
     try {
       const parsed = verifyTokenSig_(tok);
       if (parsed && parsed.jti) revokeToken_(parsed.jti, parsed.exp);
@@ -760,11 +768,12 @@ function staffAdd_(b){
   const img=saveAttachmentIfAny_(b,'staff',id,u.id);
   const photoUrl=(img&&img.url)||String(b.photo_url||'');
   const row=buildStaffRowObject_(b,resSchools,id,now_(),photoUrl);
-  if(u.role!=='senior'){
+  if(!isSenior_(u)){
     row.hourly_rate=0;
     row.base_salary=0;
     row.insurance_employer_share=0;
     row.insurance_employee_share=0;
+    row.seniority_monthly_amount=0;
   }
   appendObj_('Staff',row);
   return {success:true,id:id,image_url:(img&&img.url)||photoUrl||''};
@@ -3710,6 +3719,62 @@ function alertsSummary_(b){
       else if(cs==='') add('chq:'+c.id+':n','چک سررسیدشده و سرحساب‌نشده');
     });
   }
+  try{
+    const gToJ=function(gy,gm,gd){
+      const gdm=[0,31,59,90,120,151,181,212,243,273,304,334];
+      const gy2=gm>2?(gy+1):gy;
+      let days=355666+(365*gy)+Math.floor((gy2+3)/4)-Math.floor((gy2+99)/100)+Math.floor((gy2+399)/400)+gd+gdm[gm-1];
+      let jy=-1595+(33*Math.floor(days/12053)); days%=12053;
+      jy+=4*Math.floor(days/1461); days%=1461;
+      if(days>365){ jy+=Math.floor((days-1)/365); days=(days-1)%365; }
+      const jm=(days<186)?(1+Math.floor(days/31)):(7+Math.floor((days-186)/30));
+      const jd=1+((days<186)?(days%31):((days-186)%30));
+      return [jy,jm,jd];
+    };
+    const parts=today.split('-').map(Number);
+    if(parts.length===3 && parts[0]>1900){
+      const base=new Date(Date.UTC(parts[0],parts[1]-1,parts[2],12,0,0));
+      const todayJ=gToJ(parts[0],parts[1],parts[2]);
+      const mmddOffsets={};
+      for(let off=0;off<=7;off++){
+        const d=new Date(base.getTime()+off*86400000);
+        const jp=gToJ(d.getUTCFullYear(),d.getUTCMonth()+1,d.getUTCDate());
+        const key=('0'+jp[1]).slice(-2)+('0'+jp[2]).slice(-2);
+        mmddOffsets[key]={off:off,jy:jp[0]};
+      }
+      rows_('Staff').forEach(x=>{
+        const s=x.obj;
+        if(String(s.active).toLowerCase()==='false') return;
+        if(!userCanAccessStaff_(u,s)) return;
+        const rawB=String(s.birth_date||'').trim();
+        if(!rawB) return;
+        const bDigits=digits_(rawB);
+        let mmdd='';
+        if(/^\d{4}[-\/]\d{1,2}[-\/]\d{1,2}$/.test(rawB.replace(/[۰-۹٠-٩]/g,c=>{const fa='۰۱۲۳۴۵۶۷۸۹'.indexOf(c);return fa>=0?String(fa):String('٠١٢٣٤٥٦٧٨٩'.indexOf(c));}))){
+          const segs=rawB.replace(/[۰-۹٠-٩]/g,c=>{const fa='۰۱۲۳۴۵۶۷۸۹'.indexOf(c);return fa>=0?String(fa):String('٠١٢٣٤٥٦٧٨٩'.indexOf(c));}).split(/[-\/]/).map(Number);
+          if(segs[0]>=1900 && segs[0]<=2100){
+            const jp=gToJ(segs[0],segs[1],segs[2]);
+            mmdd=('0'+jp[1]).slice(-2)+('0'+jp[2]).slice(-2);
+          } else if(segs[1]>=1 && segs[1]<=12 && segs[2]>=1 && segs[2]<=31){
+            mmdd=('0'+segs[1]).slice(-2)+('0'+segs[2]).slice(-2);
+          }
+        } else if(bDigits.length===8){
+          const yr=Number(bDigits.slice(0,4));
+          if(yr>=1900 && yr<=2100){
+            const jp=gToJ(yr,Number(bDigits.slice(4,6)),Number(bDigits.slice(6,8)));
+            mmdd=('0'+jp[1]).slice(-2)+('0'+jp[2]).slice(-2);
+          } else {
+            mmdd=bDigits.slice(4,8);
+          }
+        }
+        const hit=mmdd?mmddOffsets[mmdd]:null;
+        if(!hit) return;
+        const roleInfo=s.role_title?(' · '+String(s.role_title)):'';
+        if(hit.off===0) add('bday0:'+s.id+':'+todayJ[0],'تولد امروز همکار',String(s.name||'')+roleInfo);
+        else add('bday7:'+s.id+':'+hit.jy,'تولد نزدیک همکار',String(s.name||'')+' ('+hit.off+' روز دیگر)'+roleInfo);
+      });
+    }
+  }catch(_){}
   return {success:true,senior:senior,items:items.slice(0,300)};
 }
 
@@ -3948,7 +4013,8 @@ function smsLogAdd_(b){
   const id=String(b.id||'').trim()||('sms_'+Utilities.getUuid());
   const existing=rows_('SmsLogs').find(x=>String(x.obj.id)===id);
   if(existing) return {success:true,id:id,duplicate:true};
-  const kind=String(b.kind||'tuition')==='announcement'?'announcement':'tuition';
+  const rawKind=String(b.kind||'tuition').trim();
+  const kind=(rawKind==='announcement'||rawKind==='staff')?rawKind:'tuition';
   const studentId=String(b.student_id||'').trim();
   const schoolId=String(b.school_id||(userSchoolIds_(u).length===1?userSchoolIds_(u)[0]:(u.school_id||''))).trim();
   if(!isSenior_(u) && schoolId && !userCanAccessSchool_(u,schoolId)) throw new Error('دسترسی به مدرسه مجاز نیست.');

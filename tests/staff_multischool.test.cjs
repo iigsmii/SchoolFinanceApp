@@ -331,4 +331,188 @@ test('outboxBatch processes staff_add and staff_update entries in chunks cleanly
   assert.equal(row.father_name, 'رضا');
 });
 
+test('Apps Script enforces hire_year, senior-only seniority_monthly_amount, worklog upsert & v228 structure', () => {
+  assert.match(gsSource, /structure_ready_v228/);
+  assert.ok(headers.Staff.includes('hire_year'));
+  assert.ok(headers.Staff.includes('seniority_monthly_amount'));
+  assert.ok(headers.StaffWorkLogs.includes('leave_paid_hours'));
+  assert.ok(headers.StaffWorkLogs.includes('leave_unpaid_hours'));
+  assert.ok(headers.StaffWorkLogs.includes('seniority_monthly_amount'));
+
+  // Non-senior manager can save hire_year, but seniority_monthly_amount is blocked/zeroed
+  const mgrAdded = call('staffAdd_', {
+    token: mgr1Token,
+    name: 'معلم سنوات تست',
+    national_id: '1196667778',
+    phone: '09136667788',
+    school_id: 1,
+    school_ids: [1],
+    role_title: 'آموزگار',
+    hire_year: 1396,
+    seniority_monthly_amount: 5000000,
+  });
+  let stRow = run(`findRow_('Staff', ${mgrAdded.id}).obj`);
+  assert.equal(Number(stRow.hire_year), 1396);
+  assert.equal(Number(stRow.seniority_monthly_amount), 0);
+
+  // Senior updates seniority_monthly_amount; non-senior cannot overwrite it
+  call('staffUpdate_', {
+    token: seniorToken,
+    id: mgrAdded.id,
+    seniority_monthly_amount: 4200000,
+  });
+  call('staffUpdate_', {
+    token: mgr1Token,
+    id: mgrAdded.id,
+    hire_year: 1395,
+    seniority_monthly_amount: 9999999,
+  });
+  stRow = run(`findRow_('Staff', ${mgrAdded.id}).obj`);
+  assert.equal(Number(stRow.hire_year), 1395);
+  assert.equal(Number(stRow.seniority_monthly_amount), 4200000);
+
+  // Worklog saves leave_paid_hours, leave_unpaid_hours, seniority_monthly_amount and upserts on same month/school
+  const wl1 = call('staffWorkLogAdd_', {
+    token: mgr1Token,
+    staff_id: mgrAdded.id,
+    school_id: 1,
+    month_name: 'مهر ۱۴۰۵',
+    work_hours: 80,
+    absent_hours: 4,
+    leave_paid_hours: 6,
+    leave_unpaid_hours: 2,
+    seniority_monthly_amount: 4200000,
+  });
+  assert.equal(wl1.success, true);
+  assert.equal(wl1.updated, false);
+
+  const wl2 = call('staffWorkLogAdd_', {
+    token: mgr1Token,
+    staff_id: mgrAdded.id,
+    school_id: 1,
+    month_name: 'مهر ۱۴۰۵',
+    work_hours: 70,
+    absent_hours: 2,
+    leave_paid_hours: 8,
+    leave_unpaid_hours: 4,
+    seniority_monthly_amount: 4200000,
+  });
+  assert.equal(wl2.success, true);
+  assert.equal(wl2.updated, true);
+  assert.equal(wl2.id, wl1.id);
+
+  const logs = call('staffWorkLogs_', { token: mgr1Token }).data.filter((l) => l.staff_id === mgrAdded.id);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].work_hours, 70);
+  assert.equal(logs[0].absent_hours, 2);
+  assert.equal(logs[0].leave_paid_hours, 8);
+  assert.equal(logs[0].leave_unpaid_hours, 4);
+  assert.equal(logs[0].seniority_monthly_amount, 4200000);
+});
+
+test('TypeScript computeStaffPayroll deducts absence & unpaid leave, keeps paid leave intact, and calculates seniority pay', () => {
+  const { execFileSync } = require('child_process');
+  const outDir = '/tmp/tsc_staff_payroll_' + process.pid;
+  fs.rmSync(outDir, { recursive: true, force: true });
+  execFileSync(
+    path.join(process.cwd(), 'node_modules/.bin/tsc'),
+    [
+      'src/utils/staffHelpers.ts',
+      '--outDir', outDir,
+      '--module', 'commonjs',
+      '--moduleResolution', 'node',
+      '--target', 'ES2020',
+      '--esModuleInterop',
+      '--skipLibCheck',
+    ],
+    { cwd: process.cwd(), stdio: 'pipe' }
+  );
+  const { computeStaffPayroll } = require(path.join(outDir, 'utils', 'staffHelpers.js'));
+
+  try {
+    // Case 1: Hourly staff (17.5 weekly * 4 = 70 monthly hours), paid leave 10h (no deduction), absent 4h + unpaid 3h = 7h (10% deduction)
+    const hourlyStaff = {
+      id: 10,
+      school_id: 1,
+      name: 'معلم ساعتی',
+      national_id: '1190000001',
+      phone: '09130000001',
+      role_title: 'آموزگار',
+      contract_type: 'hourly',
+      weekly_hours: '17.5',
+      hire_year: 1398,
+      hourly_rate: 1000000,
+      base_salary: 0,
+      seniority_monthly_amount: 2000000,
+      insurance_employer_share: 0,
+      insurance_employee_share: 500000,
+      bank_card_or_sheba: '',
+      active: true,
+      created_at: '1405/07/01',
+    };
+    const logs = [
+      {
+        id: 1,
+        staff_id: 10,
+        staff_name: 'معلم ساعتی',
+        school_id: 1,
+        month_name: 'مهر ۱۴۰۵',
+        work_hours: 70, // 17.5 * 4
+        overtime_hours: 0,
+        sessions_count: 0,
+        absent_hours: 4,
+        leave_paid_hours: 10,
+        leave_unpaid_hours: 3,
+        seniority_monthly_amount: 2000000,
+        recorded_by: 'مدیر',
+        date: '1405/07/30',
+      },
+    ];
+    const p1 = computeStaffPayroll(hourlyStaff, logs, 'مهر ۱۴۰۵');
+    assert.equal(p1.workHours, 70);
+    assert.equal(p1.paidLeaveHours, 10);
+    assert.equal(p1.absentHours, 4);
+    assert.equal(p1.unpaidLeaveHours, 3);
+    assert.equal(p1.payableHours, 63); // 70 - 4 - 3 (10 paid leave kept)
+    assert.equal(p1.hourlyWorkPay, 63000000);
+    assert.equal(p1.seniorityPay, 1800000); // 2,000,000 * (1 - 7/70)
+    assert.equal(p1.grossAmount, 64800000);
+    assert.equal(p1.netPayable, 64300000);
+    assert.equal(
+      p1.baseSalaryPay + p1.seniorityPay + p1.hourlyWorkPay + p1.sessionsPay + p1.overtimePay,
+      p1.grossAmount
+    );
+
+    // Case 2: Monthly staff (20 weekly * 4 = 80h), 8h unpaid leave (10% deduction) on base_salary + seniority
+    const monthlyStaff = {
+      ...hourlyStaff,
+      id: 11,
+      contract_type: 'monthly',
+      weekly_hours: '20',
+      hourly_rate: 0,
+      base_salary: 100000000,
+      seniority_monthly_amount: 5000000,
+      insurance_employee_share: 7000000,
+    };
+    const mLogs = [
+      {
+        ...logs[0],
+        staff_id: 11,
+        work_hours: 80,
+        absent_hours: 0,
+        leave_paid_hours: 4,
+        leave_unpaid_hours: 8,
+        seniority_monthly_amount: 5000000,
+      },
+    ];
+    const p2 = computeStaffPayroll(monthlyStaff, mLogs, 'مهر ۱۴۰۵');
+    assert.equal(p2.baseSalaryPay, 90000000);
+    assert.equal(p2.seniorityPay, 4500000);
+    assert.equal(p2.grossAmount, 94500000);
+    assert.equal(p2.netPayable, 87500000);
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
 console.log(`ALL ${passed} TESTS PASSED`);

@@ -198,7 +198,7 @@ export interface ActivityLog {
 
 export interface SmsLog {
   id: string;
-  kind?: 'tuition' | 'announcement';
+  kind?: 'tuition' | 'announcement' | 'staff';
   student_id: number;
   student_name: string;
   school_id?: number;

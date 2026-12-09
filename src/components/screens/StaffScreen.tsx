@@ -10,15 +10,22 @@ import { AttachmentImg } from '../AttachmentImg';
 import { AttachmentViewer } from '../AttachmentViewer';
 import { PersianSearchInput } from '../PersianSearchInput';
 import { matchTokens } from '../../utils/studentSearch';
-import { formatRial, jalaliFromGregorian, todayJalali, jalaliToIso, latinDigits } from '../../utils/jalali';
+import { formatRial, jalaliFromGregorian, todayJalali, jalaliToIso, latinDigits, toPersianDigits } from '../../utils/jalali';
 import {
   canUserAccessStaff,
   canUserManageStaff,
   getStaffSchoolIds,
   getStaffSchoolNames,
+  roundHours,
   staffWorksAtSchool,
   userAssignedSchoolIds,
 } from '../../utils/staffHelpers';
+import {
+  formatBirthdayCountdownLabel,
+  getUpcomingStaffBirthdays,
+  isValidStaffSmsPhone,
+  wasStaffGreetedRecently,
+} from '../../utils/staffBirthdays';
 import {
   GraduationCap,
   Users,
@@ -43,12 +50,13 @@ import {
   CheckCircle2,
   AlertCircle,
   User as UserIcon,
-  CalendarDays,
+  MessageSquare,
+  Cake,
 } from 'lucide-react';
 import { StaffExcelModal } from '../StaffExcelModal';
 import { SignatureUploader } from '../SignatureUploader';
+import { StaffOccasionSmsModal, type AudienceFilter } from '../StaffOccasionSmsModal';
 import { openAttachment } from '../../services/attachments';
-import { requestNativeSmsPermission, sendNativeSimSms } from '../../services/nativeSms';
 
 const MONTH_NAMES = [
   'مهر ۱۴۰۵',
@@ -93,7 +101,7 @@ const EDUCATION_DEGREE_OPTIONS = [
 ];
 
 type FormTab = 'basic' | 'personal' | 'contact' | 'finance';
-type BulkWorkLogDraft = { enabled: boolean; hours: string; overtime: string; sessions: string; absent: string; paidLeave: string; unpaidLeave: string; notes: string };
+type BulkWorkLogDraft = { enabled: boolean; weekly: string; hours: string; overtime: string; sessions: string; absent: string; paidLeave: string; unpaidLeave: string; notes: string };
 
 export const StaffScreen: React.FC = () => {
   const {
@@ -114,6 +122,7 @@ export const StaffScreen: React.FC = () => {
     calculateStaffPayroll,
     managerSignature,
     setManagerSignature,
+    smsLogs,
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
@@ -215,10 +224,13 @@ export const StaffScreen: React.FC = () => {
   useBackClose(isWorkLogModalOpen, () => setIsWorkLogModalOpen(false));
   const [workLogStaffId, setWorkLogStaffId] = useState<number>(staffMembers[0]?.id || 1);
   const [workLogSchoolId, setWorkLogSchoolId] = useState<number>(managerSchoolIds[0] || schools[0]?.id || 1);
+  const [workLogWeeklyHours, setWorkLogWeeklyHours] = useState('');
   const [workLogHours, setWorkLogHours] = useState('');
   const [workLogOvertime, setWorkLogOvertime] = useState('');
   const [workLogSessions, setWorkLogSessions] = useState('');
   const [workLogAbsent, setWorkLogAbsent] = useState('');
+  const [workLogLeaveHours, setWorkLogLeaveHours] = useState('');
+  const [workLogLeaveType, setWorkLogLeaveType] = useState<'paid' | 'unpaid'>('paid');
   const [workLogNotes, setWorkLogNotes] = useState('');
   const [workLogError, setWorkLogError] = useState('');
   const [isBulkWorkLogModalOpen, setIsBulkWorkLogModalOpen] = useState(false);
@@ -226,10 +238,12 @@ export const StaffScreen: React.FC = () => {
   const [bulkWorkLogSchoolId, setBulkWorkLogSchoolId] = useState<number>(0);
   const [bulkWorkLogDrafts, setBulkWorkLogDrafts] = useState<Record<number, BulkWorkLogDraft>>({});
   const [bulkWorkLogError, setBulkWorkLogError] = useState('');
-  const [isBirthdaySmsModalOpen, setIsBirthdaySmsModalOpen] = useState(false);
-  useBackClose(isBirthdaySmsModalOpen, () => setIsBirthdaySmsModalOpen(false));
-  const [selectedBirthdayStaffIds, setSelectedBirthdayStaffIds] = useState<number[]>([]);
-  const [isSendingBirthdaySms, setIsSendingBirthdaySms] = useState(false);
+  const [staffSmsModal, setStaffSmsModal] = useState<{
+    open: boolean;
+    templateId?: string;
+    staffIds?: number[];
+    audience?: AudienceFilter;
+  }>({ open: false });
 
   // Payment Modal (Salary / Insurance)
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -289,75 +303,28 @@ export const StaffScreen: React.FC = () => {
     });
   }, [staffMembers, currentUser, schools, selectedSchoolId, deferredQuery]);
 
-  const upcomingStaffBirthdays = useMemo(() => {
-    try {
-      const todayIso = jalaliToIso(todayJalali());
-      const baseDate = new Date(todayIso + 'T12:00:00');
-      if (Number.isNaN(baseDate.getTime())) return [];
-      const daysByMonthDay: Record<string, number> = {};
-      for (let offset = 0; offset <= 7; offset++) {
-        const date = new Date(baseDate);
-        date.setDate(date.getDate() + offset);
-        const jalali = jalaliFromGregorian(date.toISOString().slice(0, 10));
-        const key = latinDigits(jalali).replace(/\D/g, '').slice(4, 8);
-        if (key.length === 4) daysByMonthDay[key] = offset;
-      }
-      return staffMembers
-        .filter((person) => person.active && canUserAccessStaff(currentUser, person, schools))
-        .map((person) => {
-          const birthDigits = latinDigits(person.birth_date || '').replace(/\D/g, '');
-          const phone = latinDigits(person.phone || '').replace(/\D/g, '');
-          const day = birthDigits.length === 8 ? daysByMonthDay[birthDigits.slice(4, 8)] : undefined;
-          return day !== undefined && /^09\d{9}$/.test(phone) ? { staff: person, daysUntil: day } : null;
-        })
-        .filter((item): item is { staff: StaffMember; daysUntil: number } => item !== null)
-        .sort((a, b) => a.daysUntil - b.daysUntil || a.staff.name.localeCompare(b.staff.name, 'fa'));
-    } catch {
-      return [];
-    }
-  }, [staffMembers, currentUser, schools]);
+  const upcomingStaffBirthdays = useMemo(
+    () => getUpcomingStaffBirthdays(staffMembers, currentUser, schools, 7),
+    [staffMembers, currentUser, schools]
+  );
 
-  const handleOpenBirthdaySms = () => {
-    setSelectedBirthdayStaffIds(upcomingStaffBirthdays.map((item) => item.staff.id));
-    setIsBirthdaySmsModalOpen(true);
+  const handleOpenStaffSms = (opts?: {
+    templateId?: string;
+    staffIds?: number[];
+    audience?: AudienceFilter;
+  }) => {
+    setStaffSmsModal({ open: true, ...opts });
   };
 
-  const handleSendBirthdaySms = async () => {
-    const targets = upcomingStaffBirthdays.filter((item) => selectedBirthdayStaffIds.includes(item.staff.id));
-    if (!targets.length) {
-      setNotice({ type: 'error', text: 'حداقل یک نفر را برای ارسال پیامک انتخاب کنید.' });
-      return;
-    }
-    setIsSendingBirthdaySms(true);
-    try {
-      const permission = await requestNativeSmsPermission();
-      if (!permission.granted) {
-        setNotice({ type: 'error', text: permission.webOnly
-          ? 'ارسال پیامک مستقیم فقط در نسخه اندروید امکان‌پذیر است.'
-          : 'مجوز ارسال پیامک داده نشد؛ دسترسی پیامک را در تنظیمات اندروید فعال کنید.' });
-        return;
-      }
-      let sent = 0;
-      let failed = 0;
-      for (const item of targets) {
-        const message = 'همکار گرامی ' + item.staff.name + '، زادروزتان را تبریک می‌گوییم. با آرزوی سلامتی و موفقیت، مدرسة القرآن الکریم شهرضا';
-        try {
-          await sendNativeSimSms(item.staff.phone, message);
-          sent++;
-        } catch {
-          failed++;
-        }
-      }
-      setNotice({
-        type: failed ? 'error' : 'success',
-        text: 'پیامک تبریک برای ' + sent + ' نفر پذیرفته شد' + (failed ? ' و ارسال ' + failed + ' مورد ناموفق بود.' : '.'),
-      });
-      if (sent > 0) setIsBirthdaySmsModalOpen(false);
-    } catch (error) {
-      setNotice({ type: 'error', text: error instanceof Error ? error.message : 'ارسال پیامک با خطا روبه‌رو شد.' });
-    } finally {
-      setIsSendingBirthdaySms(false);
-    }
+  const handleOpenBirthdaySms = (staffIds?: number[]) => {
+    const validIds =
+      staffIds ||
+      upcomingStaffBirthdays.filter((b) => b.hasValidPhone).map((b) => b.staff.id);
+    handleOpenStaffSms({
+      templateId: 'birthday_warm',
+      staffIds: validIds,
+      audience: 'birthdays_week',
+    });
   };
 
   // Filter work logs
@@ -579,8 +546,8 @@ export const StaffScreen: React.FC = () => {
     }
     const hireYear = Number(latinDigits(staffHireYear).replace(/\D/g, ''));
     if (!Number.isInteger(hireYear) || hireYear < 1382 || hireYear > 1410) {
-      setFormTab('personal');
-      setStaffError('سال شروع همکاری با مدرسه را از ۱۳۸۲ به بعد انتخاب کنید.');
+      setFormTab('basic');
+      setStaffError('سال استخدام در مدرسه (۱۳۸۲ تا ۱۴۱۰) را انتخاب کنید.');
       return;
     }
 
@@ -711,6 +678,44 @@ export const StaffScreen: React.FC = () => {
     return matching.length > 0 ? matching : accessibleSchools;
   };
 
+  const parseDecimalInput = (raw: string): number => {
+    const clean = latinDigits(raw).replace(/[^0-9.]/g, '');
+    const parts = clean.split('.');
+    const normalized = parts.length > 2 ? parts[0] + '.' + parts.slice(1).join('') : clean;
+    if (!normalized || normalized === '.') return 0;
+    const n = Number(normalized);
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  const populateSingleWorkLogFields = (chosenStaffId: number, chosenSchoolId: number) => {
+    const st = staffMembers.find((s) => s.id === chosenStaffId);
+    const existingLog = staffWorkLogs.find((log) =>
+      log.staff_id === chosenStaffId && Number(log.school_id) === Number(chosenSchoolId) && log.month_name === selectedMonth
+    );
+    const defaultWeekly = Number.parseFloat(latinDigits(st?.weekly_hours || '').replace(/[^0-9.]/g, '')) || 0;
+    const monthlyHours = existingLog ? Number(existingLog.work_hours || 0) : roundHours(defaultWeekly * 4);
+    const weeklyHours = existingLog ? roundHours((Number(existingLog.work_hours) || 0) / 4) : defaultWeekly;
+
+    setWorkLogWeeklyHours(weeklyHours > 0 ? String(weeklyHours) : '');
+    setWorkLogHours(monthlyHours > 0 ? String(monthlyHours) : '');
+    setWorkLogOvertime(existingLog?.overtime_hours ? String(existingLog.overtime_hours) : '');
+    setWorkLogSessions(existingLog?.sessions_count ? String(existingLog.sessions_count) : '');
+    setWorkLogAbsent(existingLog?.absent_hours ? String(existingLog.absent_hours) : '');
+    const paid = Number(existingLog?.leave_paid_hours) || 0;
+    const unpaid = Number(existingLog?.leave_unpaid_hours) || 0;
+    if (unpaid > 0 && paid === 0) {
+      setWorkLogLeaveType('unpaid');
+      setWorkLogLeaveHours(String(unpaid));
+    } else if (paid > 0) {
+      setWorkLogLeaveType('paid');
+      setWorkLogLeaveHours(String(paid));
+    } else {
+      setWorkLogLeaveType('paid');
+      setWorkLogLeaveHours('');
+    }
+    setWorkLogNotes(existingLog?.notes || '');
+  };
+
   // Open Work Log Modal
   const handleOpenWorkLog = (staffId?: number) => {
     const chosenId = staffId || filteredStaff[0]?.id || 1;
@@ -722,15 +727,7 @@ export const StaffScreen: React.FC = () => {
         : choices[0]?.id || st?.school_id || 1;
     setWorkLogStaffId(chosenId);
     setWorkLogSchoolId(defaultSc);
-    const existingLog = staffWorkLogs.find((log) =>
-      log.staff_id === chosenId && Number(log.school_id) === Number(defaultSc) && log.month_name === selectedMonth
-    );
-    const weeklyHours = Number.parseFloat(latinDigits(st?.weekly_hours || '').replace(/[^0-9.]/g, '')) || 0;
-    setWorkLogHours(String(existingLog?.work_hours ?? weeklyHours * 4));
-    setWorkLogOvertime(String(existingLog?.overtime_hours ?? ''));
-    setWorkLogSessions(String(existingLog?.sessions_count ?? ''));
-    setWorkLogAbsent(String(existingLog?.absent_hours ?? ''));
-    setWorkLogNotes(existingLog?.notes || '');
+    populateSingleWorkLogFields(chosenId, defaultSc);
     setWorkLogError('');
     setIsWorkLogModalOpen(true);
   };
@@ -739,13 +736,23 @@ export const StaffScreen: React.FC = () => {
   const handleSaveWorkLog = (e: React.FormEvent) => {
     e.preventDefault();
     setWorkLogError('');
-    const hours = Number(latinDigits(workLogHours).replace(/\D/g, '')) || 0;
-    const overtime = Number(latinDigits(workLogOvertime).replace(/\D/g, '')) || 0;
-    const sessions = Number(latinDigits(workLogSessions).replace(/\D/g, '')) || 0;
-    const absent = Number(latinDigits(workLogAbsent).replace(/\D/g, '')) || 0;
+    const weekly = parseDecimalInput(workLogWeeklyHours);
+    const hours = workLogHours.trim() !== '' ? parseDecimalInput(workLogHours) : roundHours(weekly * 4);
+    const overtime = parseDecimalInput(workLogOvertime);
+    const sessions = parseDecimalInput(workLogSessions);
+    const absent = parseDecimalInput(workLogAbsent);
+    const leaveHours = parseDecimalInput(workLogLeaveHours);
 
     if (hours === 0 && sessions === 0 && overtime === 0) {
-      setWorkLogError('حداقل میزان ساعات کارکرد یا تعداد جلسات را وارد نمایید.');
+      setWorkLogError('حداقل میزان ساعت کار در هفته / ماه یا تعداد جلسات را وارد نمایید.');
+      return;
+    }
+    if ([hours, overtime, sessions, absent, leaveHours].some((v) => !Number.isFinite(v) || v < 0)) {
+      setWorkLogError('مقادیر عددی نامعتبر است.');
+      return;
+    }
+    if (hours > 0 && absent + leaveHours > hours) {
+      setWorkLogError('مجموع ساعات غیبت و مرخصی نمی‌تواند بیشتر از ساعات کارکرد ماهانه باشد.');
       return;
     }
 
@@ -769,8 +776,8 @@ export const StaffScreen: React.FC = () => {
       overtime_hours: overtime,
       sessions_count: sessions,
       absent_hours: absent,
-      leave_paid_hours: Number(existingLog?.leave_paid_hours) || 0,
-      leave_unpaid_hours: Number(existingLog?.leave_unpaid_hours) || 0,
+      leave_paid_hours: workLogLeaveType === 'paid' ? leaveHours : 0,
+      leave_unpaid_hours: workLogLeaveType === 'unpaid' ? leaveHours : 0,
       seniority_monthly_amount: existingLog?.seniority_monthly_amount ?? (Number(st.seniority_monthly_amount) || 0),
       notes: workLogNotes.trim(),
       recorded_by: currentUser?.name || 'مدیر مدرسه',
@@ -790,10 +797,13 @@ export const StaffScreen: React.FC = () => {
       const existing = staffWorkLogs.find((log) =>
         log.staff_id === person.id && Number(log.school_id) === schoolId && log.month_name === selectedMonth
       );
-      const weekly = Number.parseFloat(latinDigits(person.weekly_hours || '').replace(/[^0-9.]/g, '')) || 0;
+      const defaultWeekly = Number.parseFloat(latinDigits(person.weekly_hours || '').replace(/[^0-9.]/g, '')) || 0;
+      const monthlyHours = existing ? Number(existing.work_hours || 0) : roundHours(defaultWeekly * 4);
+      const weeklyHours = existing ? roundHours((Number(existing.work_hours) || 0) / 4) : defaultWeekly;
       rows[person.id] = {
         enabled: true,
-        hours: String(existing?.work_hours ?? weekly * 4),
+        weekly: String(weeklyHours),
+        hours: String(monthlyHours),
         overtime: String(existing?.overtime_hours ?? 0),
         sessions: String(existing?.sessions_count ?? 0),
         absent: String(existing?.absent_hours ?? 0),
@@ -841,7 +851,7 @@ export const StaffScreen: React.FC = () => {
       const absent = toNumber(draft.absent);
       const paid = toNumber(draft.paidLeave);
       const unpaid = toNumber(draft.unpaidLeave);
-      const values = [hours, toNumber(draft.overtime), toNumber(draft.sessions), absent, paid, unpaid];
+      const values = [toNumber(draft.weekly), hours, toNumber(draft.overtime), toNumber(draft.sessions), absent, paid, unpaid];
       return values.some((value) => !Number.isFinite(value) || value < 0) || absent + paid + unpaid > hours;
     });
     if (invalid) {
@@ -1026,6 +1036,15 @@ export const StaffScreen: React.FC = () => {
 
               <button
                 type="button"
+                onClick={() => handleOpenStaffSms({ templateId: 'eid_nowruz', audience: 'all' })}
+                className="w-full sm:w-auto px-3.5 py-2.5 rounded-2xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs transition-all active:scale-95 flex items-center justify-center gap-1.5 border border-white/25"
+              >
+                <MessageSquare className="w-4 h-4" />
+                <span>پیامک مناسبتی پرسنل</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setIsExcelModalOpen(true)}
                 className="w-full sm:w-auto px-3.5 py-2.5 rounded-2xl bg-white/95 hover:bg-white text-[#341648] font-bold text-xs shadow-sm transition-all active:scale-95 flex items-center justify-center gap-1.5 border border-amber-300/60"
               >
@@ -1176,22 +1195,76 @@ export const StaffScreen: React.FC = () => {
         {/* Tab 1: Staff Directory */}
         {activeTab === 'staff' && (
           <div className="space-y-4">
-            <div className="bg-white rounded-2xl border border-[#e5dde8] p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-2">
-                <CalendarDays className="w-5 h-5 text-purple-700 mt-0.5" />
-                <div>
-                  <div className="text-xs font-bold text-[#341648]">یادآوری تولد کارکنان</div>
-                  <div className="text-[11px] text-gray-500 mt-1">
-                    {upcomingStaffBirthdays.length
-                      ? upcomingStaffBirthdays.map((item) => item.daysUntil === 0 ? item.staff.name + ' (امروز)' : item.staff.name + ' (' + item.daysUntil + ' روز دیگر)').join('، ')
-                      : 'در ۷ روز آینده تولدی با شماره همراه معتبر ثبت نشده است.'}
+            <div className="bg-white rounded-2xl border border-[#e5dde8] p-3.5 sm:p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 border border-amber-200/70 flex items-center justify-center shrink-0">
+                    <Cake className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-black text-[#341648]">
+                      یادآوری تولد همکاران (۷ روز آینده) و پیامک مناسبتی
+                    </div>
+                    <div className="text-[11px] text-gray-500 mt-0.5">
+                      {upcomingStaffBirthdays.length > 0
+                        ? `${toPersianDigits(upcomingStaffBirthdays.length)} همکار در یک هفته آینده سالروز تولد دارند.`
+                        : 'در ۷ روز آینده تولدی ثبت نشده است؛ برای ارسال تبریک اعیاد یا پیامک به پرسنل از دکمه روبه‌رو استفاده کنید.'}
+                    </div>
                   </div>
                 </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {upcomingStaffBirthdays.some((b) => b.hasValidPhone) && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenBirthdaySms()}
+                      className="px-3.5 py-2 rounded-xl bg-[#62205f] hover:opacity-95 text-white text-xs font-bold whitespace-nowrap"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      ارسال تبریک تولدها
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleOpenStaffSms({ templateId: 'eid_nowruz', audience: 'all' })}
+                    className="px-3.5 py-2 rounded-xl border border-[#e5dde8] bg-[#fcfaff] hover:bg-purple-50 text-[#341648] text-xs font-bold whitespace-nowrap flex items-center gap-1.5"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5 text-purple-700" />
+                    <span>پیامک اعیاد و مناسبت‌ها</span>
+                  </button>
+                </div>
               </div>
-              <button type="button" onClick={handleOpenBirthdaySms} disabled={upcomingStaffBirthdays.length === 0}
-                className="px-3 py-2 rounded-xl bg-purple-700 text-white text-xs font-bold disabled:opacity-40">
-                انتخاب و ارسال پیامک تبریک
-              </button>
+
+              {upcomingStaffBirthdays.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-gray-100">
+                  {upcomingStaffBirthdays.map((item) => {
+                    const greeted = wasStaffGreetedRecently(item.staff, smsLogs, 10);
+                    return (
+                      <div
+                        key={item.staff.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#fcfaff] border border-[#ede5ef] text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-[#341648] truncate">{item.staff.name}</div>
+                          <div className="text-[11px] text-gray-500 mt-0.5 truncate">
+                            {formatBirthdayCountdownLabel(item.daysUntil)} · {item.jalaliDateLabel}
+                            {greeted ? ' · تبریک ارسال شد' : !item.hasValidPhone ? ' · بدون موبایل معتبر' : ''}
+                          </div>
+                        </div>
+                        {item.hasValidPhone && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenBirthdaySms([item.staff.id])}
+                            className="px-2.5 py-1.5 rounded-lg bg-white border border-purple-200 hover:bg-purple-50 text-[#62205f] text-[11px] font-bold shrink-0 whitespace-nowrap"
+                          >
+                            {greeted ? 'ارسال مجدد' : 'ارسال تبریک'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
             <div className="bg-white rounded-3xl p-4 border border-[#e5dde8] shadow-xs">
               <PersianSearchInput
@@ -1256,6 +1329,7 @@ export const StaffScreen: React.FC = () => {
                               <div className="text-[11px] text-gray-500 mt-0.5 truncate">
                                 {st.role_title}
                                 {st.father_name ? ` • فرزند ${st.father_name}` : ''}
+                                {st.hire_year ? ` • استخدام ${st.hire_year}` : ''}
                               </div>
                               <div className="flex flex-wrap items-center gap-1 mt-1.5">
                                 {staffSchoolsList.slice(0, 2).map((sname, idx) => (
@@ -1368,6 +1442,23 @@ export const StaffScreen: React.FC = () => {
                             <Printer className="w-3.5 h-3.5" />
                             <span>فیش</span>
                           </button>
+                          {isValidStaffSmsPhone(st.phone) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOpenStaffSms({
+                                  templateId: 'appreciation',
+                                  staffIds: [st.id],
+                                  audience: 'all',
+                                })
+                              }
+                              className="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200/70 font-bold flex items-center gap-1 text-[11px]"
+                              title="ارسال پیامک به این همکار"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" />
+                              <span>پیامک</span>
+                            </button>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-1">
@@ -1469,12 +1560,15 @@ export const StaffScreen: React.FC = () => {
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-3 text-xs text-gray-600">
-                          <span>ساعات عادی: <strong className="font-mono text-purple-900">{log.work_hours} ساعت</strong></span>
+                          <span>ساعات ماه: <strong className="font-mono text-purple-900">{log.work_hours} ساعت</strong> <span className="text-[11px] text-gray-400">({roundHours(log.work_hours / 4)} هفتگی × ۴)</span></span>
                           <span>•</span>
                           <span>اضافه‌کار: <strong className="font-mono text-amber-700">{log.overtime_hours} ساعت</strong></span>
                           <span>غیبت: <strong className="font-mono text-rose-700">{log.absent_hours || 0} ساعت</strong></span>
                           <span>مرخصی با حقوق: <strong className="font-mono text-emerald-700">{log.leave_paid_hours || 0} ساعت</strong></span>
                           <span>مرخصی بدون حقوق: <strong className="font-mono text-rose-700">{log.leave_unpaid_hours || 0} ساعت</strong></span>
+                          {(log.seniority_monthly_amount || 0) > 0 && (
+                            <span>پایه سنوات: <strong className="font-mono text-indigo-700">{formatRial(log.seniority_monthly_amount || 0)} ریال</strong></span>
+                          )}
                           {log.sessions_count ? (
                             <>
                               <span>•</span>
@@ -1754,13 +1848,14 @@ export const StaffScreen: React.FC = () => {
                 <span>تحصیلات، سوابق و تدریس</span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                <div><span className="text-gray-400">سال استخدام در مدرسه:</span> <strong className="font-mono tabular-nums">{viewingStaff.hire_year || 'ثبت‌نشده'}</strong></div>
                 <div><span className="text-gray-400">مدرک تحصیلی:</span> <strong>{viewingStaff.education_degree || '---'}</strong></div>
-                <div className="sm:col-span-2"><span className="text-gray-400">رشته تحصیلی:</span> <strong>{viewingStaff.education_field || '---'}</strong></div>
+                <div><span className="text-gray-400">رشته تحصیلی:</span> <strong>{viewingStaff.education_field || '---'}</strong></div>
                 <div><span className="text-gray-400">سابقه تا ۱۴۰۵/۶:</span> <strong>{viewingStaff.experience_years || '---'}</strong></div>
                 <div><span className="text-gray-400">تدریس هفتگی:</span> <strong>{viewingStaff.weekly_hours || '---'}</strong></div>
                 <div><span className="text-gray-400">پایه تدریس:</span> <strong>{viewingStaff.teaching_grade || '---'}</strong></div>
                 <div><span className="text-gray-400">تعداد دانش‌آموز:</span> <strong>{viewingStaff.student_count || '---'}</strong></div>
-                <div><span className="text-gray-400">چند کلاس / خصوصی:</span> <strong>{viewingStaff.private_teaching || '---'}</strong></div>
+                <div className="sm:col-span-2"><span className="text-gray-400">چند کلاس / خصوصی:</span> <strong>{viewingStaff.private_teaching || '---'}</strong></div>
               </div>
             </div>
 
@@ -1802,6 +1897,14 @@ export const StaffScreen: React.FC = () => {
                       ? `${formatRial(viewingStaff.hourly_rate)} ساعتی`
                       : viewingStaff.base_salary
                       ? `${formatRial(viewingStaff.base_salary)} پایه`
+                      : 'تعیین‌نشده'}
+                  </strong>
+                </div>
+                <div className="sm:col-span-2">
+                  <span className="text-gray-400">پایه سنوات ماهانه مصوب سال جاری:</span>{' '}
+                  <strong className="font-mono tabular-nums text-purple-900">
+                    {viewingStaff.seniority_monthly_amount
+                      ? `${formatRial(viewingStaff.seniority_monthly_amount)} ریال`
                       : 'تعیین‌نشده'}
                   </strong>
                 </div>
@@ -1967,7 +2070,7 @@ export const StaffScreen: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label className="block text-xs font-bold text-[#341648] mb-1">سمت / عنوان شغلی</label>
                         <input
@@ -1995,6 +2098,26 @@ export const StaffScreen: React.FC = () => {
                           <option value="hourly">ساعتی (کارکرد بر مبنای ساعت)</option>
                           <option value="monthly">ماهانه ثابت</option>
                           <option value="session">جلسه‌ای</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">
+                          سال استخدام در مدرسه <span className="text-rose-500">*</span>
+                        </label>
+                        <select
+                          value={staffHireYear}
+                          onChange={(e) => setStaffHireYear(e.target.value)}
+                          className={`w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border text-xs font-bold ${
+                            !staffHireYear && staffError.includes('استخدام') ? 'border-rose-400 bg-rose-50/40' : 'border-[#e5dde8]'
+                          }`}
+                        >
+                          <option value="">انتخاب سال (الزامی)</option>
+                          {Array.from({ length: 29 }, (_, index) => 1382 + index).map((year) => (
+                            <option key={year} value={year}>
+                              {year.toLocaleString('fa-IR', { useGrouping: false })}
+                            </option>
+                          ))}
                         </select>
                       </div>
                     </div>
@@ -2072,13 +2195,6 @@ export const StaffScreen: React.FC = () => {
                           className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono"
                           dir="ltr"
                         />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-[#341648] mb-1">سال شروع همکاری با مدرسه *</label>
-                        <select value={staffHireYear} onChange={(e) => setStaffHireYear(e.target.value)} className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-bold">
-                          <option value="">انتخاب سال</option>
-                          {Array.from({ length: 29 }, (_, index) => 1382 + index).map((year) => <option key={year} value={year}>{year.toLocaleString('fa-IR')}</option>)}
-                        </select>
                       </div>
                       <div>
                         <label className="block text-xs font-bold text-[#341648] mb-1">شماره شناسنامه</label>
@@ -2500,45 +2616,14 @@ export const StaffScreen: React.FC = () => {
       )}
 
 
-      {/* Staff Birthday SMS Modal */}
-      {isBirthdaySmsModalOpen && (
-        <div className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-5 space-y-4 shadow-2xl border border-[#e5dde8] max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-              <div>
-                <h4 className="text-base font-bold text-[#341648]">ارسال پیامک تبریک تولد</h4>
-                <p className="text-[11px] text-gray-500 mt-1">فقط افراد انتخاب‌شده پیامک دریافت می‌کنند؛ ارسال با سیم‌کارت دستگاه انجام می‌شود.</p>
-              </div>
-              <button type="button" onClick={() => setIsBirthdaySmsModalOpen(false)} className="text-gray-400 text-lg font-bold">✕</button>
-            </div>
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-gray-700">{selectedBirthdayStaffIds.length} نفر انتخاب شده</span>
-              <button type="button" onClick={() => setSelectedBirthdayStaffIds(upcomingStaffBirthdays.map((item) => item.staff.id))} className="text-purple-700 font-bold">انتخاب همه</button>
-            </div>
-            <div className="space-y-2">
-              {upcomingStaffBirthdays.map((item) => (
-                <label key={item.staff.id} className="flex items-center justify-between gap-3 rounded-xl border border-gray-100 p-3 text-xs">
-                  <span className="flex items-center gap-2">
-                    <input type="checkbox" checked={selectedBirthdayStaffIds.includes(item.staff.id)}
-                      onChange={(e) => setSelectedBirthdayStaffIds((prev) => e.target.checked
-                        ? [...prev, item.staff.id] : prev.filter((id) => id !== item.staff.id))} />
-                    <span className="font-bold text-[#341648]">{item.staff.name}</span>
-                    <span className="text-gray-500">{item.staff.phone}</span>
-                  </span>
-                  <span className="text-[10px] text-purple-700">{item.daysUntil === 0 ? 'امروز' : item.daysUntil + ' روز دیگر'}</span>
-                </label>
-              ))}
-            </div>
-            <div className="flex justify-end gap-2 border-t border-gray-100 pt-3">
-              <button type="button" onClick={() => setIsBirthdaySmsModalOpen(false)} className="px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-600">انصراف</button>
-              <button type="button" onClick={() => void handleSendBirthdaySms()} disabled={isSendingBirthdaySms || selectedBirthdayStaffIds.length === 0}
-                className="px-4 py-2.5 rounded-xl bg-purple-700 text-white text-xs font-bold disabled:opacity-50">
-                {isSendingBirthdaySms ? 'در حال ارسال...' : 'ارسال پیامک‌های انتخاب‌شده'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <StaffOccasionSmsModal
+        isOpen={staffSmsModal.open}
+        onClose={() => setStaffSmsModal({ open: false })}
+        initialTemplateId={staffSmsModal.templateId}
+        initialSelectedStaffIds={staffSmsModal.staffIds}
+        initialSchoolId={selectedSchoolId}
+        initialAudienceFilter={staffSmsModal.audience}
+      />
 
       {/* Bulk Monthly Work Log Modal */}
       {isBulkWorkLogModalOpen && (
@@ -2547,7 +2632,7 @@ export const StaffScreen: React.FC = () => {
             <div className="flex items-center justify-between border-b border-gray-100 pb-3 gap-3">
               <div>
                 <h4 className="text-base font-bold text-[#341648]">تأیید گروهی کارکرد ماه {selectedMonth}</h4>
-                <p className="text-[11px] text-gray-500 mt-1">ساعات پایه هر نفر از ساعت هفتگی × ۴ محاسبه شده؛ فقط اطلاعات لازم را بررسی و اصلاح کنید.</p>
+                <p className="text-[11px] text-gray-500 mt-1">با وارد کردن ساعت کار در هفته، ساعات ماه به‌صورت خودکار (× ۴) محاسبه می‌شود؛ غیبت و مرخصی بدون حقوق از پرداخت کسر می‌گردند.</p>
               </div>
               <button type="button" onClick={() => setIsBulkWorkLogModalOpen(false)} className="text-gray-400 text-lg font-bold">✕</button>
             </div>
@@ -2570,10 +2655,11 @@ export const StaffScreen: React.FC = () => {
                   const person = staffMembers.find((item) => item.id === Number(id));
                   if (!person) return null;
                   const fields = [
-                    ['hours', 'ساعات ماه (هفتگی × ۴)'],
+                    ['weekly', 'ساعت در هفته'],
+                    ['hours', 'ساعات ماه (×۴)'],
                     ['overtime', 'اضافه‌کار'],
-                    ['sessions', 'تعداد جلسات'],
-                    ['absent', 'غیبت / کسرکار'],
+                    ['sessions', 'جلسات'],
+                    ['absent', 'غیبت (ساعت)'],
                     ['paidLeave', 'مرخصی با حقوق'],
                     ['unpaidLeave', 'مرخصی بدون حقوق'],
                   ] as const;
@@ -2586,12 +2672,24 @@ export const StaffScreen: React.FC = () => {
                         </label>
                         <span className="text-[10px] text-gray-500">{person.role_title}</span>
                       </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
                         {fields.map(([key, label]) => (
                           <div key={key}>
                             <label className="block text-[10px] font-semibold text-gray-600 mb-1">{label}</label>
                             <input type="number" min="0" step="0.5" inputMode="decimal" value={draft[key]}
-                              onChange={(e) => setBulkWorkLogDrafts((prev) => ({ ...prev, [Number(id)]: { ...prev[Number(id)], [key]: e.target.value } }))}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setBulkWorkLogDrafts((prev) => {
+                                  const cur = prev[Number(id)];
+                                  const next: BulkWorkLogDraft = { ...cur, [key]: val };
+                                  if (key === 'weekly') {
+                                    next.hours = val.trim() === '' ? '0' : String(roundHours(parseDecimalInput(val) * 4));
+                                  } else if (key === 'hours') {
+                                    next.weekly = val.trim() === '' ? '0' : String(roundHours(parseDecimalInput(val) / 4));
+                                  }
+                                  return { ...prev, [Number(id)]: next };
+                                });
+                              }}
                               disabled={!draft.enabled}
                               className="w-full px-2 py-2 bg-[#fdfcfd] rounded-lg border border-[#e5dde8] text-xs font-mono text-left disabled:opacity-50" dir="ltr" />
                           </div>
@@ -2611,145 +2709,247 @@ export const StaffScreen: React.FC = () => {
       )}
 
       {/* Work Log Modal */}
-      {isWorkLogModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-[#e5dde8]">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-              <h4 className="text-base font-bold text-[#341648]">ثبت کارکرد ماهانه ({selectedMonth})</h4>
-              <button
-                type="button"
-                onClick={() => setIsWorkLogModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600 text-sm font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            {workLogError && (
-              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-semibold">
-                {workLogError}
-              </div>
-            )}
-
-            <form onSubmit={handleSaveWorkLog} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-bold text-[#341648] mb-1">انتخاب معلم یا پرسنل</label>
-                <select
-                  value={workLogStaffId}
-                  onChange={(e) => {
-                    const nextId = Number(e.target.value);
-                    setWorkLogStaffId(nextId);
-                    const nextStaff = staffMembers.find((s) => s.id === nextId);
-                    const nextChoices = getTargetSchoolChoicesForStaff(nextStaff);
-                    setWorkLogSchoolId(nextChoices[0]?.id || nextStaff?.school_id || 1);
-                  }}
-                  className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-bold text-[#302735]"
-                >
-                  {filteredStaff.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.role_title})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#341648] mb-1">ثبت کارکرد برای مدرسه</label>
-                <select
-                  value={workLogSchoolId}
-                  onChange={(e) => setWorkLogSchoolId(Number(e.target.value))}
-                  className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-bold text-[#302735]"
-                >
-                  {workLogSchoolChoices.map((sc) => (
-                    <option key={sc.id} value={sc.id}>
-                      {sc.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-[#341648] mb-1">ساعات کارکرد عادی</label>
-                  <input
-                    type="number"
-                    value={workLogHours}
-                    onChange={(e) => setWorkLogHours(e.target.value)}
-                    placeholder="مثال: 64"
-                    className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono text-left focus:outline-hidden"
-                    dir="ltr"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[#341648] mb-1">ساعات اضافه‌کار (۱.۴)</label>
-                  <input
-                    type="number"
-                    value={workLogOvertime}
-                    onChange={(e) => setWorkLogOvertime(e.target.value)}
-                    placeholder="مثال: 12"
-                    className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono text-left focus:outline-hidden"
-                    dir="ltr"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-[#341648] mb-1">تعداد جلسات</label>
-                  <input
-                    type="number"
-                    value={workLogSessions}
-                    onChange={(e) => setWorkLogSessions(e.target.value)}
-                    placeholder="مثال: 16"
-                    className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono text-left focus:outline-hidden"
-                    dir="ltr"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[#341648] mb-1">کسر کار یا غیبت (ساعت)</label>
-                  <input
-                    type="number"
-                    value={workLogAbsent}
-                    onChange={(e) => setWorkLogAbsent(e.target.value)}
-                    placeholder="0"
-                    className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono text-left focus:outline-hidden"
-                    dir="ltr"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#341648] mb-1">توضیحات</label>
-                <input
-                  type="text"
-                  value={workLogNotes}
-                  onChange={(e) => setWorkLogNotes(e.target.value)}
-                  placeholder="توضیحات کارکرد..."
-                  className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs focus:outline-hidden"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
+      {isWorkLogModalOpen && (() => {
+        const previewMonthly = workLogHours.trim() !== ''
+          ? parseDecimalInput(workLogHours)
+          : roundHours(parseDecimalInput(workLogWeeklyHours) * 4);
+        const previewAbsent = parseDecimalInput(workLogAbsent);
+        const previewLeave = parseDecimalInput(workLogLeaveHours);
+        const previewPayable = Math.max(
+          0,
+          roundHours(previewMonthly - previewAbsent - (workLogLeaveType === 'unpaid' ? previewLeave : 0))
+        );
+        return (
+          <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-[#e5dde8] max-h-[92vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                <h4 className="text-base font-bold text-[#341648]">ثبت کارکرد ماهانه ({selectedMonth})</h4>
                 <button
                   type="button"
                   onClick={() => setIsWorkLogModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-600"
+                  className="text-gray-400 hover:text-gray-600 text-sm font-bold"
                 >
-                  انصراف
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs shadow-md active:scale-95"
-                >
-                  ثبت کارکرد
+                  ✕
                 </button>
               </div>
-            </form>
+
+              {workLogError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-semibold">
+                  {workLogError}
+                </div>
+              )}
+
+              <form onSubmit={handleSaveWorkLog} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-[#341648] mb-1">انتخاب معلم یا پرسنل</label>
+                  <select
+                    value={workLogStaffId}
+                    onChange={(e) => {
+                      const nextId = Number(e.target.value);
+                      setWorkLogStaffId(nextId);
+                      const nextStaff = staffMembers.find((s) => s.id === nextId);
+                      const nextChoices = getTargetSchoolChoicesForStaff(nextStaff);
+                      const nextSc = nextChoices[0]?.id || nextStaff?.school_id || 1;
+                      setWorkLogSchoolId(nextSc);
+                      populateSingleWorkLogFields(nextId, nextSc);
+                    }}
+                    className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-bold text-[#302735]"
+                  >
+                    {filteredStaff.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.role_title})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#341648] mb-1">ثبت کارکرد برای مدرسه</label>
+                  <select
+                    value={workLogSchoolId}
+                    onChange={(e) => {
+                      const nextSc = Number(e.target.value);
+                      setWorkLogSchoolId(nextSc);
+                      populateSingleWorkLogFields(workLogStaffId, nextSc);
+                    }}
+                    className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-bold text-[#302735]"
+                  >
+                    {workLogSchoolChoices.map((sc) => (
+                      <option key={sc.id} value={sc.id}>
+                        {sc.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#341648] mb-1">ساعت کار در هفته</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      inputMode="decimal"
+                      value={workLogWeeklyHours}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setWorkLogWeeklyHours(val);
+                        setWorkLogHours(val.trim() === '' ? '' : String(roundHours(parseDecimalInput(val) * 4)));
+                      }}
+                      placeholder="مثال: 16"
+                      className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono text-left focus:outline-hidden"
+                      dir="ltr"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#341648] mb-1">ساعات ماه (هفتگی × ۴)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      inputMode="decimal"
+                      value={workLogHours}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setWorkLogHours(val);
+                        setWorkLogWeeklyHours(val.trim() === '' ? '' : String(roundHours(parseDecimalInput(val) / 4)));
+                      }}
+                      placeholder="مثال: 64"
+                      className="w-full px-3 py-2.5 bg-purple-50/70 rounded-xl border border-purple-200 text-xs font-mono font-bold text-purple-950 text-left focus:outline-hidden"
+                      dir="ltr"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#341648] mb-1">ساعات اضافه‌کار (۱.۴)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      inputMode="decimal"
+                      value={workLogOvertime}
+                      onChange={(e) => setWorkLogOvertime(e.target.value)}
+                      placeholder="0"
+                      className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono text-left focus:outline-hidden"
+                      dir="ltr"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#341648] mb-1">تعداد جلسات</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      inputMode="numeric"
+                      value={workLogSessions}
+                      onChange={(e) => setWorkLogSessions(e.target.value)}
+                      placeholder="0"
+                      className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono text-left focus:outline-hidden"
+                      dir="ltr"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#341648] mb-1">غیبت (ساعت - کسرکار)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      inputMode="decimal"
+                      value={workLogAbsent}
+                      onChange={(e) => setWorkLogAbsent(e.target.value)}
+                      placeholder="0"
+                      className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono text-left focus:outline-hidden"
+                      dir="ltr"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#341648] mb-1">مدت مرخصی (ساعت)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      inputMode="decimal"
+                      value={workLogLeaveHours}
+                      onChange={(e) => setWorkLogLeaveHours(e.target.value)}
+                      placeholder="0"
+                      className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono text-left focus:outline-hidden"
+                      dir="ltr"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#341648] mb-1.5">نوع مرخصی</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setWorkLogLeaveType('paid')}
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all ${
+                        workLogLeaveType === 'paid'
+                          ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                          : 'bg-[#fdfcfd] border-[#e5dde8] text-gray-600'
+                      }`}
+                    >
+                      مرخصی با حقوق (بدون کسر)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWorkLogLeaveType('unpaid')}
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all ${
+                        workLogLeaveType === 'unpaid'
+                          ? 'bg-rose-50 border-rose-400 text-rose-900'
+                          : 'bg-[#fdfcfd] border-[#e5dde8] text-gray-600'
+                      }`}
+                    >
+                      مرخصی بدون حقوق (کسر شود)
+                    </button>
+                  </div>
+                </div>
+
+                <div className="bg-[#fcfaff] border border-[#ede5ef] rounded-2xl px-3.5 py-2.5 flex items-center justify-between text-xs">
+                  <span className="text-gray-600">ساعات ماه: <strong className="font-mono text-[#341648]">{previewMonthly}</strong></span>
+                  <span className="text-purple-900 font-bold">ساعات قابل پرداخت: <strong className="font-mono">{previewPayable} ساعت</strong></span>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#341648] mb-1">توضیحات</label>
+                  <input
+                    type="text"
+                    value={workLogNotes}
+                    onChange={(e) => setWorkLogNotes(e.target.value)}
+                    placeholder="توضیحات کارکرد..."
+                    className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs focus:outline-hidden"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
+                  <button
+                    type="button"
+                    onClick={() => setIsWorkLogModalOpen(false)}
+                    className="px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-600"
+                  >
+                    انصراف
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs shadow-md active:scale-95"
+                  >
+                    ثبت کارکرد
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Payment Modal (Salary & Insurance) */}
       {isPaymentModalOpen && (
@@ -3010,7 +3210,7 @@ export const StaffScreen: React.FC = () => {
                 </h4>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-gray-50 p-3.5 rounded-xl text-xs border border-gray-200">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-gray-50 p-3.5 rounded-xl text-xs border border-gray-200">
                 <div>
                   <span className="text-gray-400">نام و نام خانوادگی:</span>
                   <div className="font-bold text-gray-900 mt-0.5">{printSlipData.staff.name}</div>
@@ -3029,6 +3229,10 @@ export const StaffScreen: React.FC = () => {
                   <span className="text-gray-400">کد ملی:</span>
                   <div className="font-mono font-bold text-gray-900 mt-0.5">{printSlipData.staff.national_id || '---'}</div>
                 </div>
+                <div>
+                  <span className="text-gray-400">سال استخدام:</span>
+                  <div className="font-mono font-bold text-gray-900 mt-0.5">{printSlipData.staff.hire_year || '---'}</div>
+                </div>
               </div>
 
               <div className="border border-gray-200 rounded-xl overflow-hidden text-xs">
@@ -3041,28 +3245,64 @@ export const StaffScreen: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    <tr>
-                      <td className="p-2.5">ساعات کارکرد موظف / عادی</td>
-                      <td className="p-2.5 text-center font-mono">{printSlipData.payroll.workHours} ساعت</td>
-                      <td className="p-2.5 text-left font-mono font-bold">
-                        {formatRial(printSlipData.payroll.workHours * printSlipData.payroll.hourlyRate)}
-                      </td>
-                    </tr>
+                    {printSlipData.staff.contract_type !== 'monthly' && (
+                      <tr>
+                        <td className="p-2.5">
+                          <div>ساعات کارکرد قابل پرداخت</div>
+                          {(printSlipData.payroll.absentHours > 0 || printSlipData.payroll.unpaidLeaveHours > 0) && (
+                            <div className="text-[10px] text-gray-500 mt-0.5">
+                              از {printSlipData.payroll.workHours} ساعت کارکرد ماهانه پس از کسر غیبت و مرخصی بدون حقوق
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-2.5 text-center font-mono">
+                          {printSlipData.payroll.payableHours} ساعت
+                        </td>
+                        <td className="p-2.5 text-left font-mono font-bold">
+                          {formatRial(printSlipData.payroll.hourlyWorkPay)}
+                        </td>
+                      </tr>
+                    )}
                     {printSlipData.payroll.overtimeHours > 0 && (
                       <tr>
                         <td className="p-2.5">ساعات اضافه‌کار (ضریب ۱.۴)</td>
                         <td className="p-2.5 text-center font-mono">{printSlipData.payroll.overtimeHours} ساعت</td>
                         <td className="p-2.5 text-left font-mono font-bold">
-                          {formatRial(Math.round(printSlipData.payroll.overtimeHours * printSlipData.payroll.hourlyRate * 1.4))}
+                          {formatRial(printSlipData.payroll.overtimePay)}
                         </td>
                       </tr>
                     )}
                     {printSlipData.payroll.baseSalary > 0 && (
                       <tr>
-                        <td className="p-2.5">حقوق پایه ماهانه</td>
-                        <td className="p-2.5 text-center font-mono">ثابت</td>
+                        <td className="p-2.5">
+                          <div>حقوق پایه ماهانه</div>
+                          {printSlipData.payroll.baseSalaryPay < printSlipData.payroll.baseSalary && (
+                            <div className="text-[10px] text-rose-700 mt-0.5">با کسر غیبت و مرخصی بدون حقوق</div>
+                          )}
+                        </td>
+                        <td className="p-2.5 text-center font-mono">
+                          {printSlipData.payroll.baseSalaryPay < printSlipData.payroll.baseSalary ? 'کسردار' : 'ثابت'}
+                        </td>
                         <td className="p-2.5 text-left font-mono font-bold">
-                          {formatRial(printSlipData.payroll.baseSalary)}
+                          {formatRial(printSlipData.payroll.baseSalaryPay)}
+                        </td>
+                      </tr>
+                    )}
+                    {(printSlipData.payroll.seniorityAmount > 0 || printSlipData.payroll.seniorityPay > 0) && (
+                      <tr>
+                        <td className="p-2.5">
+                          <div>پایه سنوات ماهانه</div>
+                          {printSlipData.payroll.seniorityPay < printSlipData.payroll.seniorityAmount && (
+                            <div className="text-[10px] text-rose-700 mt-0.5">
+                              نرخ پایه: {formatRial(printSlipData.payroll.seniorityAmount)} ریال (پس از کسر غیبت/مرخصی بدون حقوق)
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-2.5 text-center font-mono">
+                          {printSlipData.payroll.seniorityPay < printSlipData.payroll.seniorityAmount ? 'متناسب' : 'ماهانه'}
+                        </td>
+                        <td className="p-2.5 text-left font-mono font-bold">
+                          {formatRial(printSlipData.payroll.seniorityPay)}
                         </td>
                       </tr>
                     )}
@@ -3071,8 +3311,29 @@ export const StaffScreen: React.FC = () => {
                         <td className="p-2.5">تعداد جلسات تدریس قرآن</td>
                         <td className="p-2.5 text-center font-mono">{printSlipData.payroll.sessionsCount} جلسه</td>
                         <td className="p-2.5 text-left font-mono font-bold">
-                          {formatRial(printSlipData.payroll.sessionsCount * printSlipData.payroll.hourlyRate)}
+                          {formatRial(printSlipData.payroll.sessionsPay)}
                         </td>
+                      </tr>
+                    )}
+                    {printSlipData.payroll.paidLeaveHours > 0 && (
+                      <tr className="text-emerald-800 bg-emerald-50/30">
+                        <td className="p-2.5">مرخصی با حقوق (بدون کسر از دستمزد)</td>
+                        <td className="p-2.5 text-center font-mono">{printSlipData.payroll.paidLeaveHours} ساعت</td>
+                        <td className="p-2.5 text-left font-mono">بدون کسر</td>
+                      </tr>
+                    )}
+                    {printSlipData.payroll.absentHours > 0 && (
+                      <tr className="text-rose-700 bg-rose-50/30">
+                        <td className="p-2.5">غیبت ثبت‌شده</td>
+                        <td className="p-2.5 text-center font-mono">{printSlipData.payroll.absentHours} ساعت</td>
+                        <td className="p-2.5 text-left font-mono">کسر از کارکرد</td>
+                      </tr>
+                    )}
+                    {printSlipData.payroll.unpaidLeaveHours > 0 && (
+                      <tr className="text-rose-700 bg-rose-50/30">
+                        <td className="p-2.5">مرخصی بدون حقوق</td>
+                        <td className="p-2.5 text-center font-mono">{printSlipData.payroll.unpaidLeaveHours} ساعت</td>
+                        <td className="p-2.5 text-left font-mono">کسر از حقوق</td>
                       </tr>
                     )}
                     <tr className="bg-gray-50/60 font-bold">

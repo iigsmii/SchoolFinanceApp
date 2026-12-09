@@ -41,7 +41,13 @@ import { buildParsianCode, setSchoolRegistry } from '../utils/parsian';
 import { isUncollectedChequeTx } from '../utils/cheques';
 import { bankMatchesTxCode, isBankFeeRow, isFeeExpenseTx, normalizeBankText, safeDayDiff, type AutoMatch } from '../utils/bankReconcile';
 import { jalaliFromGregorian, todayGregorian, todayJalali, latinDigits } from '../utils/jalali';
-import { getStaffSchoolIds, parseSchoolIdList, userAssignedSchoolIds } from '../utils/staffHelpers';
+import {
+  computeStaffPayroll,
+  getStaffSchoolIds,
+  parseSchoolIdList,
+  type StaffPayrollSummary,
+  userAssignedSchoolIds,
+} from '../utils/staffHelpers';
 import { calculateStudentOverdue, calculateStudentTuitionBalance, DEFAULT_SMS_TEMPLATE, formatSmsTemplate } from '../utils/debt';
 import {
   DEFAULT_SPREADSHEET_ID,
@@ -147,7 +153,7 @@ interface AppContextType {
   smsTemplate: string;
   setSmsTemplate: (t: string) => void;
   recordSmsLog: (entry: {
-    kind?: 'tuition' | 'announcement';
+    kind?: 'tuition' | 'announcement' | 'staff';
     student_id?: number;
     student_name: string;
     school_id?: number;
@@ -163,7 +169,7 @@ interface AppContextType {
   }) => SmsLog;
   sendSmsReminder: (studentId: number, customMessage?: string, targetPhone?: string, recipient?: 'mother' | 'father') => { success: boolean; message: string; log: SmsLog };
   sendBatchSmsReminders: (studentIds?: number[]) => { sentCount: number; failedCount: number };
-  clearSmsLogs: (kind?: 'tuition' | 'announcement') => void;
+  clearSmsLogs: (kind?: 'tuition' | 'announcement' | 'staff') => void;
   clearAnnouncementSmsLogs: () => void;
 
   // Google Sheets & Cloud Connection
@@ -311,22 +317,7 @@ interface AppContextType {
   deleteStaffWorkLog: (id: number) => void;
   addPayrollPayment: (payment: Omit<PayrollPayment, 'id' | 'created_at'>) => PayrollPayment;
   deletePayrollPayment: (id: number) => void;
-  calculateStaffPayroll: (staffId: number, monthName: string) => {
-    workHours: number;
-    overtimeHours: number;
-    sessionsCount: number;
-    absentHours: number;
-    paidLeaveHours: number;
-    unpaidLeaveHours: number;
-    payableHours: number;
-    seniorityAmount: number;
-    hourlyRate: number;
-    baseSalary: number;
-    grossAmount: number;
-    insuranceEmployer: number;
-    insuranceEmployee: number;
-    netPayable: number;
-  };
+  calculateStaffPayroll: (staffId: number, monthName: string) => StaffPayrollSummary;
 
   // Auth
   isOfflineSession: boolean;
@@ -629,6 +620,12 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
   // Require explicit login on every fresh app session; never trust a previously cached role alone.
   const [currentUser, setCurrentUserState] = useState<User | null>(null);
+  // Strictly in-memory session credentials (never persisted) so an offline login or flaky
+  // background refresh can silently mint an online token once internet recovers without
+  // making the user retype their password.
+  const sessionCredRef = useRef<{ username: string; password: string } | null>(null);
+  const bgAuthPromiseRef = useRef<Promise<boolean> | null>(null);
+  const lastSessionAuthErrorRef = useRef<string | null>(null);
 
   const [currentScreen, setCurrentScreenState] = useState<ScreenType>('dashboard');
   const [screenHistory, setScreenHistory] = useState<ScreenType[]>([]);
@@ -1375,13 +1372,62 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     return p;
   };
 
+  const ensureOnlineSession = async (): Promise<boolean> => {
+    const existingToken = typeof localStorage !== 'undefined' && !!localStorage.getItem('school_finance_auth_token');
+    if (existingToken) return true;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+    if (bgAuthPromiseRef.current) {
+      const ok = await bgAuthPromiseRef.current;
+      if (ok) return true;
+    }
+    const cred = sessionCredRef.current;
+    if (!cred) return false;
+    let p: Promise<boolean> | null = null;
+    p = (async () => {
+      try {
+        const res = await apiLogin(cred.username, cred.password);
+        if (res.success && res.user) {
+          const freshUser = normalizeAuthenticatedUser(res.user as User);
+          await saveOfflineCredential(freshUser, cred.password);
+          lastSessionAuthErrorRef.current = null;
+          setIsOfflineSession(false);
+          try { localStorage.removeItem('school_finance_offline_session'); } catch {}
+          setCurrentUserState((prev) => (prev && prev.username === cred.username ? freshUser : prev));
+          return true;
+        }
+        if (res.kind === 'credentials' || res.kind === 'locked') {
+          sessionCredRef.current = null;
+          if (/غیرفعال|اشتباه/.test(String(res.error || ''))) {
+            removeOfflineCredential(cred.username);
+          }
+          try { localStorage.removeItem('school_finance_auth_token'); } catch {}
+          setCurrentUserState((prev) => (prev && prev.username === cred.username ? null : prev));
+        } else {
+          lastSessionAuthErrorRef.current = res.error || NET_MESSAGES.server;
+        }
+        return false;
+      } catch (err: any) {
+        const c = classifyFetchError(err);
+        lastSessionAuthErrorRef.current = c.message;
+        return false;
+      } finally {
+        if (bgAuthPromiseRef.current === p) bgAuthPromiseRef.current = null;
+      }
+    })();
+    bgAuthPromiseRef.current = p;
+    return p;
+  };
+
   /**
    * همگام‌سازی خودکار (دوره‌ای / برگشت به برنامه / برگشتن اینترنت): اگر فایل شیت از آخرین دریافت کامل تغییری
    * نکرده باشد فقط صف ارسال خالی می‌شود و جدول‌ها دوباره دانلود نمی‌شوند. دکمه‌های دستی همیشه کامل همگام می‌کنند.
    */
   const syncIfChanged = async (): Promise<boolean> => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
-    if (typeof localStorage !== 'undefined' && !localStorage.getItem('school_finance_auth_token')) return false;
+    if (typeof localStorage !== 'undefined' && !localStorage.getItem('school_finance_auth_token')) {
+      const authed = await ensureOnlineSession();
+      if (!authed) return false;
+    }
     const stale = Date.now() - lastFullSyncAt.current > 10 * 60 * 1000;
     if (!stale && lastStamp.current) {
       const stamp = await fetchSyncStamp(DEFAULT_WEBAPP_URL);
@@ -1417,7 +1463,6 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const runSync = async (targetSheetId?: string, pull: boolean = true, onHeartbeat?: () => void): Promise<boolean> => {
     await bigReady;
     const sId = extractSpreadsheetId(targetSheetId || spreadsheetId || DEFAULT_SPREADSHEET_ID);
-    const hasAuthToken = typeof localStorage !== 'undefined' && !!localStorage.getItem('school_finance_auth_token');
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setSyncProgress(0);
       setSyncStageText('');
@@ -1425,14 +1470,25 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       setSyncError(NET_MESSAGES.offline);
       return false;
     }
+    let hasAuthToken = typeof localStorage !== 'undefined' && !!localStorage.getItem('school_finance_auth_token');
     if (!hasAuthToken) {
-      setIsOfflineSession(true);
+      await ensureOnlineSession();
+      hasAuthToken = typeof localStorage !== 'undefined' && !!localStorage.getItem('school_finance_auth_token');
+    }
+    if (!hasAuthToken) {
       setSyncProgress(0);
       setSyncStageText('');
       setSyncStatus('error');
-      setSyncError('این جلسه به صورت آفلاین باز شده است؛ برای همگام‌سازی ابری، تأیید رمز ورود آنلاین را بزنید.');
+      if (sessionCredRef.current && lastSessionAuthErrorRef.current) {
+        setSyncError(lastSessionAuthErrorRef.current);
+      } else {
+        setIsOfflineSession(true);
+        setSyncError('این جلسه به صورت آفلاین باز شده است؛ برای همگام‌سازی ابری، تأیید رمز ورود آنلاین را بزنید.');
+      }
       return false;
     }
+    lastSessionAuthErrorRef.current = null;
+    setIsOfflineSession(false);
     setSyncStatus('syncing');
     setSyncError(null);
     setSyncProgress(20);
@@ -3033,7 +3089,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     calculateStudentTuitionBalance(studentId, transactions);
 
   const recordSmsLog: AppContextType['recordSmsLog'] = (entry) => {
-    const kind: 'tuition' | 'announcement' = entry.kind === 'announcement' ? 'announcement' : 'tuition';
+    const kind: 'tuition' | 'announcement' | 'staff' =
+      entry.kind === 'announcement' ? 'announcement' : entry.kind === 'staff' ? 'staff' : 'tuition';
     const id = `sms_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
     const sentAt = new Date().toISOString();
     const school = schools.find((sc) => Number(sc.id) === Number(entry.school_id));
@@ -3082,7 +3139,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       error: entry.error,
     };
 
-    if (kind === 'tuition') {
+    if (kind === 'tuition' || kind === 'staff') {
       setSmsLogs((prev) => [smsEntry, ...prev].slice(0, 2000));
     }
 
@@ -3185,8 +3242,11 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     return { sentCount, failedCount };
   };
 
-  const clearSmsLogs = (kind?: 'tuition' | 'announcement') => {
-    if (!kind || kind === 'tuition') setSmsLogs([]);
+  const clearSmsLogs = (kind?: 'tuition' | 'announcement' | 'staff') => {
+    if (!kind) setSmsLogs([]);
+    else if (kind === 'tuition' || kind === 'staff') {
+      setSmsLogs((prev) => prev.filter((l) => (l.kind || 'tuition') !== kind));
+    }
     if (!kind || kind === 'announcement') {
       setAnnouncementSmsLogs([]);
       try { localStorage.removeItem('school_finance_announcement_sms_logs'); } catch { /* ignore */ }
@@ -3342,10 +3402,15 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       ? prev.map((item) => item.id === existing.id ? newLog : item)
       : [newLog, ...prev]
     );
-    queue('staff_worklog_add', buildWorkLogPayload(newLog), {
-      type: existing && !isTempId(existing.id) ? 'worklog:edit' : 'worklog',
-      id: newId,
-    });
+    void (async () => {
+      if (existing && isTempId(existing.id) && await patchQueuedAdd('worklog', existing.id, buildWorkLogPayload(newLog))) {
+        return;
+      }
+      queue('staff_worklog_add', buildWorkLogPayload(newLog), {
+        type: existing && !isTempId(existing.id) ? 'worklog:edit' : 'worklog',
+        id: newId,
+      });
+    })();
     logActivity(existing ? 'ویرایش کارکرد پرسنل' : 'ثبت کارکرد پرسنل',
       'ثبت/به‌روزرسانی کارکرد ماه ' + newLog.month_name + ' برای ' + newLog.staff_name + ' (' + newLog.work_hours + ' ساعت)');
     return newLog;
@@ -3359,64 +3424,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     })();
   };
 
-  const calculateStaffPayroll = (staffId: number, monthName: string) => {
+  const calculateStaffPayroll = (staffId: number, monthName: string): StaffPayrollSummary => {
     const staff = staffMembers.find((s) => s.id === staffId);
-    const empty = {
-      workHours: 0, overtimeHours: 0, sessionsCount: 0, absentHours: 0,
-      paidLeaveHours: 0, unpaidLeaveHours: 0, payableHours: 0, seniorityAmount: 0,
-      hourlyRate: 0, baseSalary: 0, grossAmount: 0, insuranceEmployer: 0,
-      insuranceEmployee: 0, netPayable: 0,
-    };
-    if (!staff) return empty;
-
-    const logs = staffWorkLogs.filter((l) => l.staff_id === staffId && l.month_name === monthName);
-    const totalHours = logs.reduce((sum, l) => sum + (Number(l.work_hours) || 0), 0);
-    const totalOvertime = logs.reduce((sum, l) => sum + (Number(l.overtime_hours) || 0), 0);
-    const totalSessions = logs.reduce((sum, l) => sum + (Number(l.sessions_count) || 0), 0);
-    const totalAbsent = logs.reduce((sum, l) => sum + (Number(l.absent_hours) || 0), 0);
-    const totalPaidLeave = logs.reduce((sum, l) => sum + (Number(l.leave_paid_hours) || 0), 0);
-    const totalUnpaidLeave = logs.reduce((sum, l) => sum + (Number(l.leave_unpaid_hours) || 0), 0);
-    const payableHours = Math.max(0, totalHours - totalAbsent - totalUnpaidLeave);
-    const weeklyHours = Number(latinDigits(String(staff.weekly_hours || '')).replace(/[^0-9.]/g, '')) || 0;
-    const scheduledMonthlyHours = weeklyHours > 0 ? weeklyHours * 4 : (staff.contract_type === 'monthly' ? 160 : Math.max(totalHours, 1));
-    const seniorityAmount = logs.reduce((max, log) => Math.max(max, Number(log.seniority_monthly_amount) || 0), 0);
-    const deductionRatio = scheduledMonthlyHours > 0
-      ? Math.min(1, Math.max(0, totalAbsent + totalUnpaidLeave) / scheduledMonthlyHours)
-      : 0;
-    const seniorityPay = seniorityAmount * (1 - deductionRatio);
-    const hourlyRate = Number(staff.hourly_rate) || 0;
-    const baseSalary = Number(staff.base_salary) || 0;
-
-    let gross = baseSalary + seniorityPay;
-    if (staff.contract_type === 'hourly') {
-      gross += payableHours * hourlyRate + totalOvertime * hourlyRate * 1.4;
-    } else if (staff.contract_type === 'session') {
-      gross += totalSessions * hourlyRate + payableHours * hourlyRate;
-    } else {
-      gross = Math.max(0, baseSalary * (1 - deductionRatio) + seniorityPay);
-      gross += totalOvertime * (hourlyRate || Math.round(baseSalary / Math.max(scheduledMonthlyHours, 1))) * 1.4;
-    }
-
-    const insuranceEmployer = Number(staff.insurance_employer_share) || 0;
-    const insuranceEmployee = Number(staff.insurance_employee_share) || 0;
-    const netPayable = Math.max(0, gross - insuranceEmployee);
-
-    return {
-      workHours: totalHours,
-      overtimeHours: totalOvertime,
-      sessionsCount: totalSessions,
-      absentHours: totalAbsent,
-      paidLeaveHours: totalPaidLeave,
-      unpaidLeaveHours: totalUnpaidLeave,
-      payableHours,
-      seniorityAmount,
-      hourlyRate,
-      baseSalary,
-      grossAmount: Math.round(gross),
-      insuranceEmployer,
-      insuranceEmployee,
-      netPayable: Math.round(netPayable),
-    };
+    return computeStaffPayroll(staff, staffWorkLogs, monthName);
   };
 
   const addPayrollPayment = (paymentData: Omit<PayrollPayment, 'id' | 'created_at'>): PayrollPayment => {
@@ -3498,28 +3508,41 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
     const refreshSessionInBackground = (expectedUsername: string, rawPassword: string) => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      void (async () => {
+      let p: Promise<boolean> | null = null;
+      p = (async () => {
         try {
           const bgRes = await apiLogin(expectedUsername, rawPassword);
           if (bgRes.success && bgRes.user) {
             const freshUser = normalizeAuthenticatedUser(bgRes.user as User);
             await saveOfflineCredential(freshUser, rawPassword);
+            lastSessionAuthErrorRef.current = null;
             setIsOfflineSession(false);
             try { localStorage.removeItem('school_finance_offline_session'); } catch {}
             setCurrentUserState((prev) => (prev && prev.username === expectedUsername ? freshUser : prev));
             void syncWithGoogleSheets(spreadsheetId).catch(() => {});
+            return true;
           } else if (bgRes.kind === 'credentials' || bgRes.kind === 'locked') {
             // If an admin updated the password or disabled the user on the sheet, revoke local access.
+            sessionCredRef.current = null;
             if (/غیرفعال|اشتباه/.test(String(bgRes.error || ''))) {
               removeOfflineCredential(expectedUsername);
             }
             try { localStorage.removeItem('school_finance_auth_token'); } catch {}
             setCurrentUserState((prev) => (prev && prev.username === expectedUsername ? null : prev));
+            return false;
+          } else {
+            lastSessionAuthErrorRef.current = bgRes.error || NET_MESSAGES.server;
+            return false;
           }
-        } catch {
-          // Offline or temporary network issue in background: user stays logged in smoothly.
+        } catch (err: any) {
+          const c = classifyFetchError(err);
+          lastSessionAuthErrorRef.current = c.message;
+          return false;
+        } finally {
+          if (bgAuthPromiseRef.current === p) bgAuthPromiseRef.current = null;
         }
       })();
+      bgAuthPromiseRef.current = p;
     };
 
     const isDeviceOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -3533,6 +3556,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       if (localRes.ok) {
         onProgress?.(92, 'تأیید شد؛ در حال باز کردن میز کار...');
         const authenticatedUser = normalizeAuthenticatedUser(localRes.user);
+        sessionCredRef.current = { username: cleanUsername, password: pass };
+        lastSessionAuthErrorRef.current = null;
         setIsOfflineSession(false);
         try { localStorage.removeItem('school_finance_offline_session'); } catch {}
         setSyncError(null);
@@ -3608,6 +3633,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       onProgress?.(90, 'ذخیره اطلاعات ورود روی دستگاه و آماده‌سازی میز کار...');
       const authenticatedUser = normalizeAuthenticatedUser(result.user as User);
       await saveOfflineCredential(authenticatedUser, pass);
+      sessionCredRef.current = { username: cleanUsername, password: pass };
+      lastSessionAuthErrorRef.current = null;
       setIsOfflineSession(false);
       try { localStorage.removeItem('school_finance_offline_session'); } catch {}
 
@@ -3638,6 +3665,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     }
     const authenticatedUser = normalizeAuthenticatedUser(result.user as User);
     await saveOfflineCredential(authenticatedUser, password);
+    sessionCredRef.current = { username: cleanUsername, password };
+    lastSessionAuthErrorRef.current = null;
     setCurrentUser(authenticatedUser);
     setIsOfflineSession(false);
     try { localStorage.removeItem('school_finance_offline_session'); } catch {}
@@ -3648,6 +3677,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
   const logout = () => {
     void disableBackgroundAlerts(DEFAULT_WEBAPP_URL);
+    sessionCredRef.current = null;
+    bgAuthPromiseRef.current = null;
+    lastSessionAuthErrorRef.current = null;
     try {
       localStorage.removeItem('school_finance_auth_token');
       localStorage.removeItem('school_finance_offline_session');

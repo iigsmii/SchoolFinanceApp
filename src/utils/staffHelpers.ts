@@ -1,4 +1,5 @@
-import { School, StaffMember, User } from '../types';
+import { School, StaffMember, StaffWorkLog, User } from '../types';
+import { latinDigits } from './jalali';
 
 export function parseSchoolIdList(raw: unknown): number[] {
   if (Array.isArray(raw)) {
@@ -197,4 +198,133 @@ export function resolveSchoolIdFromSheetSchool(
   }
 
   return { schoolIds: [1], isAllSchools: false };
+}
+
+export function roundHours(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(value * 100) / 100;
+}
+
+export interface StaffPayrollSummary {
+  workHours: number;
+  overtimeHours: number;
+  sessionsCount: number;
+  absentHours: number;
+  paidLeaveHours: number;
+  unpaidLeaveHours: number;
+  payableHours: number;
+  seniorityAmount: number;
+  seniorityPay: number;
+  hourlyRate: number;
+  baseSalary: number;
+  baseSalaryPay: number;
+  hourlyWorkPay: number;
+  sessionsPay: number;
+  overtimePay: number;
+  grossAmount: number;
+  insuranceEmployer: number;
+  insuranceEmployee: number;
+  netPayable: number;
+}
+
+export const EMPTY_PAYROLL_SUMMARY: StaffPayrollSummary = {
+  workHours: 0,
+  overtimeHours: 0,
+  sessionsCount: 0,
+  absentHours: 0,
+  paidLeaveHours: 0,
+  unpaidLeaveHours: 0,
+  payableHours: 0,
+  seniorityAmount: 0,
+  seniorityPay: 0,
+  hourlyRate: 0,
+  baseSalary: 0,
+  baseSalaryPay: 0,
+  hourlyWorkPay: 0,
+  sessionsPay: 0,
+  overtimePay: 0,
+  grossAmount: 0,
+  insuranceEmployer: 0,
+  insuranceEmployee: 0,
+  netPayable: 0,
+};
+
+export function computeStaffPayroll(
+  staff: StaffMember | undefined,
+  staffWorkLogs: StaffWorkLog[],
+  monthName: string
+): StaffPayrollSummary {
+  if (!staff) return { ...EMPTY_PAYROLL_SUMMARY };
+
+  const logs = staffWorkLogs.filter((l) => l.staff_id === staff.id && l.month_name === monthName);
+  const totalHours = roundHours(logs.reduce((sum, l) => sum + (Number(l.work_hours) || 0), 0));
+  const totalOvertime = roundHours(logs.reduce((sum, l) => sum + (Number(l.overtime_hours) || 0), 0));
+  const totalSessions = roundHours(logs.reduce((sum, l) => sum + (Number(l.sessions_count) || 0), 0));
+  const totalAbsent = roundHours(logs.reduce((sum, l) => sum + (Number(l.absent_hours) || 0), 0));
+  const totalPaidLeave = roundHours(logs.reduce((sum, l) => sum + (Number(l.leave_paid_hours) || 0), 0));
+  const totalUnpaidLeave = roundHours(logs.reduce((sum, l) => sum + (Number(l.leave_unpaid_hours) || 0), 0));
+
+  const payableHours = Math.max(0, roundHours(totalHours - totalAbsent - totalUnpaidLeave));
+  const weeklyHours = Number(latinDigits(String(staff.weekly_hours || '')).replace(/[^0-9.]/g, '')) || 0;
+  const scheduledMonthlyHours =
+    weeklyHours > 0 ? weeklyHours * 4 : staff.contract_type === 'monthly' ? 160 : Math.max(totalHours, 1);
+
+  const logsMaxSeniority = logs.reduce((max, log) => Math.max(max, Number(log.seniority_monthly_amount) || 0), 0);
+  const seniorityAmount =
+    logsMaxSeniority > 0
+      ? logsMaxSeniority
+      : logs.length > 0 || staff.contract_type === 'monthly'
+      ? Number(staff.seniority_monthly_amount) || 0
+      : 0;
+
+  const deductionRatio =
+    scheduledMonthlyHours > 0 ? Math.min(1, Math.max(0, totalAbsent + totalUnpaidLeave) / scheduledMonthlyHours) : 0;
+  const seniorityPay = Math.round(seniorityAmount * (1 - deductionRatio));
+  const hourlyRate = Number(staff.hourly_rate) || 0;
+  const baseSalary = Number(staff.base_salary) || 0;
+
+  let baseSalaryPay = baseSalary;
+  let hourlyWorkPay = 0;
+  let sessionsPay = 0;
+  let overtimePay = 0;
+
+  if (staff.contract_type === 'hourly') {
+    hourlyWorkPay = Math.round(payableHours * hourlyRate);
+    overtimePay = Math.round(totalOvertime * hourlyRate * 1.4);
+  } else if (staff.contract_type === 'session') {
+    hourlyWorkPay = Math.round(payableHours * hourlyRate);
+    sessionsPay = Math.round(totalSessions * hourlyRate);
+    overtimePay = Math.round(totalOvertime * hourlyRate * 1.4);
+  } else {
+    baseSalaryPay = Math.round(baseSalary * (1 - deductionRatio));
+    const effectiveHourly = hourlyRate || Math.round(baseSalary / Math.max(scheduledMonthlyHours, 1));
+    overtimePay = Math.round(totalOvertime * effectiveHourly * 1.4);
+  }
+
+  const grossAmount = Math.max(0, baseSalaryPay + seniorityPay + hourlyWorkPay + sessionsPay + overtimePay);
+  const insuranceEmployer = Number(staff.insurance_employer_share) || 0;
+  const insuranceEmployee = Number(staff.insurance_employee_share) || 0;
+  const netPayable = Math.max(0, grossAmount - insuranceEmployee);
+
+  return {
+    workHours: totalHours,
+    overtimeHours: totalOvertime,
+    sessionsCount: totalSessions,
+    absentHours: totalAbsent,
+    paidLeaveHours: totalPaidLeave,
+    unpaidLeaveHours: totalUnpaidLeave,
+    payableHours,
+    seniorityAmount,
+    seniorityPay,
+    hourlyRate,
+    baseSalary,
+    baseSalaryPay,
+    hourlyWorkPay,
+    sessionsPay,
+    overtimePay,
+    grossAmount,
+    insuranceEmployer,
+    insuranceEmployee,
+    netPayable,
+  };
 }

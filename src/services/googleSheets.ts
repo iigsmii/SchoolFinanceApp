@@ -220,7 +220,7 @@ export const apiLogin = async (
     return { success: false, kind: 'offline', error: NET_MESSAGES.offline };
   }
 
-  const timeouts = [12000, 15000, 18000];
+  const timeouts = [15000, 20000, 25000];
   const payload = JSON.stringify({ action: 'login', username: username.trim(), password });
   let lastFailure: { success: false; kind: LoginFailureKind; error: string } = {
     success: false,
@@ -265,13 +265,19 @@ export const apiLogin = async (
 
         // Definite server rejections must never be retried or overridden offline.
         const msg = String(result.error || '').trim();
+        const detail = String(result.message || '').trim();
         if (/بیش از حد/.test(msg)) return { success: false, kind: 'locked', error: msg };
         if (/اشتباه|الزامی|غیرفعال/.test(msg)) return { success: false, kind: 'credentials', error: msg };
+
+        const fullServerMsg =
+          msg && detail && msg.toLowerCase() === 'server error'
+            ? `${msg} (${detail})`
+            : msg || detail;
 
         lastFailure = {
           success: false,
           kind: 'server',
-          error: msg ? `خطای سرور: ${msg}` : NET_MESSAGES.server,
+          error: fullServerMsg ? `خطای سرور: ${fullServerMsg}` : NET_MESSAGES.server,
         };
       }
     } catch (err: any) {
@@ -1429,7 +1435,11 @@ export const loadDataFromAppsScript = async (
       id: Number(w.id), staff_id: Number(w.staff_id), staff_name: String(w.staff_name || ''), school_id: Number(w.school_id),
       school_name: w.school_name || schoolMap.get(Number(w.school_id)), month_name: String(w.month_name || ''),
       work_hours: Number(w.work_hours || 0), overtime_hours: Number(w.overtime_hours || 0), sessions_count: Number(w.sessions_count || 0),
-      absent_hours: Number(w.absent_hours || 0), recorded_by: String(w.recorded_by || ''), date: String(w.date || ''), notes: String(w.notes || ''),
+      absent_hours: Number(w.absent_hours || 0),
+      leave_paid_hours: Number(w.leave_paid_hours || 0),
+      leave_unpaid_hours: Number(w.leave_unpaid_hours || 0),
+      seniority_monthly_amount: Number(w.seniority_monthly_amount || 0),
+      recorded_by: String(w.recorded_by || ''), date: String(w.date || ''), notes: String(w.notes || ''),
     })),
     payroll: (Array.isArray(rawData.payroll) ? rawData.payroll : []).map((p: any) => ({
       id: Number(p.id), staff_id: Number(p.staff_id), staff_name: String(p.staff_name || ''), school_id: Number(p.school_id),
@@ -1453,9 +1463,9 @@ export const loadDataFromAppsScript = async (
           .filter((r: any) => String(r.kind || 'tuition') !== 'announcement')
           .map((r: any): SmsLog => ({
             id: String(r.id || ''),
-            kind: 'tuition',
+            kind: String(r.kind || '') === 'staff' ? 'staff' : 'tuition',
             student_id: Number(r.student_id) || 0,
-            student_name: String(r.student_name || 'دانش‌آموز'),
+            student_name: String(r.student_name || (String(r.kind || '') === 'staff' ? 'همکار' : 'دانش‌آموز')),
             school_id: Number(r.school_id) || undefined,
             school_name: String(r.school_name || '') || (Number(r.school_id) ? schoolMap.get(Number(r.school_id)) : undefined),
             grade: r.grade ? String(r.grade) : undefined,
@@ -1533,6 +1543,8 @@ export const loadDataFromAppsScript = async (
         education_degree: String(st.education_degree || '').trim() || undefined,
         education_field: String(st.education_field || '').trim() || undefined,
         experience_years: String(st.experience_years || '').trim() || undefined,
+        hire_year: st.hire_year !== '' && st.hire_year !== undefined && Number(st.hire_year) > 0 ? Number(st.hire_year) : undefined,
+        seniority_monthly_amount: st.seniority_monthly_amount !== '' && st.seniority_monthly_amount !== undefined ? Number(st.seniority_monthly_amount || 0) : undefined,
         weekly_hours: String(st.weekly_hours || '').trim() || undefined,
         teaching_grade: String(st.teaching_grade || '').trim() || undefined,
         student_count: String(st.student_count || '').trim() || undefined,

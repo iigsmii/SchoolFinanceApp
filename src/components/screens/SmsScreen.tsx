@@ -123,7 +123,7 @@ export const SmsScreen: React.FC = () => {
   const [isTestingSms, setIsTestingSms] = useState(false);
 
   // Logs Filter State (includes all managers' logs for senior)
-  const [logKindFilter, setLogKindFilter] = useState<'all' | 'tuition' | 'announcement'>('all');
+  const [logKindFilter, setLogKindFilter] = useState<'all' | 'tuition' | 'announcement' | 'staff'>('all');
   const [logSchoolId, setLogSchoolId] = useState<number>(isSenior ? 0 : currentUser?.school_id || 0);
   const [logSearch, setLogSearch] = useState('');
 
@@ -234,7 +234,7 @@ export const SmsScreen: React.FC = () => {
   const combinedLogs = useMemo(() => {
     const tuitionEntries = smsLogs.map((l) => ({
       id: l.id,
-      kind: (l.kind || 'tuition') as 'tuition' | 'announcement',
+      kind: (l.kind || 'tuition') as 'tuition' | 'announcement' | 'staff',
       student_name: l.student_name,
       school_id: l.school_id,
       school_name: l.school_name || schools.find((s) => Number(s.id) === Number(l.school_id))?.name || '',
@@ -1066,8 +1066,8 @@ export const SmsScreen: React.FC = () => {
                 <h3 className="text-sm font-bold text-[#341648]">تاریخچه پیامک‌های ارسال‌شده</h3>
                 <p className="text-xs text-gray-500">
                   {isSenior
-                    ? 'گزارش همگام‌سازی‌شده پیامک‌های ارسالی تمام مدیران (شهریه و اطلاع‌رسانی والدین)'
-                    : 'گزارش پیامک‌های یادآوری شهریه و اطلاع‌رسانی والدین مدرسه شما'}
+                    ? 'گزارش همگام‌سازی‌شده پیامک‌های ارسالی تمام مدیران (شهریه، اطلاع‌رسانی و پرسنل)'
+                    : 'گزارش پیامک‌های یادآوری شهریه، اطلاع‌رسانی والدین و پیامک پرسنل مدرسه شما'}
                 </p>
               </div>
 
@@ -1095,9 +1095,10 @@ export const SmsScreen: React.FC = () => {
                 onChange={(e) => setLogKindFilter(e.target.value as any)}
                 className="py-2.5 px-3 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-bold text-[#302735]"
               >
-                <option value="all">همه پیامک‌ها (شهریه و اطلاع‌رسانی)</option>
+                <option value="all">همه پیامک‌ها (شهریه، اطلاع‌رسانی و پرسنل)</option>
                 <option value="tuition">فقط یادآوری شهریه</option>
                 <option value="announcement">فقط اطلاع‌رسانی والدین</option>
+                <option value="staff">فقط پیامک پرسنل</option>
               </select>
               {isSenior ? (
                 <SchoolSelect
@@ -1133,19 +1134,25 @@ export const SmsScreen: React.FC = () => {
                         <span className="text-[11px] font-mono text-gray-600 bg-gray-100 px-1.5 py-0.5 rounded">
                           {log.phone}
                         </span>
-                        {log.recipient && (
+                        {log.kind !== 'staff' && log.recipient && (
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-800">
                             {log.recipient === 'mother' ? 'مادر' : 'پدر'}
                           </span>
                         )}
                         <span
                           className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                            log.kind === 'announcement'
+                            log.kind === 'staff'
+                              ? 'bg-amber-100 text-amber-800'
+                              : log.kind === 'announcement'
                               ? 'bg-indigo-100 text-indigo-800'
                               : 'bg-purple-100 text-purple-800'
                           }`}
                         >
-                          {log.kind === 'announcement' ? 'اطلاع‌رسانی والدین' : 'یادآوری شهریه'}
+                          {log.kind === 'staff'
+                            ? 'پیامک پرسنل'
+                            : log.kind === 'announcement'
+                            ? 'اطلاع‌رسانی والدین'
+                            : 'یادآوری شهریه'}
                         </span>
                         <span
                           className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
