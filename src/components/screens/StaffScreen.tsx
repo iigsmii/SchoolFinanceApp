@@ -831,13 +831,13 @@ export const StaffScreen: React.FC = () => {
     const invalid = selectedRows.find(([, draft]) => {
       const hours = toNumber(draft.hours);
       const absent = toNumber(draft.absent);
+      const paid = toNumber(draft.paidLeave);
       const unpaid = toNumber(draft.unpaidLeave);
-      const values = [hours, toNumber(draft.overtime), toNumber(draft.sessions), absent,
-        toNumber(draft.paidLeave), unpaid];
-      return values.some((value) => !Number.isFinite(value) || value < 0) || absent + unpaid > hours;
+      const values = [hours, toNumber(draft.overtime), toNumber(draft.sessions), absent, paid, unpaid];
+      return values.some((value) => !Number.isFinite(value) || value < 0) || absent + paid + unpaid > hours;
     });
     if (invalid) {
-      setBulkWorkLogError('مقادیر نامعتبر است؛ مجموع غیبت و مرخصی بدون حقوق نباید از ساعات ماه بیشتر باشد.');
+      setBulkWorkLogError('مقادیر نامعتبر است؛ مجموع غیبت و انواع مرخصی نباید از ساعات ماه بیشتر باشد.');
       return;
     }
     const school = schools.find((item) => item.id === bulkWorkLogSchoolId);
