@@ -404,8 +404,9 @@ export const buildBankAccountPayload = (a: Partial<BankAccount> & { id?: number 
 });
 
 export const buildWorkLogPayload = (w: StaffWorkLog) => ({
-  action: 'staff_worklog_add', staff_id: w.staff_id, month_name: w.month_name, work_hours: w.work_hours,
+  action: 'staff_worklog_add', staff_id: w.staff_id, school_id: w.school_id, month_name: w.month_name, work_hours: w.work_hours,
   overtime_hours: w.overtime_hours, sessions_count: w.sessions_count || 0, absent_hours: w.absent_hours || 0,
+  leave_paid_hours: w.leave_paid_hours || 0, leave_unpaid_hours: w.leave_unpaid_hours || 0,
   recorded_by: w.recorded_by, date: w.date, notes: w.notes || '',
 });
 
@@ -461,6 +462,8 @@ export const buildStaffPayload = (staff: Partial<StaffMember> & { id?: number },
     education_degree: staff.education_degree,
     education_field: staff.education_field,
     experience_years: staff.experience_years,
+    hire_year: staff.hire_year,
+    seniority_monthly_amount: staff.seniority_monthly_amount,
     weekly_hours: staff.weekly_hours,
     teaching_grade: staff.teaching_grade,
     student_count: staff.student_count,
