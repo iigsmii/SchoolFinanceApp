@@ -315,6 +315,11 @@ interface AppContextType {
     workHours: number;
     overtimeHours: number;
     sessionsCount: number;
+    absentHours: number;
+    paidLeaveHours: number;
+    unpaidLeaveHours: number;
+    payableHours: number;
+    seniorityAmount: number;
     hourlyRate: number;
     baseSalary: number;
     grossAmount: number;
@@ -3318,18 +3323,31 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   };
 
   const addStaffWorkLog = (logData: Omit<StaffWorkLog, 'id'>): StaffWorkLog => {
-    const newId = nextTempId();
+    const existing = staffWorkLogs.find((item) =>
+      item.staff_id === logData.staff_id &&
+      Number(item.school_id) === Number(logData.school_id) &&
+      item.month_name === logData.month_name
+    );
+    const newId = existing?.id ?? nextTempId();
     const staff = staffMembers.find((s) => s.id === logData.staff_id);
     const school = schools.find((sc) => sc.id === logData.school_id);
     const newLog: StaffWorkLog = {
+      ...existing,
       ...logData,
       id: newId,
       staff_name: staff?.name || logData.staff_name,
       school_name: school?.name || logData.school_name,
     };
-    setStaffWorkLogs((prev) => [newLog, ...prev]);
-    queue('staff_worklog_add', buildWorkLogPayload(newLog), { type: 'worklog', id: newId });
-    logActivity('ثبت کارکرد پرسنل', `ثبت کارکرد ماه ${newLog.month_name} برای ${newLog.staff_name} (${newLog.work_hours} ساعت)`);
+    setStaffWorkLogs((prev) => existing
+      ? prev.map((item) => item.id === existing.id ? newLog : item)
+      : [newLog, ...prev]
+    );
+    queue('staff_worklog_add', buildWorkLogPayload(newLog), {
+      type: existing && !isTempId(existing.id) ? 'worklog:edit' : 'worklog',
+      id: newId,
+    });
+    logActivity(existing ? 'ویرایش کارکرد پرسنل' : 'ثبت کارکرد پرسنل',
+      'ثبت/به‌روزرسانی کارکرد ماه ' + newLog.month_name + ' برای ' + newLog.staff_name + ' (' + newLog.work_hours + ' ساعت)');
     return newLog;
   };
 
@@ -3343,52 +3361,61 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
   const calculateStaffPayroll = (staffId: number, monthName: string) => {
     const staff = staffMembers.find((s) => s.id === staffId);
-    if (!staff) {
-      return {
-        workHours: 0,
-        overtimeHours: 0,
-        sessionsCount: 0,
-        hourlyRate: 0,
-        baseSalary: 0,
-        grossAmount: 0,
-        insuranceEmployer: 0,
-        insuranceEmployee: 0,
-        netPayable: 0,
-      };
-    }
+    const empty = {
+      workHours: 0, overtimeHours: 0, sessionsCount: 0, absentHours: 0,
+      paidLeaveHours: 0, unpaidLeaveHours: 0, payableHours: 0, seniorityAmount: 0,
+      hourlyRate: 0, baseSalary: 0, grossAmount: 0, insuranceEmployer: 0,
+      insuranceEmployee: 0, netPayable: 0,
+    };
+    if (!staff) return empty;
 
     const logs = staffWorkLogs.filter((l) => l.staff_id === staffId && l.month_name === monthName);
-    const totalHours = logs.reduce((sum, l) => sum + (l.work_hours || 0), 0);
-    const totalOvertime = logs.reduce((sum, l) => sum + (l.overtime_hours || 0), 0);
-    const totalSessions = logs.reduce((sum, l) => sum + (l.sessions_count || 0), 0);
+    const totalHours = logs.reduce((sum, l) => sum + (Number(l.work_hours) || 0), 0);
+    const totalOvertime = logs.reduce((sum, l) => sum + (Number(l.overtime_hours) || 0), 0);
+    const totalSessions = logs.reduce((sum, l) => sum + (Number(l.sessions_count) || 0), 0);
+    const totalAbsent = logs.reduce((sum, l) => sum + (Number(l.absent_hours) || 0), 0);
+    const totalPaidLeave = logs.reduce((sum, l) => sum + (Number(l.leave_paid_hours) || 0), 0);
+    const totalUnpaidLeave = logs.reduce((sum, l) => sum + (Number(l.leave_unpaid_hours) || 0), 0);
+    const payableHours = Math.max(0, totalHours - totalAbsent - totalUnpaidLeave);
+    const weeklyHours = Number(latinDigits(String(staff.weekly_hours || '')).replace(/[^0-9.]/g, '')) || 0;
+    const scheduledMonthlyHours = weeklyHours > 0 ? weeklyHours * 4 : (staff.contract_type === 'monthly' ? 160 : Math.max(totalHours, 1));
+    const seniorityAmount = Number(staff.seniority_monthly_amount) || 0;
+    const deductionRatio = scheduledMonthlyHours > 0
+      ? Math.min(1, Math.max(0, totalAbsent + totalUnpaidLeave) / scheduledMonthlyHours)
+      : 0;
+    const seniorityPay = seniorityAmount * (1 - deductionRatio);
+    const hourlyRate = Number(staff.hourly_rate) || 0;
+    const baseSalary = Number(staff.base_salary) || 0;
 
-    const hourlyRate = staff.hourly_rate || 0;
-    const baseSalary = staff.base_salary || 0;
-
-    let gross = baseSalary;
+    let gross = baseSalary + seniorityPay;
     if (staff.contract_type === 'hourly') {
-      gross += (totalHours * hourlyRate) + (totalOvertime * hourlyRate * 1.4);
+      gross += payableHours * hourlyRate + totalOvertime * hourlyRate * 1.4;
     } else if (staff.contract_type === 'session') {
-      gross += (totalSessions * hourlyRate) + (totalHours * hourlyRate);
+      gross += totalSessions * hourlyRate + payableHours * hourlyRate;
     } else {
-      // monthly
-      gross += (totalOvertime * (hourlyRate || Math.round(baseSalary / 160)) * 1.4);
+      gross = Math.max(0, (baseSalary + seniorityPay) * (1 - deductionRatio));
+      gross += totalOvertime * (hourlyRate || Math.round(baseSalary / Math.max(scheduledMonthlyHours, 1))) * 1.4;
     }
 
-    const insuranceEmployer = staff.insurance_employer_share || 0;
-    const insuranceEmployee = staff.insurance_employee_share || 0;
+    const insuranceEmployer = Number(staff.insurance_employer_share) || 0;
+    const insuranceEmployee = Number(staff.insurance_employee_share) || 0;
     const netPayable = Math.max(0, gross - insuranceEmployee);
 
     return {
       workHours: totalHours,
       overtimeHours: totalOvertime,
       sessionsCount: totalSessions,
+      absentHours: totalAbsent,
+      paidLeaveHours: totalPaidLeave,
+      unpaidLeaveHours: totalUnpaidLeave,
+      payableHours,
+      seniorityAmount,
       hourlyRate,
       baseSalary,
-      grossAmount: gross,
+      grossAmount: Math.round(gross),
       insuranceEmployer,
       insuranceEmployee,
-      netPayable,
+      netPayable: Math.round(netPayable),
     };
   };
 
