@@ -729,6 +729,13 @@ export const StaffScreen: React.FC = () => {
     setIsBulkWorkLogModalOpen(true);
   };
 
+  const handleEditWorkLog = (log: StaffWorkLog) => {
+    setBulkWorkLogSchoolId(Number(log.school_id));
+    setBulkWorkLogDrafts(buildBulkWorkLogDrafts(Number(log.school_id)));
+    setBulkWorkLogError('');
+    setIsBulkWorkLogModalOpen(true);
+  };
+
   const handleSaveBulkWorkLogs = (e: React.FormEvent) => {
     e.preventDefault();
     setBulkWorkLogError('');
@@ -1356,6 +1363,9 @@ export const StaffScreen: React.FC = () => {
                           <span>ساعات عادی: <strong className="font-mono text-purple-900">{log.work_hours} ساعت</strong></span>
                           <span>•</span>
                           <span>اضافه‌کار: <strong className="font-mono text-amber-700">{log.overtime_hours} ساعت</strong></span>
+                          <span>غیبت: <strong className="font-mono text-rose-700">{log.absent_hours || 0} ساعت</strong></span>
+                          <span>مرخصی با حقوق: <strong className="font-mono text-emerald-700">{log.leave_paid_hours || 0} ساعت</strong></span>
+                          <span>مرخصی بدون حقوق: <strong className="font-mono text-rose-700">{log.leave_unpaid_hours || 0} ساعت</strong></span>
                           {log.sessions_count ? (
                             <>
                               <span>•</span>
@@ -1375,6 +1385,10 @@ export const StaffScreen: React.FC = () => {
                       </div>
 
                       <div className="flex items-center gap-2 self-end sm:self-auto">
+                        <button type="button" onClick={() => handleEditWorkLog(log)}
+                          className="p-1.5 rounded-xl border border-purple-200 bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs" title="ویرایش کارکرد ماهانه">
+                          <Edit2 className="w-4 h-4" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => deleteStaffWorkLog(log.id)}
