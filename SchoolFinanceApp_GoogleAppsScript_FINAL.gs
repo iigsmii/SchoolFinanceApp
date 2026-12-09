@@ -688,7 +688,7 @@ function staff_(b){
     const sids=staffSchoolIds_(x).map(n=>Number(n)).filter(n=>isFinite(n)&&n>0);
     x.school_id=sids[0]||Number(x.school_id)||1;
     x.school_ids=sids.length?sids.join(','):String(x.school_id);
-    ['hourly_rate','base_salary','insurance_employer_share','insurance_employee_share','children_count','unmarried_daughters','under18_sons'].forEach(k=>{if(x[k]!==undefined&&x[k]!=='')x[k]=Number(x[k]||0);});
+    ['hourly_rate','base_salary','insurance_employer_share','insurance_employee_share','children_count','unmarried_daughters','under18_sons','hire_year','seniority_monthly_amount'].forEach(k=>{if(x[k]!==undefined&&x[k]!=='')x[k]=Number(x[k]||0);});
     x.active=x.active!==false && String(x.active)!=='false';
     if(!userCanAccessStaff_(u,x)) return null;
     if(x.is_all_schools) x.school_name='در کل مجموعه';
@@ -721,6 +721,8 @@ function buildStaffRowObject_(b,resSchools,id,createdAt,photoUrl){
     education_degree:txt('education_degree'),
     education_field:txt('education_field'),
     experience_years:txt('experience_years'),
+    hire_year:num('hire_year'),
+    seniority_monthly_amount:num('seniority_monthly_amount'),
     weekly_hours:txt('weekly_hours'),
     teaching_grade:txt('teaching_grade'),
     student_count:txt('student_count'),
@@ -800,8 +802,9 @@ function staffUpdate_(b){
   ['children_count','unmarried_daughters','under18_sons'].forEach(k=>{
     if(b[k]!==undefined&&b[k]!=='') patch[k]=Number(b[k]||0);
   });
+  if(b.hire_year!==undefined&&b.hire_year!=='') patch.hire_year=Number(b.hire_year);
   if(isSenior_(u)){
-    ['hourly_rate','base_salary','insurance_employer_share','insurance_employee_share'].forEach(k=>{
+    ['hourly_rate','base_salary','insurance_employer_share','insurance_employee_share','seniority_monthly_amount'].forEach(k=>{
       if(b[k]!==undefined&&b[k]!=='') patch[k]=Number(b[k]||0);
     });
   }
