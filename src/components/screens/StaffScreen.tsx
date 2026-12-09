@@ -3,7 +3,7 @@ import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
 import { Header } from '../Header';
-import { StaffMember, PayrollPayment } from '../../types';
+import { StaffMember, StaffWorkLog, PayrollPayment } from '../../types';
 import { JalaliDatePicker } from '../JalaliDatePicker';
 import { ReceiptImageUploader } from '../ReceiptImageUploader';
 import { AttachmentImg } from '../AttachmentImg';
