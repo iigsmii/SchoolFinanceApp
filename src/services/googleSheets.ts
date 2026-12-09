@@ -407,6 +407,7 @@ export const buildWorkLogPayload = (w: StaffWorkLog) => ({
   action: 'staff_worklog_add', staff_id: w.staff_id, school_id: w.school_id, month_name: w.month_name, work_hours: w.work_hours,
   overtime_hours: w.overtime_hours, sessions_count: w.sessions_count || 0, absent_hours: w.absent_hours || 0,
   leave_paid_hours: w.leave_paid_hours || 0, leave_unpaid_hours: w.leave_unpaid_hours || 0,
+  seniority_monthly_amount: w.seniority_monthly_amount || 0,
   recorded_by: w.recorded_by, date: w.date, notes: w.notes || '',
 });
 
