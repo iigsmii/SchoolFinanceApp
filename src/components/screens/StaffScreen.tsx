@@ -808,8 +808,13 @@ export const StaffScreen: React.FC = () => {
   };
 
   const handleEditWorkLog = (log: StaffWorkLog) => {
-    setBulkWorkLogSchoolId(Number(log.school_id));
-    setBulkWorkLogDrafts(buildBulkWorkLogDrafts(Number(log.school_id)));
+    const schoolId = Number(log.school_id);
+    const drafts = buildBulkWorkLogDrafts(schoolId);
+    Object.keys(drafts).forEach((id) => {
+      drafts[Number(id)].enabled = Number(id) === log.staff_id;
+    });
+    setBulkWorkLogSchoolId(schoolId);
+    setBulkWorkLogDrafts(drafts);
     setBulkWorkLogError('');
     setIsBulkWorkLogModalOpen(true);
   };
