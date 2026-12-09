@@ -697,8 +697,9 @@ export const StaffScreen: React.FC = () => {
 
   const buildBulkWorkLogDrafts = (schoolId: number): Record<number, BulkWorkLogDraft> => {
     const rows: Record<number, BulkWorkLogDraft> = {};
-    filteredStaff.filter((person) =>
-      person.is_all_schools || getStaffSchoolIds(person).includes(schoolId) || Number(person.school_id) === schoolId
+    staffMembers.filter((person) =>
+      person.active && canUserAccessStaff(currentUser, person, schools) &&
+      (person.is_all_schools || getStaffSchoolIds(person).includes(schoolId) || Number(person.school_id) === schoolId)
     ).forEach((person) => {
       const existing = staffWorkLogs.find((log) =>
         log.staff_id === person.id && Number(log.school_id) === schoolId && log.month_name === selectedMonth
@@ -736,7 +737,7 @@ export const StaffScreen: React.FC = () => {
       setBulkWorkLogError('حداقل یک نفر را برای ثبت کارکرد انتخاب کنید.');
       return;
     }
-    const toNumber = (value: string) => Number(latinDigits(value).replace(/[^0-9.]/g, '')) || 0;
+    const toNumber = (value: string) => { const clean = latinDigits(value).replace(/,/g, '').trim(); return clean === '' ? 0 : Number(clean); };
     const invalid = selectedRows.find(([, draft]) => {
       const hours = toNumber(draft.hours);
       const absent = toNumber(draft.absent);
