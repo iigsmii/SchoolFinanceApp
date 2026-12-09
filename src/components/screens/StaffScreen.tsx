@@ -2187,7 +2187,7 @@ export const StaffScreen: React.FC = () => {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-bold text-[#341648] mb-1">ساعت تدریس هفتگی</label>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">ساعت کار هفتگی</label>
                         <input
                           type="text"
                           value={staffWeeklyHours}
