@@ -353,6 +353,8 @@ export const StaffScreen: React.FC = () => {
         text: 'پیامک تبریک برای ' + sent + ' نفر پذیرفته شد' + (failed ? ' و ارسال ' + failed + ' مورد ناموفق بود.' : '.'),
       });
       if (sent > 0) setIsBirthdaySmsModalOpen(false);
+    } catch (error) {
+      setNotice({ type: 'error', text: error instanceof Error ? error.message : 'ارسال پیامک با خطا روبه‌رو شد.' });
     } finally {
       setIsSendingBirthdaySms(false);
     }
