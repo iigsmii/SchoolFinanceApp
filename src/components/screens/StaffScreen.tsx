@@ -91,6 +91,7 @@ const EDUCATION_DEGREE_OPTIONS = [
 ];
 
 type FormTab = 'basic' | 'personal' | 'contact' | 'finance';
+type BulkWorkLogDraft = { enabled: boolean; hours: string; overtime: string; sessions: string; absent: string; paidLeave: string; unpaidLeave: string; notes: string };
 
 export const StaffScreen: React.FC = () => {
   const {
@@ -179,6 +180,8 @@ export const StaffScreen: React.FC = () => {
   const [staffEducationDegree, setStaffEducationDegree] = useState('');
   const [staffEducationField, setStaffEducationField] = useState('');
   const [staffExperienceYears, setStaffExperienceYears] = useState('');
+  const [staffHireYear, setStaffHireYear] = useState('');
+  const [staffSeniorityMonthlyAmount, setStaffSeniorityMonthlyAmount] = useState('');
   const [staffWeeklyHours, setStaffWeeklyHours] = useState('');
   const [staffTeachingGrade, setStaffTeachingGrade] = useState('');
   const [staffStudentCount, setStaffStudentCount] = useState('');
@@ -216,6 +219,11 @@ export const StaffScreen: React.FC = () => {
   const [workLogAbsent, setWorkLogAbsent] = useState('');
   const [workLogNotes, setWorkLogNotes] = useState('');
   const [workLogError, setWorkLogError] = useState('');
+  const [isBulkWorkLogModalOpen, setIsBulkWorkLogModalOpen] = useState(false);
+  useBackClose(isBulkWorkLogModalOpen, () => setIsBulkWorkLogModalOpen(false));
+  const [bulkWorkLogSchoolId, setBulkWorkLogSchoolId] = useState<number>(0);
+  const [bulkWorkLogDrafts, setBulkWorkLogDrafts] = useState<Record<number, BulkWorkLogDraft>>({});
+  const [bulkWorkLogError, setBulkWorkLogError] = useState('');
 
   // Payment Modal (Salary / Insurance)
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -385,6 +393,8 @@ export const StaffScreen: React.FC = () => {
     setStaffEducationDegree('لیسانس');
     setStaffEducationField('');
     setStaffExperienceYears('');
+    setStaffHireYear('');
+    setStaffSeniorityMonthlyAmount('');
     setStaffWeeklyHours('');
     setStaffTeachingGrade('');
     setStaffStudentCount('');
@@ -437,6 +447,8 @@ export const StaffScreen: React.FC = () => {
     setStaffEducationDegree(st.education_degree || '');
     setStaffEducationField(st.education_field || '');
     setStaffExperienceYears(st.experience_years || '');
+    setStaffHireYear(st.hire_year ? String(st.hire_year) : '');
+    setStaffSeniorityMonthlyAmount(st.seniority_monthly_amount ? Number(st.seniority_monthly_amount).toLocaleString('en-US') : '');
     setStaffWeeklyHours(st.weekly_hours || '');
     setStaffTeachingGrade(st.teaching_grade || '');
     setStaffStudentCount(st.student_count || '');
@@ -488,6 +500,12 @@ export const StaffScreen: React.FC = () => {
       setStaffError('شماره تلفن همراه باید ۱۱ رقمی و با ۰ شروع شود.');
       return;
     }
+    const hireYear = Number(latinDigits(staffHireYear).replace(/\D/g, ''));
+    if (!Number.isInteger(hireYear) || hireYear < 1382 || hireYear > 1410) {
+      setFormTab('personal');
+      setStaffError('سال شروع همکاری با مدرسه را از ۱۳۸۲ به بعد انتخاب کنید.');
+      return;
+    }
 
     let finalSchoolIds = staffSchoolIds;
     if (!isSenior && editingStaff) {
@@ -537,6 +555,10 @@ export const StaffScreen: React.FC = () => {
       education_degree: staffEducationDegree.trim() || undefined,
       education_field: staffEducationField.trim() || undefined,
       experience_years: staffExperienceYears.trim() || undefined,
+      hire_year: hireYear,
+      seniority_monthly_amount: isSenior
+        ? Number(latinDigits(staffSeniorityMonthlyAmount).replace(/\D/g, '')) || 0
+        : (editingStaff?.seniority_monthly_amount ?? 0),
       weekly_hours: staffWeeklyHours.trim() || undefined,
       teaching_grade: staffTeachingGrade.trim() || undefined,
       student_count: staffStudentCount.trim() || undefined,
@@ -1843,6 +1865,13 @@ export const StaffScreen: React.FC = () => {
                         />
                       </div>
                       <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">سال شروع همکاری با مدرسه *</label>
+                        <select value={staffHireYear} onChange={(e) => setStaffHireYear(e.target.value)} className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-bold">
+                          <option value="">انتخاب سال</option>
+                          {Array.from({ length: 29 }, (_, index) => 1382 + index).map((year) => <option key={year} value={year}>{year.toLocaleString('fa-IR')}</option>)}
+                        </select>
+                      </div>
+                      <div>
                         <label className="block text-xs font-bold text-[#341648] mb-1">شماره شناسنامه</label>
                         <input
                           type="text"
@@ -2163,6 +2192,13 @@ export const StaffScreen: React.FC = () => {
                             className="w-full px-3 py-2 bg-white rounded-xl border border-gray-300 text-xs font-mono text-left disabled:bg-gray-100"
                             dir="ltr"
                           />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-700 mb-1">پایه سنوات ماهانه مصوب سال جاری (ریال)</label>
+                          <input type="tel" inputMode="numeric" disabled={!isSenior} value={staffSeniorityMonthlyAmount}
+                            onChange={(e) => { const raw = latinDigits(e.target.value).replace(/\D/g, ''); setStaffSeniorityMonthlyAmount(raw ? Number(raw).toLocaleString('en-US') : ''); }}
+                            placeholder="مبلغ طبق مصوبه همان سال" className="w-full px-3 py-2 bg-white rounded-xl border border-gray-300 text-xs font-mono text-left disabled:bg-gray-100" dir="ltr" />
+                          <p className="text-[10px] text-gray-500 mt-1">مبلغ را هر سال مطابق مصوبه رسمی همان سال به‌روزرسانی کنید؛ درصد ثابت استفاده نمی‌شود.</p>
                         </div>
                         <div>
                           <label className="block text-xs font-bold text-gray-700 mb-1">سهم بیمه کارفرما (ریال)</label>
