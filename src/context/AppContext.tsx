@@ -3379,7 +3379,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const payableHours = Math.max(0, totalHours - totalAbsent - totalUnpaidLeave);
     const weeklyHours = Number(latinDigits(String(staff.weekly_hours || '')).replace(/[^0-9.]/g, '')) || 0;
     const scheduledMonthlyHours = weeklyHours > 0 ? weeklyHours * 4 : (staff.contract_type === 'monthly' ? 160 : Math.max(totalHours, 1));
-    const seniorityAmount = Number(staff.seniority_monthly_amount) || 0;
+    const seniorityAmount = logs.reduce((max, log) => Math.max(max, Number(log.seniority_monthly_amount) || 0), 0);
     const deductionRatio = scheduledMonthlyHours > 0
       ? Math.min(1, Math.max(0, totalAbsent + totalUnpaidLeave) / scheduledMonthlyHours)
       : 0;
