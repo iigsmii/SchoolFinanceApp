@@ -722,12 +722,15 @@ export const StaffScreen: React.FC = () => {
         : choices[0]?.id || st?.school_id || 1;
     setWorkLogStaffId(chosenId);
     setWorkLogSchoolId(defaultSc);
+    const existingLog = staffWorkLogs.find((log) =>
+      log.staff_id === chosenId && Number(log.school_id) === Number(defaultSc) && log.month_name === selectedMonth
+    );
     const weeklyHours = Number.parseFloat(latinDigits(st?.weekly_hours || '').replace(/[^0-9.]/g, '')) || 0;
-    setWorkLogHours(String(weeklyHours * 4));
-    setWorkLogOvertime('');
-    setWorkLogSessions('');
-    setWorkLogAbsent('');
-    setWorkLogNotes('');
+    setWorkLogHours(String(existingLog?.work_hours ?? weeklyHours * 4));
+    setWorkLogOvertime(String(existingLog?.overtime_hours ?? ''));
+    setWorkLogSessions(String(existingLog?.sessions_count ?? ''));
+    setWorkLogAbsent(String(existingLog?.absent_hours ?? ''));
+    setWorkLogNotes(existingLog?.notes || '');
     setWorkLogError('');
     setIsWorkLogModalOpen(true);
   };
@@ -752,6 +755,9 @@ export const StaffScreen: React.FC = () => {
       return;
     }
     const targetSchool = schools.find((sc) => sc.id === workLogSchoolId);
+    const existingLog = staffWorkLogs.find((log) =>
+      log.staff_id === st.id && Number(log.school_id) === Number(workLogSchoolId || st.school_id) && log.month_name === selectedMonth
+    );
 
     addStaffWorkLog({
       staff_id: st.id,
@@ -763,7 +769,9 @@ export const StaffScreen: React.FC = () => {
       overtime_hours: overtime,
       sessions_count: sessions,
       absent_hours: absent,
-      seniority_monthly_amount: Number(st.seniority_monthly_amount) || 0,
+      leave_paid_hours: Number(existingLog?.leave_paid_hours) || 0,
+      leave_unpaid_hours: Number(existingLog?.leave_unpaid_hours) || 0,
+      seniority_monthly_amount: existingLog?.seniority_monthly_amount ?? (Number(st.seniority_monthly_amount) || 0),
       notes: workLogNotes.trim(),
       recorded_by: currentUser?.name || 'مدیر مدرسه',
       date: todayJalali(),
