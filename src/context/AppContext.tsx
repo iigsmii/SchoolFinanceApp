@@ -3393,7 +3393,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     } else if (staff.contract_type === 'session') {
       gross += totalSessions * hourlyRate + payableHours * hourlyRate;
     } else {
-      gross = Math.max(0, (baseSalary + seniorityPay) * (1 - deductionRatio));
+      gross = Math.max(0, baseSalary * (1 - deductionRatio) + seniorityPay);
       gross += totalOvertime * (hourlyRate || Math.round(baseSalary / Math.max(scheduledMonthlyHours, 1))) * 1.4;
     }
 
