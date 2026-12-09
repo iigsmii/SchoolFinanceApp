@@ -43,10 +43,12 @@ import {
   CheckCircle2,
   AlertCircle,
   User as UserIcon,
+  CalendarDays,
 } from 'lucide-react';
 import { StaffExcelModal } from '../StaffExcelModal';
 import { SignatureUploader } from '../SignatureUploader';
 import { openAttachment } from '../../services/attachments';
+import { requestNativeSmsPermission, sendNativeSimSms } from '../../services/nativeSms';
 
 const MONTH_NAMES = [
   'مهر ۱۴۰۵',
@@ -224,6 +226,10 @@ export const StaffScreen: React.FC = () => {
   const [bulkWorkLogSchoolId, setBulkWorkLogSchoolId] = useState<number>(0);
   const [bulkWorkLogDrafts, setBulkWorkLogDrafts] = useState<Record<number, BulkWorkLogDraft>>({});
   const [bulkWorkLogError, setBulkWorkLogError] = useState('');
+  const [isBirthdaySmsModalOpen, setIsBirthdaySmsModalOpen] = useState(false);
+  useBackClose(isBirthdaySmsModalOpen, () => setIsBirthdaySmsModalOpen(false));
+  const [selectedBirthdayStaffIds, setSelectedBirthdayStaffIds] = useState<number[]>([]);
+  const [isSendingBirthdaySms, setIsSendingBirthdaySms] = useState(false);
 
   // Payment Modal (Salary / Insurance)
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -282,6 +288,75 @@ export const StaffScreen: React.FC = () => {
       return true;
     });
   }, [staffMembers, currentUser, schools, selectedSchoolId, deferredQuery]);
+
+  const upcomingStaffBirthdays = useMemo(() => {
+    try {
+      const todayIso = jalaliToIso(todayJalali());
+      const baseDate = new Date(todayIso + 'T12:00:00');
+      if (Number.isNaN(baseDate.getTime())) return [];
+      const daysByMonthDay: Record<string, number> = {};
+      for (let offset = 0; offset <= 7; offset++) {
+        const date = new Date(baseDate);
+        date.setDate(date.getDate() + offset);
+        const jalali = jalaliFromGregorian(date.toISOString().slice(0, 10));
+        const key = latinDigits(jalali).replace(/\D/g, '').slice(4, 8);
+        if (key.length === 4) daysByMonthDay[key] = offset;
+      }
+      return staffMembers
+        .filter((person) => person.active && canUserAccessStaff(currentUser, person, schools))
+        .map((person) => {
+          const birthDigits = latinDigits(person.birth_date || '').replace(/\D/g, '');
+          const phone = latinDigits(person.phone || '').replace(/\D/g, '');
+          const day = birthDigits.length === 8 ? daysByMonthDay[birthDigits.slice(4, 8)] : undefined;
+          return day !== undefined && /^09\d{9}$/.test(phone) ? { staff: person, daysUntil: day } : null;
+        })
+        .filter((item): item is { staff: StaffMember; daysUntil: number } => item !== null)
+        .sort((a, b) => a.daysUntil - b.daysUntil || a.staff.name.localeCompare(b.staff.name, 'fa'));
+    } catch {
+      return [];
+    }
+  }, [staffMembers, currentUser, schools]);
+
+  const handleOpenBirthdaySms = () => {
+    setSelectedBirthdayStaffIds(upcomingStaffBirthdays.map((item) => item.staff.id));
+    setIsBirthdaySmsModalOpen(true);
+  };
+
+  const handleSendBirthdaySms = async () => {
+    const targets = upcomingStaffBirthdays.filter((item) => selectedBirthdayStaffIds.includes(item.staff.id));
+    if (!targets.length) {
+      setNotice({ type: 'error', text: 'حداقل یک نفر را برای ارسال پیامک انتخاب کنید.' });
+      return;
+    }
+    setIsSendingBirthdaySms(true);
+    try {
+      const permission = await requestNativeSmsPermission();
+      if (!permission.granted) {
+        setNotice({ type: 'error', text: permission.webOnly
+          ? 'ارسال پیامک مستقیم فقط در نسخه اندروید امکان‌پذیر است.'
+          : 'مجوز ارسال پیامک داده نشد؛ دسترسی پیامک را در تنظیمات اندروید فعال کنید.' });
+        return;
+      }
+      let sent = 0;
+      let failed = 0;
+      for (const item of targets) {
+        const message = 'همکار گرامی ' + item.staff.name + '، زادروزتان را تبریک می‌گوییم. با آرزوی سلامتی و موفقیت، مدرسة القرآن الکریم شهرضا';
+        try {
+          await sendNativeSimSms(item.staff.phone, message);
+          sent++;
+        } catch {
+          failed++;
+        }
+      }
+      setNotice({
+        type: failed ? 'error' : 'success',
+        text: 'پیامک تبریک برای ' + sent + ' نفر پذیرفته شد' + (failed ? ' و ارسال ' + failed + ' مورد ناموفق بود.' : '.'),
+      });
+      if (sent > 0) setIsBirthdaySmsModalOpen(false);
+    } finally {
+      setIsSendingBirthdaySms(false);
+    }
+  };
 
   // Filter work logs
   const filteredWorkLogs = useMemo(
@@ -1086,6 +1161,23 @@ export const StaffScreen: React.FC = () => {
         {/* Tab 1: Staff Directory */}
         {activeTab === 'staff' && (
           <div className="space-y-4">
+            <div className="bg-white rounded-2xl border border-[#e5dde8] p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2">
+                <CalendarDays className="w-5 h-5 text-purple-700 mt-0.5" />
+                <div>
+                  <div className="text-xs font-bold text-[#341648]">یادآوری تولد کارکنان</div>
+                  <div className="text-[11px] text-gray-500 mt-1">
+                    {upcomingStaffBirthdays.length
+                      ? upcomingStaffBirthdays.map((item) => item.daysUntil === 0 ? item.staff.name + ' (امروز)' : item.staff.name + ' (' + item.daysUntil + ' روز دیگر)').join('، ')
+                      : 'در ۷ روز آینده تولدی با شماره همراه معتبر ثبت نشده است.'}
+                  </div>
+                </div>
+              </div>
+              <button type="button" onClick={handleOpenBirthdaySms} disabled={upcomingStaffBirthdays.length === 0}
+                className="px-3 py-2 rounded-xl bg-purple-700 text-white text-xs font-bold disabled:opacity-40">
+                انتخاب و ارسال پیامک تبریک
+              </button>
+            </div>
             <div className="bg-white rounded-3xl p-4 border border-[#e5dde8] shadow-xs">
               <PersianSearchInput
                 value={searchQuery}
@@ -2392,6 +2484,46 @@ export const StaffScreen: React.FC = () => {
         </div>
       )}
 
+
+      {/* Staff Birthday SMS Modal */}
+      {isBirthdaySmsModalOpen && (
+        <div className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-5 space-y-4 shadow-2xl border border-[#e5dde8] max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <div>
+                <h4 className="text-base font-bold text-[#341648]">ارسال پیامک تبریک تولد</h4>
+                <p className="text-[11px] text-gray-500 mt-1">فقط افراد انتخاب‌شده پیامک دریافت می‌کنند؛ ارسال با سیم‌کارت دستگاه انجام می‌شود.</p>
+              </div>
+              <button type="button" onClick={() => setIsBirthdaySmsModalOpen(false)} className="text-gray-400 text-lg font-bold">✕</button>
+            </div>
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold text-gray-700">{selectedBirthdayStaffIds.length} نفر انتخاب شده</span>
+              <button type="button" onClick={() => setSelectedBirthdayStaffIds(upcomingStaffBirthdays.map((item) => item.staff.id))} className="text-purple-700 font-bold">انتخاب همه</button>
+            </div>
+            <div className="space-y-2">
+              {upcomingStaffBirthdays.map((item) => (
+                <label key={item.staff.id} className="flex items-center justify-between gap-3 rounded-xl border border-gray-100 p-3 text-xs">
+                  <span className="flex items-center gap-2">
+                    <input type="checkbox" checked={selectedBirthdayStaffIds.includes(item.staff.id)}
+                      onChange={(e) => setSelectedBirthdayStaffIds((prev) => e.target.checked
+                        ? [...prev, item.staff.id] : prev.filter((id) => id !== item.staff.id))} />
+                    <span className="font-bold text-[#341648]">{item.staff.name}</span>
+                    <span className="text-gray-500">{item.staff.phone}</span>
+                  </span>
+                  <span className="text-[10px] text-purple-700">{item.daysUntil === 0 ? 'امروز' : item.daysUntil + ' روز دیگر'}</span>
+                </label>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-gray-100 pt-3">
+              <button type="button" onClick={() => setIsBirthdaySmsModalOpen(false)} className="px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-600">انصراف</button>
+              <button type="button" onClick={() => void handleSendBirthdaySms()} disabled={isSendingBirthdaySms || selectedBirthdayStaffIds.length === 0}
+                className="px-4 py-2.5 rounded-xl bg-purple-700 text-white text-xs font-bold disabled:opacity-50">
+                {isSendingBirthdaySms ? 'در حال ارسال...' : 'ارسال پیامک‌های انتخاب‌شده'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Bulk Monthly Work Log Modal */}
       {isBulkWorkLogModalOpen && (
