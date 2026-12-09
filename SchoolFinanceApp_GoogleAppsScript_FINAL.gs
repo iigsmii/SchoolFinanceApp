@@ -3558,6 +3558,7 @@ function staffWorkLogAdd_(b){
     school_name:schoolName_(schoolId),month_name:month,work_hours:num('work_hours'),
     overtime_hours:num('overtime_hours'),sessions_count:num('sessions_count'),absent_hours:num('absent_hours'),
     leave_paid_hours:num('leave_paid_hours'),leave_unpaid_hours:num('leave_unpaid_hours'),
+    seniority_monthly_amount:num('seniority_monthly_amount'),
     recorded_by:String(b.recorded_by||u.name||''),date:String(b.date||''),notes:String(b.notes||''),active:true
   };
   // Keep one monthly record per employee, school and month; subsequent confirmations update it.
