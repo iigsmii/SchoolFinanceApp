@@ -9,7 +9,6 @@ import {
   SeniorMessage,
   ActivityLog,
   SmsLog,
-  StaffMember,
   StaffWorkLog,
   PayrollPayment,
   BankAccount,
@@ -259,7 +258,7 @@ export const INITIAL_ACTIVITY_LOGS: ActivityLog[] = [];
 
 export const INITIAL_SMS_LOGS: SmsLog[] = [];
 
-export const INITIAL_STAFF: StaffMember[] = [];
+export { INITIAL_STAFF } from './initialStaff';
 
 export const INITIAL_WORK_LOGS: StaffWorkLog[] = [];
 

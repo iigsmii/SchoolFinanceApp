@@ -41,6 +41,7 @@ import { buildParsianCode, setSchoolRegistry } from '../utils/parsian';
 import { isUncollectedChequeTx } from '../utils/cheques';
 import { bankMatchesTxCode, isBankFeeRow, isFeeExpenseTx, normalizeBankText, safeDayDiff, type AutoMatch } from '../utils/bankReconcile';
 import { jalaliFromGregorian, todayGregorian, todayJalali, latinDigits } from '../utils/jalali';
+import { getStaffSchoolIds, parseSchoolIdList, userAssignedSchoolIds } from '../utils/staffHelpers';
 import { calculateStudentOverdue, calculateStudentTuitionBalance, DEFAULT_SMS_TEMPLATE, formatSmsTemplate } from '../utils/debt';
 import {
   DEFAULT_SPREADSHEET_ID,
@@ -304,7 +305,8 @@ interface AppContextType {
   payrollPayments: PayrollPayment[];
   addStaffMember: (staff: Omit<StaffMember, 'id'>) => StaffMember;
   updateStaffMember: (id: number, staff: Partial<StaffMember>) => void;
-  deleteStaffMember: (id: number) => void;
+  deleteStaffMember: (id: number, scopeSchoolIds?: number[]) => 'deleted' | 'detached';
+  pushMissingStaffToSheet?: () => Promise<number>;
   addStaffWorkLog: (log: Omit<StaffWorkLog, 'id'>) => StaffWorkLog;
   deleteStaffWorkLog: (id: number) => void;
   addPayrollPayment: (payment: Omit<PayrollPayment, 'id' | 'created_at'>) => PayrollPayment;
@@ -455,6 +457,7 @@ function mergeCloudAndLocal<T extends { id: string | number }>(remote: T[], loca
         father_phone: current.father_phone?.trim() ? current.father_phone : prior.father_phone,
         mother_phone: current.mother_phone?.trim() ? current.mother_phone : prior.mother_phone,
         attachment_url: current.attachment_url?.trim() ? current.attachment_url : prior.attachment_url,
+        photo_url: current.photo_url?.trim() ? current.photo_url : prior.photo_url,
         review_status: current.review_status || prior.review_status,
         rejection_reason: current.rejection_reason || prior.rejection_reason,
       } as T);
@@ -463,6 +466,74 @@ function mergeCloudAndLocal<T extends { id: string | number }>(remote: T[], loca
     }
   }
   return Array.from(byId.values());
+}
+
+const STAFF_SEED_FLAG_KEY = 'school_finance_staff_seed_v2026_1';
+function hydrateInitialStaffRoster(existing: StaffMember[]): StaffMember[] {
+  const list = Array.isArray(existing) ? existing.map((item) => ({ ...item })) : [];
+  let alreadySeeded = false;
+  try {
+    alreadySeeded = localStorage.getItem(STAFF_SEED_FLAG_KEY) === '1';
+  } catch { /* ignore */ }
+  if (alreadySeeded && list.length > 0) return list;
+
+  const normNid = (val: any) => {
+    const d = String(val || '').replace(/\D/g, '');
+    return d.length >= 7 && d.length < 10 ? d.padStart(10, '0') : d;
+  };
+  const byNid = new Map<string, number>();
+  const byName = new Map<string, number>();
+  let maxId = 0;
+  list.forEach((item, idx) => {
+    const idNum = Number(item.id) || 0;
+    if (idNum > maxId && idNum < TEMP_BASE) maxId = idNum;
+    const nid = normNid(item.national_id);
+    if (nid) byNid.set(nid, idx);
+    if (item.name) byName.set(item.name.trim(), idx);
+  });
+
+  const usedIds = new Set(list.map((x) => Number(x.id)));
+  const optionalTextKeys: Array<keyof StaffMember> = [
+    'father_name', 'birth_date', 'id_number', 'personnel_code', 'marital_status', 'spouse_alive',
+    'education_degree', 'education_field', 'experience_years', 'weekly_hours', 'teaching_grade',
+    'student_count', 'private_teaching', 'home_phone', 'eitaa_phone', 'shad_phone', 'address',
+    'bank_card_or_sheba', 'bank_account_number', 'sheba_number', 'total_insurance_years',
+    'quran_school_insurance_years', 'insurance_code',
+  ];
+
+  for (const seed of INITIAL_STAFF) {
+    const seedNid = normNid(seed.national_id);
+    const matchIdx = (seedNid && byNid.has(seedNid)) ? byNid.get(seedNid)! : (byName.has(seed.name.trim()) ? byName.get(seed.name.trim())! : -1);
+    if (matchIdx >= 0) {
+      const target = { ...list[matchIdx] };
+      optionalTextKeys.forEach((k) => {
+        if (!target[k] && seed[k]) (target as any)[k] = seed[k];
+      });
+      if (!target.school_ids?.length && seed.school_ids?.length) {
+        target.school_ids = [...seed.school_ids];
+        target.school_names = seed.school_names ? [...seed.school_names] : target.school_names;
+      }
+      if (target.is_all_schools === undefined && seed.is_all_schools !== undefined) {
+        target.is_all_schools = seed.is_all_schools;
+      }
+      list[matchIdx] = target;
+    } else {
+      let nextId = Number(seed.id);
+      if (usedIds.has(nextId)) {
+        maxId = Math.max(maxId, nextId) + 1;
+        nextId = maxId;
+      } else {
+        maxId = Math.max(maxId, nextId);
+      }
+      usedIds.add(nextId);
+      list.push({ ...seed, id: nextId });
+    }
+  }
+
+  try {
+    localStorage.setItem(STAFF_SEED_FLAG_KEY, '1');
+  } catch { /* ignore */ }
+  return list;
 }
 
 
@@ -654,7 +725,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   }));
 
   // Staff, Teachers & Payroll State
-  const [staffMembers, setStaffMembers] = useState<StaffMember[]>(() => loadFromStorage('staff_members', INITIAL_STAFF));
+  const [staffMembers, setStaffMembers] = useState<StaffMember[]>(() =>
+    hydrateInitialStaffRoster(loadFromStorage('staff_members', INITIAL_STAFF))
+  );
   const [staffWorkLogs, setStaffWorkLogs] = useState<StaffWorkLog[]>(() => loadFromStorage('staff_work_logs', INITIAL_WORK_LOGS));
   const [payrollPayments, setPayrollPayments] = useState<PayrollPayment[]>(() => loadFromStorage('payroll_payments', INITIAL_PAYROLL));
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>(() => loadFromStorage('bank_accounts', INITIAL_BANK_ACCOUNTS));
@@ -706,7 +779,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   useEffect(() => saveToStorage('auto_sms_enabled', autoSmsEnabled), [autoSmsEnabled]);
   useEffect(() => saveToStorage('sms_template', smsTemplate), [smsTemplate]);
   useEffect(() => saveToStorage('sms_config', smsConfig), [smsConfig]);
-  useEffect(() => saveToStorage('staff_members', staffMembers), [staffMembers]);
+  useEffect(() => saveToStorage('staff_members', stripInlineImages(staffMembers)), [staffMembers]);
   useEffect(() => saveToStorage('staff_work_logs', staffWorkLogs), [staffWorkLogs]);
   useEffect(() => saveToStorage('payroll_payments', stripInlineImages(payrollPayments)), [payrollPayments]);
 
@@ -1045,9 +1118,21 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       case 'payroll': replaceId(setPayrollPayments as any, tmp, Number(res.id), image); break;
       case 'bank_account': replaceId(setBankAccounts as any, tmp, Number(res.id)); await remapQueuedEdits('bank_account', tmp, Number(res.id)); break;
       case 'staff': {
-        replaceId(setStaffMembers as any, tmp, Number(res.id));
+        const photoPatch: Record<string, any> = res?.image_url ? { photo_url: res.image_url } : {};
+        replaceId(setStaffMembers as any, tmp, Number(res.id), photoPatch);
         await rewriteRefs('staff_id', tmp, Number(res.id));
         await remapQueuedEdits('staff', tmp, Number(res.id));
+        break;
+      }
+      case 'staff:edit': {
+        const photoPatch: Record<string, any> = res?.image_url ? { photo_url: res.image_url } : {};
+        if (res?.id && Number(res.id) !== Number(tmp)) {
+          replaceId(setStaffMembers as any, tmp, Number(res.id), photoPatch);
+          await rewriteRefs('staff_id', tmp, Number(res.id));
+          await remapQueuedEdits('staff', tmp, Number(res.id));
+        } else if (res?.image_url) {
+          setStaffMembers((p) => p.map((s) => (Number(s.id) === Number(tmp) ? { ...s, ...photoPatch } : s)));
+        }
         break;
       }
       case 'school': {
@@ -3109,10 +3194,47 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const clearAnnouncementSmsLogs = () => clearSmsLogs('announcement');
 
   // Staff & Teachers operations
+  const resolveStaffSchoolMeta = (
+    data: Partial<StaffMember>,
+    fallback?: StaffMember
+  ): Pick<StaffMember, 'school_id' | 'school_ids' | 'school_name' | 'school_names' | 'is_all_schools'> => {
+    const isAll = data.is_all_schools !== undefined ? Boolean(data.is_all_schools) : Boolean(fallback?.is_all_schools);
+    if (isAll) {
+      const allIds = schools.filter((sc) => sc.active !== false).map((sc) => sc.id);
+      const primary = Number(data.school_id || fallback?.school_id || allIds[0] || 1);
+      return {
+        is_all_schools: true,
+        school_id: primary,
+        school_ids: allIds.length ? allIds : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        school_name: 'در کل مجموعه',
+        school_names: ['در کل مجموعه'],
+      };
+    }
+    const rawIds = data.school_ids !== undefined
+      ? parseSchoolIdList(data.school_ids)
+      : (data.school_id !== undefined ? [Number(data.school_id)] : getStaffSchoolIds(fallback || { school_id: 1 }));
+    const schoolIds = rawIds.length ? rawIds : [Number(data.school_id || fallback?.school_id || 1)];
+    const schoolNames = schoolIds.map((sid) => schools.find((sc) => sc.id === sid)?.name || `مدرسه ${sid}`);
+    return {
+      is_all_schools: false,
+      school_id: schoolIds[0],
+      school_ids: schoolIds,
+      school_names: schoolNames,
+      school_name: schoolNames.join('، '),
+    };
+  };
+
   const addStaffMember = (staffData: Omit<StaffMember, 'id'>): StaffMember => {
     const newId = nextTempId();
-    const school = schools.find((sc) => sc.id === staffData.school_id);
-    const newStaff: StaffMember = { ...staffData, id: newId, school_name: school?.name || staffData.school_name || 'مدرسه' };
+    const meta = resolveStaffSchoolMeta(staffData);
+    const nowIso = new Date().toISOString();
+    const newStaff: StaffMember = {
+      ...staffData,
+      ...meta,
+      id: newId,
+      created_at: staffData.created_at || nowIso,
+      updated_at: nowIso,
+    };
     setStaffMembers((prev) => [newStaff, ...prev]);
     queue('staff_add', { ...buildStaffPayload(newStaff, 'add'), id: undefined }, { type: 'staff', id: newId });
     logActivity('ثبت پرسنل/معلم جدید', `ثبت ${newStaff.name} (${newStaff.role_title}) در ${newStaff.school_name}`);
@@ -3121,35 +3243,78 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
   const updateStaffMember = (id: number, data: Partial<StaffMember>) => {
     const existing = staffMembers.find((item) => item.id === id);
+    const meta = resolveStaffSchoolMeta(data, existing);
+    const updatedAt = new Date().toISOString();
+    const mergedStaff: StaffMember | undefined = existing
+      ? { ...existing, ...data, ...meta, id, updated_at: updatedAt }
+      : undefined;
     setStaffMembers((prev) =>
-      prev.map((s) => {
-        if (s.id !== id) return s;
-        const item = { ...s, ...data };
-        if (data.school_id) {
-          const sc = schools.find((x) => x.id === data.school_id);
-          if (sc) item.school_name = sc.name;
-        }
-        return item;
-      })
+      prev.map((s) => (s.id === id ? { ...s, ...data, ...meta, updated_at: updatedAt } : s))
     );
-    if (existing) {
-      const payload = buildStaffPayload({ ...existing, ...data, id }, 'update');
+    if (mergedStaff) {
+      const payload = { ...buildStaffPayload(mergedStaff, 'update'), upsert: true };
       void (async () => {
         if (isTempId(id) && await patchQueuedAdd('staff', id, { ...payload, action: 'staff_add', id: undefined })) return;
         queue('staff_update', payload, { type: 'staff:edit', id });
       })();
     }
-    logActivity('ویرایش اطلاعات پرسنل', `به‌روزرسانی پرسنل شناسه ${id}`);
+    logActivity('ویرایش اطلاعات پرسنل', `به‌روزرسانی ${mergedStaff?.name || `پرسنل شناسه ${id}`}`, 'staff', id);
   };
 
-  const deleteStaffMember = (id: number) => {
+  const deleteStaffMember = (id: number, scopeSchoolIds?: number[]): 'deleted' | 'detached' => {
     const found = staffMembers.find((s) => s.id === id);
+    if (!found) return 'deleted';
+    const allowedSchools = scopeSchoolIds && scopeSchoolIds.length
+      ? scopeSchoolIds
+      : userAssignedSchoolIds(currentUser, schools);
+    const currentSchoolIds = getStaffSchoolIds(found);
+    const isSeniorUser = currentUser?.role === 'senior' || currentUser?.role === 'admin';
+    const remainingSchools = !isSeniorUser
+      ? currentSchoolIds.filter((sid) => !allowedSchools.includes(sid))
+      : [];
+
+    if (!isSeniorUser && remainingSchools.length > 0 && !found.is_all_schools) {
+      updateStaffMember(id, {
+        school_id: remainingSchools[0],
+        school_ids: remainingSchools,
+        is_all_schools: false,
+      });
+      logActivity('حذف پرسنل از مدرسه', `خارج کردن ${found.name} از لیست مدرسه جاری (باقی‌مانده در سایر مدارس)`, 'staff', id);
+      return 'detached';
+    }
+
     setStaffMembers((prev) => prev.filter((s) => s.id !== id));
     void (async () => {
       if (isTempId(id) && await cancelQueued(id, ['staff'], 'staff')) return;
-      queue('staff_delete', buildStaffPayload({ id }, 'delete'), { type: 'staff:edit', id });
+      queue('staff_delete', { id, national_id: found.national_id }, { type: 'staff:edit', id });
     })();
-    logActivity('حذف پرسنل', `حذف پرسنل ${found?.name || id}`);
+    logActivity('حذف پرسنل', `حذف پرسنل ${found.name || id}`, 'staff', id);
+    return 'deleted';
+  };
+
+  const pushMissingStaffToSheet = async (): Promise<number> => {
+    if (!currentUser || (currentUser.role !== 'senior' && currentUser.role !== 'admin')) return 0;
+    const syncedIds = new Set<string>(loadFromStorage<string[]>('synced_ids_staff_members', []));
+    const outboxNids = new Set(
+      outboxSnapshot()
+        .filter((e) => e.action === 'staff_add' || e.action === 'staff_update')
+        .map((e) => String(e.payload?.national_id || '').trim())
+        .filter(Boolean)
+    );
+    const toPush = staffMembers.filter((s) => {
+      if (!s.active) return false;
+      if (syncedIds.has(String(s.id))) return false;
+      if (s.national_id && outboxNids.has(s.national_id)) return false;
+      return true;
+    });
+    for (const s of toPush) {
+      const payload = { ...buildStaffPayload(s, 'update'), upsert: true };
+      await enqueue({ action: 'staff_update', payload, entity: { type: 'staff:edit', id: s.id }, owner_username: currentUser.username });
+    }
+    if (toPush.length > 0) {
+      void syncWithGoogleSheets(spreadsheetId, { pull: true }).catch(() => {});
+    }
+    return toPush.length;
   };
 
   const addStaffWorkLog = (logData: Omit<StaffWorkLog, 'id'>): StaffWorkLog => {
@@ -3590,6 +3755,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         addStaffMember,
         updateStaffMember,
         deleteStaffMember,
+        pushMissingStaffToSheet,
         addStaffWorkLog,
         deleteStaffWorkLog,
         addPayrollPayment,

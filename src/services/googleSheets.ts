@@ -17,6 +17,7 @@ import {
 } from '../types';
 import { buildParsianCode } from '../utils/parsian';
 import { jalaliFromGregorian, todayGregorian } from '../utils/jalali';
+import { parseSchoolIdList } from '../utils/staffHelpers';
 import * as XLSX from 'xlsx';
 
 // Permanent configuration as requested by user
@@ -433,17 +434,74 @@ export const buildSchoolPayload = (school: Partial<School> & { id?: number }, ac
     moeen_code: school.moeen_code, expense_kol_code: school.expense_kol_code, income_moeen_code: school.income_moeen_code, tafsili_code: school.tafsili_code, petty_cash_card: school.petty_cash_card, pos_terminal_number: school.pos_terminal_number, active: school.active,
 });
 
-export const buildStaffPayload = (staff: Partial<StaffMember> & { id?: number }, action: 'add' | 'update' | 'delete' = 'update') => ({
+export const buildStaffPayload = (staff: Partial<StaffMember> & { id?: number }, action: 'add' | 'update' | 'delete' = 'update') => {
+  const schoolIds = staff.school_ids && staff.school_ids.length
+    ? Array.from(new Set(staff.school_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)))
+    : (Number(staff.school_id) > 0 ? [Number(staff.school_id)] : []);
+  const primarySchoolId = schoolIds[0] || Number(staff.school_id || 0) || undefined;
+  const serializedSchoolIds = schoolIds.length ? schoolIds.join(',') : (primarySchoolId ? String(primarySchoolId) : '');
+  const payload: Record<string, any> = {
     action: action === 'add' ? 'staff_add' : action === 'delete' ? 'staff_delete' : 'staff_update',
-    id: staff.id, school_id: staff.school_id, school_name: staff.school_name,
-    name: staff.name, national_id: staff.national_id, phone: staff.phone,
-    role_title: staff.role_title, contract_type: staff.contract_type,
-    hourly_rate: staff.hourly_rate, base_salary: staff.base_salary,
+    id: staff.id,
+    school_id: primarySchoolId,
+    school_ids: serializedSchoolIds,
+    is_all_schools: staff.is_all_schools !== undefined ? Boolean(staff.is_all_schools) : undefined,
+    school_name: staff.school_name,
+    name: staff.name,
+    father_name: staff.father_name,
+    national_id: staff.national_id,
+    birth_date: staff.birth_date,
+    id_number: staff.id_number,
+    personnel_code: staff.personnel_code,
+    marital_status: staff.marital_status,
+    spouse_alive: staff.spouse_alive,
+    children_count: staff.children_count,
+    unmarried_daughters: staff.unmarried_daughters,
+    under18_sons: staff.under18_sons,
+    education_degree: staff.education_degree,
+    education_field: staff.education_field,
+    experience_years: staff.experience_years,
+    weekly_hours: staff.weekly_hours,
+    teaching_grade: staff.teaching_grade,
+    student_count: staff.student_count,
+    private_teaching: staff.private_teaching,
+    phone: staff.phone,
+    home_phone: staff.home_phone,
+    eitaa_phone: staff.eitaa_phone,
+    shad_phone: staff.shad_phone,
+    address: staff.address,
+    role_title: staff.role_title,
+    contract_type: staff.contract_type,
+    hourly_rate: staff.hourly_rate,
+    base_salary: staff.base_salary,
     insurance_employer_share: staff.insurance_employer_share,
     insurance_employee_share: staff.insurance_employee_share,
-    bank_card_or_sheba: staff.bank_card_or_sheba, kol_code: staff.kol_code,
-    moeen_code: staff.moeen_code, tafsili_code: staff.tafsili_code, active: staff.active,
-});
+    bank_card_or_sheba: staff.bank_card_or_sheba,
+    bank_account_number: staff.bank_account_number,
+    sheba_number: staff.sheba_number,
+    total_insurance_years: staff.total_insurance_years,
+    quran_school_insurance_years: staff.quran_school_insurance_years,
+    insurance_code: staff.insurance_code,
+    kol_code: staff.kol_code,
+    moeen_code: staff.moeen_code,
+    tafsili_code: staff.tafsili_code,
+    active: staff.active,
+    updated_at: staff.updated_at,
+  };
+  if (action !== 'delete') {
+    if (staff.photo_url === '') {
+      payload.photo_url = '';
+    } else if (staff.photo_url) {
+      const upload = attachmentUploadFields(staff.photo_url, `staff_${staff.id || Date.now()}`);
+      if (upload.base64) {
+        Object.assign(payload, upload);
+      } else {
+        payload.photo_url = staff.photo_url;
+      }
+    }
+  }
+  return payload;
+};
 
 /** Review / Approve or Reject a transaction. `source` identifies the Tuition/Expenses row. */
 export const buildReviewPayload = (
@@ -633,11 +691,16 @@ export const parseExcelWorkbook = (
       let phone = String(row[phoneIdx >= 0 ? phoneIdx : 3] || '').trim();
       if (/^9\d{9}$/.test(phone)) phone = '0' + phone;
       const role = String(row[roleIdx >= 0 ? roleIdx : 4] || 'آموزگار').trim();
-      const school_id = Number(row[schoolIdx >= 0 ? schoolIdx : 5]) || 1;
-      const hourly_rate = Number(String(row[rateIdx >= 0 ? rateIdx : 6] || 0).replace(/\D/g, '')) || 0;
-      const base_salary = Number(String(row[baseIdx >= 0 ? baseIdx : 7] || 0).replace(/\D/g, '')) || 0;
-      const insurance_employer = Number(String(row[insEmpIdx >= 0 ? insEmpIdx : 8] || 0).replace(/\D/g, '')) || 0;
-      const insurance_employee = Number(String(row[insEmplyIdx >= 0 ? insEmplyIdx : 9] || 0).replace(/\D/g, '')) || 0;
+      const rate = Number(String(row[rateIdx >= 0 ? rateIdx : 6] || 0).replace(/\D/g, '')) || 0;
+      const baseSalary = Number(String(row[baseIdx >= 0 ? baseIdx : 7] || 0).replace(/\D/g, '')) || 0;
+      const insuranceEmployer = Number(String(row[insEmpIdx >= 0 ? insEmpIdx : 8] || 0).replace(/\D/g, '')) || 0;
+      const insuranceEmployee = Number(String(row[insEmplyIdx >= 0 ? insEmplyIdx : 9] || 0).replace(/\D/g, '')) || 0;
+      const rawSchoolCell = String(row[schoolIdx >= 0 ? schoolIdx : 5] || '').trim();
+      const parsedSchoolIds = parseSchoolIdList(rawSchoolCell);
+      const isAll = rawSchoolCell.toLowerCase() === 'all' || rawSchoolCell.includes('کل مجموعه');
+      const primarySchoolId = parsedSchoolIds[0] || Number(rawSchoolCell) || 1;
+      const resolvedIds = parsedSchoolIds.length ? parsedSchoolIds : [primarySchoolId];
+      const resolvedNames = isAll ? ['در کل مجموعه'] : resolvedIds.map((sid) => schoolMap.get(sid) || `مدرسه ${sid}`);
 
       staff.push({
         id,
@@ -645,13 +708,16 @@ export const parseExcelWorkbook = (
         national_id,
         phone,
         role_title: role,
-        school_id,
-        school_name: schoolMap.get(school_id) || 'مدرسه',
-        contract_type: hourly_rate > 0 ? 'hourly' : 'monthly',
-        hourly_rate,
-        base_salary,
-        insurance_employer_share: insurance_employer,
-        insurance_employee_share: insurance_employee,
+        school_id: primarySchoolId,
+        school_ids: resolvedIds,
+        school_name: resolvedNames.join('، '),
+        school_names: resolvedNames,
+        is_all_schools: isAll,
+        contract_type: rate > 0 ? 'hourly' : 'monthly',
+        hourly_rate: rate,
+        base_salary: baseSalary,
+        insurance_employer_share: insuranceEmployer,
+        insurance_employee_share: insuranceEmployee,
         active: true,
       });
     }
@@ -1422,26 +1488,76 @@ export const loadDataFromAppsScript = async (
           }))
           .filter((r: AnnouncementSmsLog) => !!r.id)
       : undefined,
-    staff: rawStaff.map((st: any, idx: number) => ({
-      id: Number(st.id) || idx + 1,
-      school_id: Number(st.school_id) || 1,
-      school_name: st.school_name || schoolMap.get(Number(st.school_id) || 1) || 'مدرسه',
-      name: String(st.name || '').trim(),
-      national_id: String(st.national_id || ''),
-      phone: String(st.phone || ''),
-      role_title: String(st.role_title || 'آموزگار'),
-      contract_type: (['hourly', 'monthly', 'session'].includes(String(st.contract_type)) ? String(st.contract_type) : 'hourly') as StaffMember['contract_type'],
-      hourly_rate: Number(st.hourly_rate || 0),
-      base_salary: Number(st.base_salary || 0),
-      insurance_employer_share: Number(st.insurance_employer_share || 0),
-      insurance_employee_share: Number(st.insurance_employee_share || 0),
-      bank_card_or_sheba: String(st.bank_card_or_sheba || ''),
-      kol_code: String(st.kol_code || ''),
-      moeen_code: String(st.moeen_code || ''),
-      tafsili_code: String(st.tafsili_code || ''),
-      active: st.active !== false && String(st.active) !== 'false',
-      created_at: String(st.created_at || ''),
-    })).filter((st: StaffMember) => st.name && st.active),
+    staff: rawStaff.map((st: any, idx: number) => {
+      const isAll = truthy(st.is_all_schools) || String(st.school_id || '').trim().toLowerCase() === 'all';
+      const parsedIds = Array.from(
+        new Set([
+          ...parseSchoolIdList(st.school_ids),
+          ...parseSchoolIdList(st.school_id),
+        ])
+      );
+      const primarySchoolId = parsedIds[0] || Number(st.school_id) || 1;
+      const finalIds = isAll
+        ? (schools.length ? schools.map((s) => s.id) : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+        : (parsedIds.length ? parsedIds : [primarySchoolId]);
+      const resolvedNames = isAll
+        ? ['در کل مجموعه']
+        : finalIds.map((sid) => schoolMap.get(sid) || `مدرسه ${sid}`);
+      let nid = String(st.national_id || '').trim();
+      if (nid.length > 0 && nid.length < 10 && /^\d+$/.test(nid)) nid = nid.padStart(10, '0');
+      let phone = String(st.phone || '').trim();
+      if (/^9\d{9}$/.test(phone)) phone = '0' + phone;
+      return {
+        id: Number(st.id) || idx + 1,
+        school_id: primarySchoolId,
+        school_ids: finalIds,
+        school_name: isAll ? 'در کل مجموعه' : (resolvedNames.join('، ') || st.school_name || schoolMap.get(primarySchoolId) || 'مدرسه'),
+        school_names: resolvedNames,
+        is_all_schools: isAll,
+        photo_url: String(st.photo_url || st.image_url || '').trim() || undefined,
+        name: String(st.name || '').trim(),
+        father_name: String(st.father_name || '').trim() || undefined,
+        national_id: nid,
+        birth_date: String(st.birth_date || '').trim() || undefined,
+        id_number: String(st.id_number || '').trim() || undefined,
+        personnel_code: String(st.personnel_code || '').trim() || undefined,
+        marital_status: String(st.marital_status || '').trim() || undefined,
+        spouse_alive: String(st.spouse_alive || '').trim() || undefined,
+        children_count: st.children_count !== '' && st.children_count !== undefined ? Number(st.children_count || 0) : undefined,
+        unmarried_daughters: st.unmarried_daughters !== '' && st.unmarried_daughters !== undefined ? Number(st.unmarried_daughters || 0) : undefined,
+        under18_sons: st.under18_sons !== '' && st.under18_sons !== undefined ? Number(st.under18_sons || 0) : undefined,
+        education_degree: String(st.education_degree || '').trim() || undefined,
+        education_field: String(st.education_field || '').trim() || undefined,
+        experience_years: String(st.experience_years || '').trim() || undefined,
+        weekly_hours: String(st.weekly_hours || '').trim() || undefined,
+        teaching_grade: String(st.teaching_grade || '').trim() || undefined,
+        student_count: String(st.student_count || '').trim() || undefined,
+        private_teaching: String(st.private_teaching || '').trim() || undefined,
+        phone,
+        home_phone: String(st.home_phone || '').trim() || undefined,
+        eitaa_phone: String(st.eitaa_phone || '').trim() || undefined,
+        shad_phone: String(st.shad_phone || '').trim() || undefined,
+        address: String(st.address || '').trim() || undefined,
+        role_title: String(st.role_title || 'آموزگار'),
+        contract_type: (['hourly', 'monthly', 'session'].includes(String(st.contract_type)) ? String(st.contract_type) : 'hourly') as StaffMember['contract_type'],
+        hourly_rate: Number(st.hourly_rate || 0),
+        base_salary: Number(st.base_salary || 0),
+        insurance_employer_share: Number(st.insurance_employer_share || 0),
+        insurance_employee_share: Number(st.insurance_employee_share || 0),
+        bank_card_or_sheba: String(st.bank_card_or_sheba || ''),
+        bank_account_number: String(st.bank_account_number || '').trim() || undefined,
+        sheba_number: String(st.sheba_number || '').trim() || undefined,
+        total_insurance_years: String(st.total_insurance_years || '').trim() || undefined,
+        quran_school_insurance_years: String(st.quran_school_insurance_years || '').trim() || undefined,
+        insurance_code: String(st.insurance_code || '').trim() || undefined,
+        kol_code: String(st.kol_code || ''),
+        moeen_code: String(st.moeen_code || ''),
+        tafsili_code: String(st.tafsili_code || ''),
+        active: st.active !== false && String(st.active) !== 'false',
+        created_at: String(st.created_at || ''),
+        updated_at: String(st.updated_at || '') || undefined,
+      };
+    }).filter((st: StaffMember) => st.name && st.active),
     stats: {
       studentsCount: students.length,
       transactionsCount: transactions.length,

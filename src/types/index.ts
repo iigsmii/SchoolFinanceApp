@@ -231,23 +231,53 @@ export interface SmsConfig {
 
 export interface StaffMember {
   id: number;
-  school_id: number;
+  school_id: number; // مدرسه اصلی / پیش‌فرض
+  school_ids?: number[]; // شناسه‌های تمام مدارس فعال برای پرسنل چندمدرسه‌ای
   school_name?: string;
+  school_names?: string[];
+  is_all_schools?: boolean; // فعال در کل مجموعه
+  photo_url?: string; // تصویر پرسنلی (DataURL یا لینک گوگل درایو)
   name: string;
+  father_name?: string;
   national_id: string;
+  birth_date?: string; // تاریخ تولد
+  id_number?: string; // شماره شناسنامه
+  personnel_code?: string; // کد پرسنلی آموزش و پرورش
+  marital_status?: string; // وضعیت تاهل
+  spouse_alive?: string; // همسر در قید حیات
+  children_count?: number; // تعداد فرزند
+  unmarried_daughters?: number; // تعداد فرزندان دختر مجرد
+  under18_sons?: number; // تعداد فرزندان پسر مجرد زیر ۱۸ سال
+  education_degree?: string; // مدرک تحصیلی
+  education_field?: string; // رشته تحصیلی
+  experience_years?: string; // سابقه کار تا پایان شهریور ۱۴۰۵
+  weekly_hours?: string; // ساعت تدریس هفتگی
+  teaching_grade?: string; // پایه تدریس
+  student_count?: string; // تعداد دانش‌آموزان
+  private_teaching?: string; // تدریس خصوصی / چند کلاس
   phone: string;
+  home_phone?: string;
+  eitaa_phone?: string;
+  shad_phone?: string;
+  address?: string;
   role_title: string; // e.g. 'معلم قرآن', 'آموزگار پایه سوم', 'معاون آموزشی', 'مربی ورزش', 'کادر اداری'
   contract_type: 'hourly' | 'monthly' | 'session'; // ساعتی، ماهانه، جلسه‌ای
   hourly_rate: number; // نرخ هر ساعت کارکرد به ریال
   base_salary: number; // حقوق پایه ماهانه به ریال
   insurance_employer_share: number; // سهم بیمه کارفرما
   insurance_employee_share: number; // سهم بیمه کارمند (کسر از حقوق)
-  bank_card_or_sheba?: string;
+  bank_card_or_sheba?: string; // شماره کارت بانکی
+  bank_account_number?: string; // شماره حساب بانک ملی
+  sheba_number?: string; // شماره شبا
+  total_insurance_years?: string; // کل سابقه بیمه
+  quran_school_insurance_years?: string; // سابقه بیمه در مدرسة القرآن
+  insurance_code?: string; // کد بیمه
   kol_code?: string; // کد کل حسابداری پارسیان
   moeen_code?: string; // کد معین حسابداری پارسیان
   tafsili_code?: string; // کد تفصیلی حسابداری پارسیان
   active: boolean;
   created_at?: string;
+  updated_at?: string;
 }
 
 export interface StaffWorkLog {

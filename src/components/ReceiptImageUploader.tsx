@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { useBackClose } from '../hooks/useBackClose';
 import { Camera, Image as ImageIcon, Trash2, Eye, Sparkles, AlertCircle, CheckCircle2, Loader2, X } from 'lucide-react';
 import { compressReceiptImage, CompressionResult } from '../utils/imageCompressor';
+import { AttachmentImg } from './AttachmentImg';
 
 interface ReceiptImageUploaderProps {
   label?: string;
@@ -10,6 +11,7 @@ interface ReceiptImageUploaderProps {
   required?: boolean;
   error?: string;
   helperText?: string;
+  emptyTitle?: string;
 }
 
 export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
@@ -19,6 +21,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
   required = true,
   error,
   helperText = 'ارسال عکس الزامی است؛ تصاویر به صورت خودکار بدون افت کیفیت کم‌حجم می‌شوند.',
+  emptyTitle = 'عکس فاکتور یا رسید را الصاق کنید',
 }) => {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
@@ -114,9 +117,9 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
                 className="w-16 h-16 rounded-xl overflow-hidden border-2 border-emerald-500 shadow-xs cursor-pointer relative group shrink-0 bg-black/5"
                 title="مشاهده بزرگنمایی تصویر"
               >
-                <img
+                <AttachmentImg
                   src={value}
-                  alt="رسید"
+                  alt={label}
                   className="w-full h-full object-cover group-hover:scale-110 transition-transform"
                 />
                 <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
@@ -174,7 +177,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
           <div className="space-y-3">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
               <div className="text-center sm:text-right">
-                <p className="text-xs font-bold text-[#341648]">عکس فاکتور یا رسید را الصاق کنید</p>
+                <p className="text-xs font-bold text-[#341648]">{emptyTitle}</p>
                 <p className="text-[11px] text-gray-500 mt-0.5">{helperText}</p>
               </div>
 
@@ -231,9 +234,9 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
               </button>
             </div>
             <div className="p-4 overflow-y-auto max-h-[75vh] flex items-center justify-center bg-gray-900/5">
-              <img
+              <AttachmentImg
                 src={value}
-                alt="تصویر بزرگ رسید"
+                alt={label}
                 className="max-w-full max-h-[70vh] object-contain rounded-xl shadow-lg border border-gray-200"
               />
             </div>

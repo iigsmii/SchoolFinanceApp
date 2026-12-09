@@ -28,7 +28,7 @@ const HEADERS = {
   Requests: ['id','user_id','action','payload_hash','status','result','created_at'],
   Managers: ['id','name','username','password','school_id','role','active','created_at','petty_cash_card','petty_cash_bank','petty_cash_shaba','petty_cash_limit','petty_cash_balance','gender'],
   Schools: ['id','name','code','active','created_at','petty_cash_card','type','moeen_code','expense_kol_code','income_moeen_code','tafsili_code'],
-  Staff: ['id','school_id','school_name','name','national_id','phone','role_title','contract_type','hourly_rate','base_salary','insurance_employer_share','insurance_employee_share','bank_card_or_sheba','kol_code','moeen_code','tafsili_code','active','created_at'],
+  Staff: ['id','school_id','school_name','name','national_id','phone','role_title','contract_type','hourly_rate','base_salary','insurance_employer_share','insurance_employee_share','bank_card_or_sheba','kol_code','moeen_code','tafsili_code','active','created_at','photo_url','school_ids','is_all_schools','father_name','birth_date','id_number','personnel_code','marital_status','spouse_alive','children_count','unmarried_daughters','under18_sons','education_degree','education_field','experience_years','weekly_hours','teaching_grade','student_count','private_teaching','address','home_phone','eitaa_phone','shad_phone','bank_account_number','sheba_number','total_insurance_years','quran_school_insurance_years','insurance_code','updated_at'],
   Students: ['id','name','grade','phone','national_id','school_id','kol_code','moeen_code','tafsili_code','active','created_at','father_phone','mother_phone'],
   // New columns are ALWAYS appended at the end so positional writers of older code keep working.
   Tuition: ['id','date','student_id','school_id','type','amount','description','tracking_code','image_url','created_by','created_at','reconciled','approved','payment_source','review_status','rejection_reason','kind','discount_reason','debt_item_type','installment_index','total_installments','pos_terminal_number'],
@@ -172,7 +172,7 @@ function doGet(e) {
 function ensureStructure_() {
   const cache=CacheService.getScriptCache();
   const ss = SpreadsheetApp.openById(CFG.SPREADSHEET_ID);
-  if(cache.get('structure_ready_v226')==='1' && ss.getSheetByName('Requests') && ss.getSheetByName('SmsLogs')) return;
+  if(cache.get('structure_ready_v227')==='1' && ss.getSheetByName('Requests') && ss.getSheetByName('SmsLogs')) return;
   CFG.SHEETS.forEach(name => {
     let sh = ss.getSheetByName(name);
     if (!sh) sh = ss.insertSheet(name);
@@ -180,11 +180,11 @@ function ensureStructure_() {
     if (sh.getLastRow() === 0) sh.getRange(1,1,1,h.length).setValues([h]);
     else {
       const current=sh.getRange(1,1,1,Math.max(1,sh.getLastColumn())).getValues()[0].map(String);
-      h.forEach((nameHeader,idx)=>{ if(current.indexOf(nameHeader)<0) sh.getRange(1,sh.getLastColumn()+1).setValue(nameHeader); });
+      h.forEach((nameHeader)=>{ if(current.indexOf(nameHeader)<0) sh.getRange(1,sh.getLastColumn()+1).setValue(nameHeader); });
     }
     sh.setFrozenRows(1);
   });
-  cache.put('structure_ready_v226','1',300);
+  cache.put('structure_ready_v227','1',300);
 }
 
 let writeLockHeld_=false;
@@ -607,42 +607,231 @@ function schoolUpdate_(b){
 }
 function schoolDelete_(b){ auth_(b,['senior','admin']); const hit=findRow_('Schools',b.id); if(!hit) throw new Error('مدرسه یافت نشد.'); sheet_('Schools').getRange(hit.row,4).setValue(false); return {success:true}; }
 
+function staffSchoolIds_(o){
+  if(!o) return [];
+  const raw=(o.school_ids!==undefined && String(o.school_ids).trim()!=='')?String(o.school_ids):String(o.school_id||'');
+  const seen={}; const out=[];
+  raw.split(/[;,，；\s]+/).forEach(x=>{
+    const s=String(x||'').trim();
+    if(s && s.toLowerCase()!=='all' && !seen[s]){ seen[s]=true; out.push(s); }
+  });
+  if(!out.length && o.school_id!==undefined && String(o.school_id).trim() && String(o.school_id).trim().toLowerCase()!=='all'){
+    out.push(String(o.school_id).trim());
+  }
+  return out;
+}
+function userCanAccessStaff_(u,o){
+  if(isSenior_(u)) return true;
+  if(!o) return false;
+  if(truthy_(o.is_all_schools) || String(o.school_id||'').trim().toLowerCase()==='all') return true;
+  const staffSchools=staffSchoolIds_(o);
+  const mySchools=userSchoolIds_(u);
+  return staffSchools.some(s=>mySchools.indexOf(s)>=0);
+}
+function userCanManageStaff_(u,o){
+  if(isSenior_(u)) return true;
+  if(!o) return false;
+  if(truthy_(o.is_all_schools) || String(o.school_id||'').trim().toLowerCase()==='all') return false;
+  const staffSchools=staffSchoolIds_(o);
+  const mySchools=userSchoolIds_(u);
+  return staffSchools.some(s=>mySchools.indexOf(s)>=0);
+}
+function normalizeStaffNid_(val){
+  const d=digits_(val||'');
+  return d.length>=7 && d.length<10 ? ('0000000000'+d).slice(-10) : d;
+}
+function findStaffByNationalId_(nid){
+  const target=normalizeStaffNid_(nid);
+  if(!target) return null;
+  const all=rows_('Staff');
+  for(let i=0;i<all.length;i++){
+    if(String(all[i].obj.active)==='false') continue;
+    if(normalizeStaffNid_(all[i].obj.national_id)===target) return all[i];
+  }
+  return null;
+}
+function staffSchoolsResolution_(b,u,existingObj){
+  const senior=isSenior_(u);
+  const mySchools=userSchoolIds_(u);
+  let wantAll=b.is_all_schools!==undefined?truthy_(b.is_all_schools):(existingObj?truthy_(existingObj.is_all_schools):false);
+  if(!senior && wantAll) throw new Error('تعیین وضعیت کل مجموعه فقط توسط مدیر ارشد مجاز است.');
+  const rawList=b.school_ids!==undefined?staffSchoolIds_({school_ids:b.school_ids}):(b.school_id!==undefined?staffSchoolIds_({school_id:b.school_id}):(existingObj?staffSchoolIds_(existingObj):[]));
+  if(wantAll){
+    const allIds=rows_('Schools').filter(x=>String(x.obj.active)!=='false').map(x=>String(x.obj.id));
+    const primary=rawList[0]||(existingObj&&String(existingObj.school_id))||allIds[0]||'1';
+    return {isAll:true,schoolId:primary,schoolIds:allIds,schoolName:'در کل مجموعه'};
+  }
+  let finalIds;
+  if(senior){
+    finalIds=rawList.length?rawList:(existingObj?staffSchoolIds_(existingObj):[]);
+  }else if(!existingObj){
+    if(rawList.some(id=>mySchools.indexOf(id)<0)) throw new Error('شما فقط مجاز به ثبت پرسنل برای مدارس تحت مدیریت خود هستید.');
+    finalIds=rawList.length?rawList:(mySchools.length?[mySchools[0]]:[]);
+  }else{
+    const curIds=staffSchoolIds_(existingObj);
+    const foreignIds=curIds.filter(id=>mySchools.indexOf(id)<0);
+    const requestedMine=(b.school_ids!==undefined||b.school_id!==undefined)?rawList.filter(id=>mySchools.indexOf(id)>=0):curIds.filter(id=>mySchools.indexOf(id)>=0);
+    finalIds=[];
+    requestedMine.concat(foreignIds).forEach(id=>{if(finalIds.indexOf(id)<0)finalIds.push(id);});
+  }
+  if(!finalIds.length) throw new Error('انتخاب حداقل یک مدرسه برای پرسنل الزامی است.');
+  const names=finalIds.map(id=>schoolName_(id));
+  return {isAll:false,schoolId:finalIds[0],schoolIds:finalIds,schoolName:names.join('، ')};
+}
 function staff_(b){
   ensureStructure_();
   const u=auth_(b);
   const schoolById={};rows_('Schools').forEach(s=>{schoolById[String(s.obj.id)]=String(s.obj.name||s.obj.id);});
   const data=rows_('Staff').map(x=>x.obj).filter(x=>String(x.active)!=='false').map(x=>{
-    x.id=Number(x.id);x.school_id=Number(x.school_id);
-    ['hourly_rate','base_salary','insurance_employer_share','insurance_employee_share'].forEach(k=>x[k]=Number(x[k]||0));
+    x.id=Number(x.id);
+    x.is_all_schools=truthy_(x.is_all_schools)||String(x.school_id||'').trim().toLowerCase()==='all';
+    const sids=staffSchoolIds_(x).map(n=>Number(n)).filter(n=>isFinite(n)&&n>0);
+    x.school_id=sids[0]||Number(x.school_id)||1;
+    x.school_ids=sids.length?sids.join(','):String(x.school_id);
+    ['hourly_rate','base_salary','insurance_employer_share','insurance_employee_share','children_count','unmarried_daughters','under18_sons'].forEach(k=>{if(x[k]!==undefined&&x[k]!=='')x[k]=Number(x[k]||0);});
     x.active=x.active!==false && String(x.active)!=='false';
-    if(u.role!=='senior' && u.role!=='admin' && !userCanAccessSchool_(u,x.school_id)) return null;
-    x.school_name=x.school_name||schoolById[String(x.school_id)]||String(x.school_id);
+    if(!userCanAccessStaff_(u,x)) return null;
+    if(x.is_all_schools) x.school_name='در کل مجموعه';
+    else x.school_name=sids.map(id=>schoolById[String(id)]||String(id)).join('، ')||x.school_name||schoolById[String(x.school_id)]||String(x.school_id);
     return x;
   }).filter(Boolean);
   return {success:true,data:data};
 }
+function buildStaffRowObject_(b,resSchools,id,createdAt,photoUrl){
+  const txt=k=>b[k]!==undefined&&b[k]!==null?String(b[k]).trim():'';
+  const num=k=>Number(b[k]||0);
+  return {
+    id:id,
+    school_id:resSchools.schoolId,
+    school_ids:resSchools.schoolIds.join(','),
+    is_all_schools:resSchools.isAll,
+    school_name:resSchools.schoolName,
+    photo_url:photoUrl||'',
+    name:txt('name'),
+    father_name:txt('father_name'),
+    national_id:txt('national_id'),
+    birth_date:txt('birth_date'),
+    id_number:txt('id_number'),
+    personnel_code:txt('personnel_code'),
+    marital_status:txt('marital_status'),
+    spouse_alive:txt('spouse_alive'),
+    children_count:b.children_count!==undefined&&b.children_count!==''?num('children_count'):'',
+    unmarried_daughters:b.unmarried_daughters!==undefined&&b.unmarried_daughters!==''?num('unmarried_daughters'):'',
+    under18_sons:b.under18_sons!==undefined&&b.under18_sons!==''?num('under18_sons'):'',
+    education_degree:txt('education_degree'),
+    education_field:txt('education_field'),
+    experience_years:txt('experience_years'),
+    weekly_hours:txt('weekly_hours'),
+    teaching_grade:txt('teaching_grade'),
+    student_count:txt('student_count'),
+    private_teaching:txt('private_teaching'),
+    phone:txt('phone'),
+    home_phone:txt('home_phone'),
+    eitaa_phone:txt('eitaa_phone'),
+    shad_phone:txt('shad_phone'),
+    address:txt('address'),
+    role_title:txt('role_title')||'آموزگار',
+    contract_type:txt('contract_type')||'hourly',
+    hourly_rate:num('hourly_rate'),
+    base_salary:num('base_salary'),
+    insurance_employer_share:num('insurance_employer_share'),
+    insurance_employee_share:num('insurance_employee_share'),
+    bank_card_or_sheba:txt('bank_card_or_sheba'),
+    bank_account_number:txt('bank_account_number'),
+    sheba_number:txt('sheba_number'),
+    total_insurance_years:txt('total_insurance_years'),
+    quran_school_insurance_years:txt('quran_school_insurance_years'),
+    insurance_code:txt('insurance_code'),
+    kol_code:txt('kol_code'),
+    moeen_code:txt('moeen_code'),
+    tafsili_code:txt('tafsili_code'),
+    active:b.active!==false&&String(b.active)!=='false',
+    created_at:createdAt,
+    updated_at:now_()
+  };
+}
 function staffAdd_(b){
-  const u=auth_(b,['senior','admin']);
-  const schoolId=String(b.school_id||'');
-  if(!schoolId || !String(b.name||'').trim()) throw new Error('مدرسه و نام معلم/پرسنل الزامی است.');
-  const id=nextId_('Staff'), schoolName=schoolName_(schoolId);
-  sheet_('Staff').appendRow([id,schoolId,schoolName,String(b.name||'').trim(),String(b.national_id||''),String(b.phone||''),String(b.role_title||''),String(b.contract_type||'hourly'),Number(b.hourly_rate||0),Number(b.base_salary||0),Number(b.insurance_employer_share||0),Number(b.insurance_employee_share||0),String(b.bank_card_or_sheba||''),String(b.kol_code||''),String(b.moeen_code||''),String(b.tafsili_code||''),b.active!==false,now_()]);
-  return {success:true,id:id};
+  const u=auth_(b);
+  if(!String(b.name||'').trim()) throw new Error('نام پرسنل/معلم الزامی است.');
+  const resSchools=staffSchoolsResolution_(b,u,null);
+  const id=nextId_('Staff');
+  const img=saveAttachmentIfAny_(b,'staff',id,u.id);
+  const photoUrl=(img&&img.url)||String(b.photo_url||'');
+  const row=buildStaffRowObject_(b,resSchools,id,now_(),photoUrl);
+  if(u.role!=='senior'){
+    row.hourly_rate=0;
+    row.base_salary=0;
+    row.insurance_employer_share=0;
+    row.insurance_employee_share=0;
+  }
+  appendObj_('Staff',row);
+  return {success:true,id:id,image_url:(img&&img.url)||photoUrl||''};
 }
 function staffUpdate_(b){
-  const u=auth_(b,['senior','admin']);
-  const hit=findRow_('Staff',b.id); if(!hit) throw new Error('معلم/پرسنل یافت نشد.');
-  const r=hit.obj, schoolId=b.school_id!==undefined?String(b.school_id):String(r.school_id||'');
-  const schoolName=schoolName_(schoolId);
-  const v=k=>b[k]!==undefined?b[k]:(r[k]!==undefined?r[k]:'');
-  updateRow_('Staff',hit.row,[r.id,schoolId,schoolName,v('name'),v('national_id'),v('phone'),v('role_title'),v('contract_type'),Number(v('hourly_rate')||0),Number(v('base_salary')||0),Number(v('insurance_employer_share')||0),Number(v('insurance_employee_share')||0),v('bank_card_or_sheba'),v('kol_code'),v('moeen_code'),v('tafsili_code'),v('active')!==false && String(v('active'))!=='false',r.created_at||now_()]);
-  return {success:true};
+  const u=auth_(b);
+  let hit=findRow_('Staff',b.id);
+  if(!hit && b.national_id) hit=findStaffByNationalId_(b.national_id);
+  if(!hit){
+    if(truthy_(b.upsert) && String(b.name||'').trim()){
+      return staffAdd_(b);
+    }
+    throw new Error('معلم/پرسنل یافت نشد.');
+  }
+  const r=hit.obj;
+  if(!userCanManageStaff_(u,r)) throw new Error('دسترسی برای ویرایش این پرسنل مجاز نیست.');
+  const resSchools=staffSchoolsResolution_(b,u,r);
+  const patch={
+    school_id:resSchools.schoolId,
+    school_ids:resSchools.schoolIds.join(','),
+    is_all_schools:resSchools.isAll,
+    school_name:resSchools.schoolName,
+    updated_at:now_()
+  };
+  let newPhotoUrl='';
+  if(b.base64){
+    const img=saveAttachmentIfAny_(b,'staff',r.id,u.id);
+    if(img&&img.url){ patch.photo_url=img.url; newPhotoUrl=img.url; }
+  }else if(b.photo_url!==undefined){
+    patch.photo_url=String(b.photo_url===null?'':b.photo_url);
+  }
+  ['name','father_name','national_id','birth_date','id_number','personnel_code','marital_status','spouse_alive','education_degree','education_field','experience_years','weekly_hours','teaching_grade','student_count','private_teaching','phone','home_phone','eitaa_phone','shad_phone','address','role_title','contract_type','bank_card_or_sheba','bank_account_number','sheba_number','total_insurance_years','quran_school_insurance_years','insurance_code','kol_code','moeen_code','tafsili_code'].forEach(k=>{
+    if(b[k]!==undefined) patch[k]=String(b[k]===null?'':b[k]).trim();
+  });
+  ['children_count','unmarried_daughters','under18_sons'].forEach(k=>{
+    if(b[k]!==undefined&&b[k]!=='') patch[k]=Number(b[k]||0);
+  });
+  if(isSenior_(u)){
+    ['hourly_rate','base_salary','insurance_employer_share','insurance_employee_share'].forEach(k=>{
+      if(b[k]!==undefined&&b[k]!=='') patch[k]=Number(b[k]||0);
+    });
+  }
+  if(b.active!==undefined) patch.active=b.active!==false&&String(b.active)!=='false';
+  patchRow_('Staff',hit.row,patch);
+  return {success:true,id:Number(r.id),image_url:newPhotoUrl,photo_url:newPhotoUrl};
 }
 function staffDelete_(b){
-  auth_(b,['senior','admin']);
-  const hit=findRow_('Staff',b.id); if(!hit) throw new Error('معلم/پرسنل یافت نشد.');
-  const h=HEADERS.Staff.indexOf('active')+1; sheet_('Staff').getRange(hit.row,h).setValue(false);
-  return {success:true};
+  const u=auth_(b);
+  let hit=findRow_('Staff',b.id);
+  if(!hit && b.national_id) hit=findStaffByNationalId_(b.national_id);
+  if(!hit) return {success:true,already_missing:true,detached:false};
+  const r=hit.obj;
+  if(!userCanManageStaff_(u,r)) throw new Error('دسترسی برای حذف این پرسنل مجاز نیست.');
+  if(!isSenior_(u)){
+    const mySchools=userSchoolIds_(u);
+    const remaining=staffSchoolIds_(r).filter(id=>mySchools.indexOf(id)<0);
+    if(remaining.length>0){
+      const names=remaining.map(id=>schoolName_(id));
+      patchRow_('Staff',hit.row,{
+        school_id:remaining[0],
+        school_ids:remaining.join(','),
+        school_name:names.join('، '),
+        updated_at:now_()
+      });
+      return {success:true,detached:true};
+    }
+  }
+  patchRow_('Staff',hit.row,{active:false,updated_at:now_()});
+  return {success:true,detached:false};
 }
 
 /* ---------- STUDENTS ---------- */
@@ -1746,7 +1935,7 @@ function outboxBatch_(b) {
   outboxBatchAuth_={token:String(b.token||b.authToken||''),user:batchUser};
   const items=Array.isArray(b.items)?b.items:[];
   if(!items.length || items.length>100) throw new Error('تعداد موارد دسته باید بین ۱ تا ۱۰۰ باشد.');
-  const allowed=['tuition_add','tuition_update','tuition_delete','expense_add','expense_update','expense_delete','finance_transaction','transaction_delete','transaction_delete_request','transaction_delete_review','transaction_update','transaction_review','sms_log_add'];
+  const allowed=['tuition_add','tuition_update','tuition_delete','expense_add','expense_update','expense_delete','finance_transaction','transaction_delete','transaction_delete_request','transaction_delete_review','transaction_update','transaction_review','sms_log_add','staff_add','staff_update','staff_delete'];
   const results=[];
   const startedAt=Date.now();
   // Read the Requests ledger once per batch instead of rereading the whole sheet for every item.
@@ -1818,6 +2007,9 @@ function outboxBatch_(b) {
         else if(action==='transaction_update') result=transactionUpdate_(item);
         else if(action==='transaction_review') result=transactionReview_(item);
         else if(action==='sms_log_add') result=smsLogAdd_(item);
+        else if(action==='staff_add') result=staffAdd_(item);
+        else if(action==='staff_update') result=staffUpdate_(item);
+        else if(action==='staff_delete') result=staffDelete_(item);
         else result=financeTransactionAdd_(item);
         if(result && result.success) {
           try { auditAfterAction_(action,item,result); } catch(_) {}
@@ -3351,7 +3543,10 @@ function staffWorkLogs_(b){
 function staffWorkLogAdd_(b){
   const u=auth_(b);
   const staff=findRow_('Staff',b.staff_id); if(!staff) throw new Error('پرسنل یافت نشد.');
-  const schoolId=String(staff.obj.school_id);
+  const staffSchools=staffSchoolIds_(staff.obj);
+  const reqSchoolId=String(b.school_id||'').trim();
+  const schoolId=reqSchoolId||(staffSchools[0]||String(staff.obj.school_id||''));
+  if(!isSenior_(u) && !truthy_(staff.obj.is_all_schools) && staffSchools.indexOf(schoolId)<0) throw new Error('این پرسنل به مدرسه انتخابی متصل نیست.');
   if(!isSenior_(u)&&!userCanAccessSchool_(u,schoolId)) throw new Error('دسترسی به این مدرسه مجاز نیست.');
   const month=String(b.month_name||'').trim(); if(!month) throw new Error('ماه کارکرد الزامی است.');
   const num=(k)=>{const n=Number(b[k]||0); if(!isFinite(n)||n<0) throw new Error('مقدار '+k+' نامعتبر است.'); return n;};
@@ -3383,7 +3578,10 @@ function payroll_(b){
 function payrollAdd_(b){
   const u=auth_(b);
   const staff=findRow_('Staff',b.staff_id); if(!staff) throw new Error('پرسنل یافت نشد.');
-  const schoolId=String(staff.obj.school_id);
+  const staffSchools=staffSchoolIds_(staff.obj);
+  const reqSchoolId=String(b.school_id||'').trim();
+  const schoolId=reqSchoolId||(staffSchools[0]||String(staff.obj.school_id||''));
+  if(!isSenior_(u) && !truthy_(staff.obj.is_all_schools) && staffSchools.indexOf(schoolId)<0) throw new Error('این پرسنل به مدرسه انتخابی متصل نیست.');
   if(!isSenior_(u)&&!userCanAccessSchool_(u,schoolId)) throw new Error('دسترسی به این مدرسه مجاز نیست.');
   const type=String(b.payment_type||'salary');
   if(['salary','insurance','bonus','advance'].indexOf(type)<0) throw new Error('نوع پرداخت نامعتبر است.');
@@ -3588,11 +3786,13 @@ function attachment_(b) {
   const id=Utilities.getUuid();
   const sourceType=String(b.source_type||b.entity_type||'general').toLowerCase();
   const sourceId=String(b.source_id||b.entity_id||'');
-  const table=['expense','expenses'].indexOf(sourceType)>=0?'Expenses':(['tuition','payment','debt'].indexOf(sourceType)>=0?'Tuition':(sourceType==='cheque'?'Cheques':(sourceType==='payroll'?'PayrollPayments':'')));
+  const table=['expense','expenses'].indexOf(sourceType)>=0?'Expenses':(['tuition','payment','debt'].indexOf(sourceType)>=0?'Tuition':(sourceType==='cheque'?'Cheques':(sourceType==='payroll'?'PayrollPayments':(sourceType==='staff'?'Staff':''))));
   if(table){
     const target=findRow_(table,sourceId);
     if(!target)throw new Error('رکورد مقصد پیوست یافت نشد.');
-    if(u.role!=='senior'&&!userCanAccessSchool_(u,target.obj.school_id))throw new Error('پیوست متعلق به مدرسه دیگری است.');
+    if(table==='Staff'){
+      if(!userCanAccessStaff_(u,target.obj))throw new Error('پیوست متعلق به مدرسه دیگری است.');
+    }else if(u.role!=='senior'&&!userCanAccessSchool_(u,target.obj.school_id))throw new Error('پیوست متعلق به مدرسه دیگری است.');
   }else if(sourceType!=='general')throw new Error('نوع پیوست پشتیبانی نمی‌شود.');
   const saved=saveAttachment_(b.base64,b.file_name||('file_'+id+'.jpg'),b.mime_type||'image/jpeg',id,u.id,sourceType,sourceId);
   // Persist the Drive URL on the business record and its ledger transaction;
@@ -3604,6 +3804,9 @@ function attachment_(b) {
   }else if(sourceType==='payroll'){
     const target=findRow_('PayrollPayments',sourceId);
     if(target) patchRow_('PayrollPayments',target.row,{image_url:saved.url});
+  }else if(sourceType==='staff'){
+    const target=findRow_('Staff',sourceId);
+    if(target) patchRow_('Staff',target.row,{photo_url:saved.url,updated_at:now_()});
   }else if(sourceId && (sourceType==='expense' || sourceType==='expenses')) {
     const hit=findRow_('Expenses',sourceId);
     if(hit) updateRow_('Expenses',hit.row,[hit.obj.id,hit.obj.date,hit.obj.school_id,hit.obj.category,hit.obj.amount,hit.obj.description,hit.obj.tracking_code,saved.url,hit.obj.created_by,hit.obj.created_at,hit.obj.reconciled,hit.obj.approved,hit.obj.payment_source||'bank']);
@@ -3621,11 +3824,12 @@ function attachmentRead_(b){
   const hit=rows_('Attachments').find(x=>String(x.obj.url)===String(b.url||''));
   if(!hit)throw new Error('پیوست ثبت‌شده یافت نشد.');
   const a=hit.obj;
-  const table=['expense','expenses'].indexOf(a.source_type)>=0?'Expenses':(['tuition','payment','debt'].indexOf(a.source_type)>=0?'Tuition':(a.source_type==='cheque'?'Cheques':(a.source_type==='payroll'?'PayrollPayments':'')));
+  const table=['expense','expenses'].indexOf(a.source_type)>=0?'Expenses':(['tuition','payment','debt'].indexOf(a.source_type)>=0?'Tuition':(a.source_type==='cheque'?'Cheques':(a.source_type==='payroll'?'PayrollPayments':(a.source_type==='staff'?'Staff':''))));
   let allowed=u.role==='senior';
   if(table){
     const record=findRow_(table,a.source_id);
-    allowed=allowed||!!(record&&userCanAccessSchool_(u,record.obj.school_id));
+    if(table==='Staff') allowed=allowed||!!(record&&userCanAccessStaff_(u,record.obj));
+    else allowed=allowed||!!(record&&userCanAccessSchool_(u,record.obj.school_id));
     // An approved cheque image is also visible through its generated tuition record.
   }else allowed=allowed||String(a.created_by)===String(u.id);
   if(!allowed)throw new Error('دسترسی به این پیوست مجاز نیست.');
@@ -3673,6 +3877,7 @@ function auditAfterAction_(action,b,result) {
   else if(action.indexOf('tuition')>=0) entityType='tuition';
   else if(action.indexOf('expense')>=0) entityType='expense';
   else if(action.indexOf('manager')>=0) entityType='manager';
+  else if(action.indexOf('staff')>=0) entityType='staff';
   else if(action.indexOf('school')>=0) entityType='school';
   else if(action.indexOf('bank')>=0) entityType='bank';
   else if(action.indexOf('message')>=0) entityType='message';
@@ -3687,7 +3892,7 @@ function auditAfterAction_(action,b,result) {
   sh.appendRow(row);
 }
 function auditDescription_(action,b,r){
-  const map={student_add:'افزودن دانش‌آموز',student_update:'ویرایش دانش‌آموز',student_delete:'حذف/غیرفعال‌کردن دانش‌آموز',students_import:'ورود دانش‌آموزان از Excel',tuition_add:'ثبت بدهی/پرداخت شهریه',tuition_bulk_debt:'ثبت گروهی بدهی شهریه',tuition_update:'ویرایش رکورد شهریه',tuition_delete:'حذف رکورد شهریه',expense_add:'ثبت هزینه',expense_update:'ویرایش هزینه',expense_delete:'حذف هزینه',transaction_delete:'حذف تراکنش',transaction_review:'بررسی تراکنش',bank_reconcile:'تطبیق تراکنش‌های بانک',bank_upload:'ورود فایل بانک',cheque_add:'ثبت چک',cheque_update:'ویرایش چک',cheque_return:'عودت چک',cheque_delete:'حذف چک',staff_worklog_add:'ثبت کارکرد پرسنل',staff_worklog_delete:'حذف کارکرد پرسنل',payroll_add:'ثبت پرداخت حقوق/بیمه',payroll_delete:'حذف پرداخت حقوق/بیمه',bank_account_add:'تعریف حساب بانکی',bank_account_update:'ویرایش حساب بانکی',bank_account_delete:'حذف حساب بانکی',manager_add:'افزودن مدیر',manager_update:'ویرایش مدیر',manager_delete:'حذف/غیرفعال‌کردن مدیر',school_add:'افزودن مدرسه',school_update:'ویرایش مدرسه',school_delete:'غیرفعال‌کردن مدرسه',message_add:'ارسال پیام به مدیران',message_delete:'حذف پیام',category_add:'افزودن دسته هزینه',category_update:'ویرایش دسته هزینه',category_delete:'غیرفعال‌کردن دسته هزینه',claim_settle:'تسویه طلب مدیر'};
+  const map={student_add:'افزودن دانش‌آموز',student_update:'ویرایش دانش‌آموز',student_delete:'حذف/غیرفعال‌کردن دانش‌آموز',students_import:'ورود دانش‌آموزان از Excel',tuition_add:'ثبت بدهی/پرداخت شهریه',tuition_bulk_debt:'ثبت گروهی بدهی شهریه',tuition_update:'ویرایش رکورد شهریه',tuition_delete:'حذف رکورد شهریه',expense_add:'ثبت هزینه',expense_update:'ویرایش هزینه',expense_delete:'حذف هزینه',transaction_delete:'حذف تراکنش',transaction_review:'بررسی تراکنش',bank_reconcile:'تطبیق تراکنش‌های بانک',bank_upload:'ورود فایل بانک',cheque_add:'ثبت چک',cheque_update:'ویرایش چک',cheque_return:'عودت چک',cheque_delete:'حذف چک',staff_add:'افزودن پرسنل',staff_update:'ویرایش پرسنل',staff_delete:'حذف پرسنل',staff_worklog_add:'ثبت کارکرد پرسنل',staff_worklog_delete:'حذف کارکرد پرسنل',payroll_add:'ثبت پرداخت حقوق/بیمه',payroll_delete:'حذف پرداخت حقوق/بیمه',bank_account_add:'تعریف حساب بانکی',bank_account_update:'ویرایش حساب بانکی',bank_account_delete:'حذف حساب بانکی',manager_add:'افزودن مدیر',manager_update:'ویرایش مدیر',manager_delete:'حذف/غیرفعال‌کردن مدیر',school_add:'افزودن مدرسه',school_update:'ویرایش مدرسه',school_delete:'غیرفعال‌کردن مدرسه',message_add:'ارسال پیام به مدیران',message_delete:'حذف پیام',category_add:'افزودن دسته هزینه',category_update:'ویرایش دسته هزینه',category_delete:'غیرفعال‌کردن دسته هزینه',claim_settle:'تسویه طلب مدیر'};
   let d=map[action]||action;
   if(action==='tuition_bulk_debt') d+=' | '+String(r.added||0)+' نفر | '+String(r.amount||0)+' ریال | '+String(r.description||'');
   else if(action==='students_import') d+=' | '+String(r.added||0)+' اضافه | '+String(r.skipped||0)+' تکراری | '+String(r.invalid||0)+' نیازمند اصلاح';

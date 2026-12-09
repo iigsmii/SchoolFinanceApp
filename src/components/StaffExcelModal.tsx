@@ -12,7 +12,8 @@ import {
   X,
   Check,
 } from 'lucide-react';
-import { formatRial } from '../utils/jalali';
+import { formatRial, latinDigits } from '../utils/jalali';
+import { resolveSchoolIdFromSheetSchool } from '../utils/staffHelpers';
 
 interface StaffExcelModalProps {
   isOpen: boolean;
@@ -23,32 +24,32 @@ interface StaffExcelModalProps {
   accentColor: string;
 }
 
-interface ParsedStaffRow {
-  name: string;
-  national_id: string;
-  phone: string;
-  role: string;
-  school_id: number;
-  school_name: string;
-  contract_type: 'hourly' | 'monthly' | 'session';
-  hourly_rate: number;
-  base_salary: number;
-  insurance_employer: number;
-  insurance_employee: number;
-  bank_account?: string;
-  bank_name?: string;
-  kol_code?: string;
-  moeen_code?: string;
-  tafsili_code?: string;
+interface ParsedStaffRow extends Omit<StaffMember, 'id'> {
+  schoolDisplay: string;
   valid: boolean;
   notes: string[];
 }
 
-const clean = (s: any) =>
+const clean = (s: unknown) =>
   String(s || '')
     .trim()
     .toLowerCase()
-    .replace(/[\u200c\u200f\u202a-\u202e\s_-]/g, '');
+    .replace(/[\u200c\u200f\u202a-\u202e\s_.\-؟?()（）]/g, '');
+
+const normalizePhoneCell = (raw: unknown): string => {
+  const digits = latinDigits(String(raw || '')).replace(/\D/g, '');
+  if (!digits || digits === '0') return '';
+  if (digits.startsWith('0098') && digits.length >= 13) return '0' + digits.slice(4);
+  if (digits.startsWith('98') && digits.length >= 11) return '0' + digits.slice(2);
+  if (/^9\d{9}$/.test(digits)) return '0' + digits;
+  if (/^31\d{8}$/.test(digits)) return '0' + digits;
+  return digits;
+};
+
+const toInt = (raw: unknown): number => {
+  const digits = latinDigits(String(raw || '')).replace(/[^\d]/g, '');
+  return digits ? Number(digits) : 0;
+};
 
 export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
   isOpen,
@@ -63,7 +64,7 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
   const [fileName, setFileName] = useState<string>('');
   const [parsedRows, setParsedRows] = useState<ParsedStaffRow[]>([]);
   const [detectedColumns, setDetectedColumns] = useState<string[]>([]);
-  const [fallbackSchoolId, setFallbackSchoolId] = useState<number>(defaultSchoolId || 1);
+  const [fallbackSchoolId, setFallbackSchoolId] = useState<number>(defaultSchoolId || schools[0]?.id || 1);
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -72,7 +73,7 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
   if (!isOpen) return null;
 
   const schoolMap = new Map<number, string>();
-  schools.forEach((s) => schoolMap.set(s.id, s.name));
+  schools.forEach((s) => schoolMap.set(Number(s.id), s.name));
 
   const handleProcessWorkbook = (wb: XLSX.WorkBook, name: string) => {
     setIsProcessing(true);
@@ -85,38 +86,61 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
         }) || wb.SheetNames[0];
 
       const ws = wb.Sheets[sheetName];
-      if (!ws) {
-        throw new Error('شیت مناسب در فایل اکسل یافت نشد.');
-      }
+      if (!ws) throw new Error('شیت مناسب در فایل اکسل یافت نشد.');
 
       const rows = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1 });
-      if (rows.length < 2) {
-        throw new Error('فایل اکسل خالی است یا فقط یک سطر دارد.');
-      }
+      if (rows.length < 2) throw new Error('فایل اکسل خالی است یا فقط یک سطر دارد.');
 
       const rawHeaders = (rows[0] || []).map((h) => String(h || '').trim());
       const headers = rawHeaders.map(clean);
       setDetectedColumns(rawHeaders.filter(Boolean));
 
-      // Fuzzy column finder
       const findIdx = (keywords: string[]) =>
         headers.findIndex((h) => keywords.some((kw) => h.includes(clean(kw))));
 
-      const nameIdx = findIdx(['نام و نام خانوادگی', 'نام و نام‌خانوادگی', 'نام', 'نام کامل', 'نام خانوادگی', 'معلم', 'پرسنل', 'name', 'fullname']);
+      const nameIdx = findIdx(['نام و نام خانوادگی', 'نام کامل', 'نام خانوادگی', 'معلم', 'پرسنل', 'name', 'fullname']);
+      const fatherIdx = findIdx(['نام پدر', 'پدر', 'father']);
       const nidIdx = findIdx(['کدملی', 'کد ملی', 'شماره ملی', 'شناسه ملی', 'national_id', 'nid', 'melli']);
-      const phoneIdx = findIdx(['تلفن', 'شماره همراه', 'همراه', 'موبایل', 'شماره تماس', 'phone', 'mobile']);
-      const roleIdx = findIdx(['سمت', 'نقش', 'عنوان شغلی', 'پست', 'مسئولیت', 'عنوان', 'رشته', 'درس', 'role']);
-      const schoolIdx = findIdx(['مدرسه', 'نام مدرسه', 'کد مدرسه', 'واحد', 'school']);
-      const contractIdx = findIdx(['نوع قرارداد', 'قرارداد', 'نوع همکاری', 'همکاری', 'contract']);
-      const rateIdx = findIdx(['نرخ ساعتی', 'حق‌التدریس', 'دستمزد ساعتی', 'مبلغ ساعت', 'ساعتی', 'rate']);
-      const baseIdx = findIdx(['حقوق پایه', 'پایه حقوق', 'حقوق ثابت', 'حقوق ماهانه', 'مقرری', 'salary', 'base']);
-      const insEmpIdx = findIdx(['بیمه کارفرما', 'حق بیمه کارفرما', 'سهم کارفرما', 'کارفرما']);
-      const insEmplyIdx = findIdx(['بیمه پرسنل', 'بیمه کارمند', 'سهم کارمند', 'پرسنل بیمه']);
-      const bankIdx = findIdx(['شماره حساب', 'شماره کارت', 'شماره شبا', 'شبا', 'کارت', 'bank', 'card']);
-      const bankNameIdx = findIdx(['نام بانک', 'بانک', 'bank_name']);
-      const kolIdx = findIdx(['کد کل', 'کل', 'kol', 'kol_code']);
-      const moeenIdx = findIdx(['کد معین', 'معین', 'moeen', 'moeen_code']);
-      const tafsiliIdx = findIdx(['کد تفصیلی', 'تفصیلی', 'تفصیل', 'tafsili', 'tafsili_code']);
+      const birthIdx = findIdx(['تاریخ تولد', 'تولد', 'birth']);
+      const idNumIdx = findIdx(['شماره شناسنامه', 'شناسنامه', 'id_number']);
+      const persCodeIdx = findIdx(['کد پرسنلی', 'پرسنلی', 'personnel_code']);
+      const maritalIdx = findIdx(['وضعیت تاهل', 'تاهل', 'marital']);
+      const spouseAliveIdx = findIdx(['قید حیات', 'همسر', 'spouse_alive']);
+      const childrenIdx = findIdx(['تعداد فرزند', 'فرزند', 'children_count']);
+      const daughtersIdx = findIdx(['دختری که هنوز ازدواج', 'دختر مجرد', 'دختر']);
+      const sonsIdx = findIdx(['فرندان پسری', 'فرزندان پسری', 'پسر زیر', 'زیر 18']);
+      const degreeIdx = findIdx(['مدرک شما چیست', 'مدرک تحصیلی', 'مقطع تحصیلی', 'education_degree']);
+      const fieldIdx = findIdx(['رشته تحصیلی', 'مدرک کسب کرده اید', 'education_field']);
+      const expIdx = findIdx(['سابقه', 'شهریور 1405', 'experience']);
+      const weeklyHoursIdx = findIdx(['چند ساعت تدریس', 'ساعت تدریس', 'ساعت هفتگی', 'weekly_hours']);
+      const gradeIdx = findIdx(['پایه ای تدریس', 'پایه تدریس', 'teaching_grade']);
+      const stuCountIdx = findIdx(['چند دانش آموز', 'تعداد دانش آموز', 'student_count']);
+      const privateIdx = findIdx(['تدریس دارید', 'چند کلاس', 'private_teaching']);
+
+      const phoneIdx = findIdx(['شماره تلفن همراه', 'شماره همراه', 'همراه', 'موبایل', 'تلفن', 'phone', 'mobile']);
+      const homePhoneIdx = findIdx(['تلفن منزل', 'شماره منزل', 'ثابت', 'home_phone']);
+      const eitaaIdx = findIdx(['ایتا', 'eitaa']);
+      const shadIdx = findIdx(['شاد', 'shad']);
+      const addrIdx = findIdx(['آدرس', 'نشانی', 'address']);
+
+      const roleIdx = findIdx(['سمت', 'نقش', 'عنوان شغلی', 'پست', 'مسئولیت', 'role']);
+      const schoolIdx = findIdx(['آموزشگاه', 'مدارس', 'مدرسه', 'نام مدرسه', 'واحد', 'school']);
+      const contractIdx = findIdx(['نوع قرارداد', 'قرارداد', 'همکاری', 'contract']);
+      const rateIdx = findIdx(['نرخ ساعتی', 'حق‌التدریس', 'دستمزد ساعتی', 'مبلغ ساعت', 'hourly_rate', 'rate']);
+      const baseIdx = findIdx(['حقوق پایه', 'پایه حقوق', 'حقوق ثابت', 'حقوق ماهانه', 'salary', 'base']);
+      const insEmpIdx = findIdx(['بیمه کارفرما', 'حق بیمه کارفرما', 'سهم کارفرما']);
+      const insEmplyIdx = findIdx(['بیمه پرسنل', 'بیمه کارمند', 'سهم کارمند']);
+
+      const bankCardIdx = findIdx(['شماره کارت', 'کارت بانک ملی', 'کارت', 'bank_card']);
+      const bankAccIdx = findIdx(['شماره حساب', 'حساب بانک ملی', 'حساب', 'bank_account']);
+      const shebaIdx = findIdx(['شبا', 'sheba', 'iban']);
+      const totInsIdx = findIdx(['چند سال سابیقه بیمه', 'چند سال سابقه بیمه', 'کل سابقه بیمه', 'total_insurance']);
+      const quranInsIdx = findIdx(['بیمه در مدرسه القرآن', 'سابقه بیمه در مدرسه']);
+      const insCodeIdx = findIdx(['کد بیمه', 'insurance_code']);
+
+      const kolIdx = findIdx(['کد کل', 'kol', 'kol_code']);
+      const moeenIdx = findIdx(['کد معین', 'moeen', 'moeen_code']);
+      const tafsiliIdx = findIdx(['کد تفصیلی', 'تفصیلی', 'tafsili', 'tafsili_code']);
 
       if (nameIdx === -1 && nidIdx === -1) {
         throw new Error('ستون‌های کلیدی (نام یا کد ملی) در فایل اکسل شناسایی نشدند.');
@@ -131,56 +155,57 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
         const name = String(row[nameIdx >= 0 ? nameIdx : 0] || '').trim();
         if (!name || name === 'نام و نام خانوادگی') continue;
 
-        let nid = String(row[nidIdx >= 0 ? nidIdx : 1] || '').trim().replace(/\D/g, '');
+        let nid = latinDigits(String(row[nidIdx >= 0 ? nidIdx : 1] || '')).replace(/\D/g, '');
         if (nid.length > 0 && nid.length < 10) nid = nid.padStart(10, '0');
 
-        let phone = String(row[phoneIdx >= 0 ? phoneIdx : 2] || '').trim().replace(/\D/g, '');
-        if (/^9\d{9}$/.test(phone)) phone = '0' + phone;
+        const phone = normalizePhoneCell(row[phoneIdx >= 0 ? phoneIdx : 2]);
+        const role = String(row[roleIdx >= 0 ? roleIdx : 3] || 'آموزگار ابتدایی').trim() || 'آموزگار ابتدایی';
 
-        let role = String(row[roleIdx >= 0 ? roleIdx : 3] || 'آموزگار ابتدایی').trim();
-        if (!role) role = 'آموزگار ابتدایی';
-
-        // Match school
-        let schoolId = fallbackSchoolId;
+        let schoolIds: number[] = [fallbackSchoolId];
+        let isAllSchools = false;
         if (schoolIdx >= 0 && row[schoolIdx]) {
           const rawSc = String(row[schoolIdx]).trim();
-          const matchedSc = schools.find(
-            (s) =>
-              s.name.includes(rawSc) ||
-              rawSc.includes(s.name) ||
-              s.code.toLowerCase() === rawSc.toLowerCase() ||
-              String(s.id) === rawSc
-          );
-          if (matchedSc) schoolId = matchedSc.id;
+          const parts = rawSc.split(/[،,;+\/]+/).map((p) => p.trim()).filter(Boolean);
+          const collected: number[] = [];
+          for (const part of parts) {
+            if (/^\d+$/.test(latinDigits(part))) {
+              const idNum = Number(latinDigits(part));
+              if (schoolMap.has(idNum)) collected.push(idNum);
+              continue;
+            }
+            const res = resolveSchoolIdFromSheetSchool(part, role, name, schools);
+            if (res.isAllSchools) {
+              isAllSchools = true;
+              break;
+            }
+            collected.push(...res.schoolIds);
+          }
+          if (isAllSchools) {
+            schoolIds = schools.filter((s) => s.active !== false).map((s) => Number(s.id));
+          } else if (collected.length > 0) {
+            schoolIds = Array.from(new Set(collected));
+          }
         }
 
-        const rawRate = row[rateIdx >= 0 ? rateIdx : -1];
-        const hourly_rate = Number(String(rawRate || 0).replace(/\D/g, '')) || 0;
+        const schoolNames = isAllSchools
+          ? ['در کل مجموعه']
+          : schoolIds.map((sid) => schoolMap.get(sid) || `مدرسه ${sid}`);
 
-        const rawBase = row[baseIdx >= 0 ? baseIdx : -1];
-        const base_salary = Number(String(rawBase || 0).replace(/\D/g, '')) || 0;
-
-        const rawInsEmp = row[insEmpIdx >= 0 ? insEmpIdx : -1];
-        const insurance_employer = Number(String(rawInsEmp || 0).replace(/\D/g, '')) || 0;
-
-        const rawInsEmply = row[insEmplyIdx >= 0 ? insEmplyIdx : -1];
-        const insurance_employee = Number(String(rawInsEmply || 0).replace(/\D/g, '')) || 0;
+        const hourly_rate = rateIdx >= 0 ? toInt(row[rateIdx]) : 0;
+        const base_salary = baseIdx >= 0 ? toInt(row[baseIdx]) : 0;
+        const insurance_employer_share = insEmpIdx >= 0 ? toInt(row[insEmpIdx]) : 0;
+        const insurance_employee_share = insEmplyIdx >= 0 ? toInt(row[insEmplyIdx]) : 0;
 
         let contract_type: 'hourly' | 'monthly' | 'session' = 'hourly';
         if (contractIdx >= 0 && row[contractIdx]) {
           const cStr = String(row[contractIdx]);
           if (cStr.includes('ماه') || cStr.includes('ثابت')) contract_type = 'monthly';
           else if (cStr.includes('جلسه')) contract_type = 'session';
-          else contract_type = 'hourly';
         } else if (base_salary > 0 && hourly_rate === 0) {
           contract_type = 'monthly';
         }
 
-        const bank_account = bankIdx >= 0 ? String(row[bankIdx] || '').trim() : undefined;
-        const bank_name = bankNameIdx >= 0 ? String(row[bankNameIdx] || '').trim() : undefined;
-        const kol_code = kolIdx >= 0 ? String(row[kolIdx] || '').trim() : undefined;
-        const moeen_code = moeenIdx >= 0 ? String(row[moeenIdx] || '').trim() : undefined;
-        const tafsili_code = tafsiliIdx >= 0 ? String(row[tafsiliIdx] || '').trim() : undefined;
+        const getStr = (idx: number) => (idx >= 0 ? String(row[idx] ?? '').trim() : '') || undefined;
 
         const notes: string[] = [];
         if (!nid || nid.length !== 10) notes.push('کد ملی نامعتبر یا ناقص');
@@ -188,21 +213,50 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
 
         results.push({
           name,
+          father_name: getStr(fatherIdx),
           national_id: nid,
+          birth_date: birthIdx >= 0 ? latinDigits(String(row[birthIdx] ?? '')).trim() || undefined : undefined,
+          id_number: idNumIdx >= 0 ? latinDigits(String(row[idNumIdx] ?? '')).trim() || undefined : undefined,
+          personnel_code: persCodeIdx >= 0 ? latinDigits(String(row[persCodeIdx] ?? '')).trim() || undefined : undefined,
+          marital_status: getStr(maritalIdx),
+          spouse_alive: getStr(spouseAliveIdx),
+          children_count: childrenIdx >= 0 ? toInt(row[childrenIdx]) : undefined,
+          unmarried_daughters: daughtersIdx >= 0 ? toInt(row[daughtersIdx]) : undefined,
+          under18_sons: sonsIdx >= 0 ? toInt(row[sonsIdx]) : undefined,
+          education_degree: getStr(degreeIdx),
+          education_field: getStr(fieldIdx),
+          experience_years: getStr(expIdx),
+          weekly_hours: getStr(weeklyHoursIdx),
+          teaching_grade: getStr(gradeIdx),
+          student_count: getStr(stuCountIdx),
+          private_teaching: getStr(privateIdx),
           phone,
-          role,
-          school_id: schoolId,
-          school_name: schoolMap.get(schoolId) || 'مدرسه',
+          home_phone: normalizePhoneCell(homePhoneIdx >= 0 ? row[homePhoneIdx] : '') || getStr(homePhoneIdx),
+          eitaa_phone: normalizePhoneCell(eitaaIdx >= 0 ? row[eitaaIdx] : '') || getStr(eitaaIdx),
+          shad_phone: normalizePhoneCell(shadIdx >= 0 ? row[shadIdx] : '') || getStr(shadIdx),
+          address: getStr(addrIdx),
+          role_title: role,
+          school_id: schoolIds[0] || fallbackSchoolId,
+          school_ids: schoolIds,
+          school_name: schoolNames.join('، '),
+          school_names: schoolNames,
+          is_all_schools: isAllSchools,
           contract_type,
           hourly_rate,
           base_salary,
-          insurance_employer,
-          insurance_employee,
-          bank_account,
-          bank_name,
-          kol_code,
-          moeen_code,
-          tafsili_code,
+          insurance_employer_share,
+          insurance_employee_share,
+          bank_card_or_sheba: getStr(bankCardIdx) || getStr(shebaIdx) || getStr(bankAccIdx),
+          bank_account_number: getStr(bankAccIdx),
+          sheba_number: getStr(shebaIdx),
+          total_insurance_years: getStr(totInsIdx),
+          quran_school_insurance_years: getStr(quranInsIdx),
+          insurance_code: getStr(insCodeIdx),
+          kol_code: getStr(kolIdx),
+          moeen_code: getStr(moeenIdx),
+          tafsili_code: getStr(tafsiliIdx),
+          active: true,
+          schoolDisplay: schoolNames.join('، '),
           valid: !!name,
           notes,
         });
@@ -224,14 +278,14 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
     const reader = new FileReader();
     reader.onload = (evt) => {
       try {
-        const bstr = evt.target?.result;
-        const wb = XLSX.read(bstr, { type: 'binary' });
+        const data = evt.target?.result;
+        const wb = XLSX.read(data, { type: 'array' });
         handleProcessWorkbook(wb, file.name);
       } catch (err: any) {
         setErrorMsg('خطا در بارگذاری فایل: ' + err.message);
       }
     };
-    reader.readAsBinaryString(file);
+    reader.readAsArrayBuffer(file);
     e.target.value = '';
   };
 
@@ -243,48 +297,54 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
     const reader = new FileReader();
     reader.onload = (evt) => {
       try {
-        const bstr = evt.target?.result;
-        const wb = XLSX.read(bstr, { type: 'binary' });
+        const data = evt.target?.result;
+        const wb = XLSX.read(data, { type: 'array' });
         handleProcessWorkbook(wb, file.name);
       } catch (err: any) {
         setErrorMsg('خطا در بارگذاری فایل: ' + err.message);
       }
     };
-    reader.readAsBinaryString(file);
+    reader.readAsArrayBuffer(file);
   };
 
   const downloadSampleTemplate = () => {
     const sampleData = [
       {
-        'نام و نام خانوادگی': 'حمیدرضا تقوی',
-        'کد ملی': '1190456789',
-        'شماره همراه': '09131234567',
-        'سمت': 'آموزگار ابتدایی',
-        'مدرسه': schools[0]?.name || 'دبستان نور ۱',
+        'نام و نام خانوادگی': 'الهه نباتی',
+        'نام پدر': 'نعمت الله',
+        'کد ملی': '1190023717',
+        'شماره همراه': '09132754510',
+        'سمت': 'آموزگار',
+        'مدارس': `${schools[2]?.name || 'دبستان تبیان ۱'}، ${schools[3]?.name || 'دبستان تبیان ۲'}`,
         'نوع قرارداد': 'ساعتی',
         'نرخ ساعتی (ریال)': 1400000,
         'حقوق پایه ماهانه (ریال)': 0,
-        'حق بیمه سهم کارفرما': 12000000,
-        'حق بیمه سهم پرسنل': 4500000,
-        'شماره حساب یا شبا': 'IR890170000000109283746501',
-        'نام بانک': 'بانک ملی',
+        'مدرک تحصیلی': 'فوق لیسانس',
+        'رشته تحصیلی': 'تربیت بدنی',
+        'شماره کارت بانک ملی': '6037998131093865',
+        'شماره حساب بانک ملی': '0355042184003',
+        'شماره شبا': 'IR380170000000355042184003',
+        'کد بیمه': '0077568076',
         'کد کل': '801',
         'کد معین': '12',
         'کد تفصیلی': '104',
       },
       {
-        'نام و نام خانوادگی': 'مریم السادات کمالی',
-        'کد ملی': '1190987654',
-        'شماره همراه': '09139876543',
-        'سمت': 'مربی قرآن و حفظ',
-        'مدرسه': schools[1]?.name || 'دبستان تبیان ۱',
+        'نام و نام خانوادگی': 'سیده مرضیه قریشی',
+        'نام پدر': 'سید عبدالرسول',
+        'کد ملی': '1209856379',
+        'شماره همراه': '09381339958',
+        'سمت': 'مربی مهد',
+        'مدارس': schools[9]?.name || 'مهدالرضا تبیان ۲',
         'نوع قرارداد': 'ماهانه',
         'نرخ ساعتی (ریال)': 0,
         'حقوق پایه ماهانه (ریال)': 165000000,
-        'حق بیمه سهم کارفرما': 18000000,
-        'حق بیمه سهم پرسنل': 7000000,
-        'شماره حساب یا شبا': 'IR450150000000208172635402',
-        'نام بانک': 'بانک سپه',
+        'مدرک تحصیلی': 'دیپلم',
+        'رشته تحصیلی': 'علوم انسانی',
+        'شماره کارت بانک ملی': '6037991742283694',
+        'شماره حساب بانک ملی': '0219998331004',
+        'شماره شبا': 'IR870170000000219998331004',
+        'کد بیمه': '',
         'کد کل': '801',
         'کد معین': '12',
         'کد تفصیلی': '108',
@@ -299,26 +359,7 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
 
   const handleConfirmImport = () => {
     if (parsedRows.length === 0) return;
-    const staffToImport: Omit<StaffMember, 'id'>[] = parsedRows.map((r) => ({
-      name: r.name,
-      national_id: r.national_id,
-      phone: r.phone,
-      role_title: r.role || 'معلم / مربی',
-      school_id: r.school_id || fallbackSchoolId,
-      contract_type: r.contract_type,
-      hourly_rate: r.hourly_rate,
-      base_salary: r.base_salary,
-      insurance_employer_share: r.insurance_employer,
-      insurance_employee_share: r.insurance_employee,
-      bank_card_or_sheba: r.bank_account
-        ? (r.bank_name ? `${r.bank_account} (${r.bank_name})` : r.bank_account)
-        : undefined,
-      kol_code: r.kol_code,
-      moeen_code: r.moeen_code,
-      tafsili_code: r.tafsili_code,
-      active: true,
-    }));
-
+    const staffToImport: Omit<StaffMember, 'id'>[] = parsedRows.map(({ schoolDisplay: _sd, valid: _v, notes: _n, ...rest }) => rest);
     onImport(staffToImport);
     onClose();
   };
@@ -326,8 +367,7 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-150">
       <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[92vh] shadow-2xl border border-[#e5dde8] flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="p-5 border-b border-[#e5dde8] flex items-center justify-between bg-gradient-to-r from-purple-50 via-pink-50/30 to-amber-50">
+        <div className="p-5 border-b border-[#e5dde8] flex items-center justify-between bg-[#fcfaff]">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-[#341648] text-amber-300 flex items-center justify-center shadow-xs">
               <FileSpreadsheet className="w-5 h-5" />
@@ -337,11 +377,12 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
                 ورود هوشمند مشخصات کارکنان و معلمان از فایل اکسل
               </h3>
               <p className="text-xs text-gray-500 mt-0.5">
-                شناسایی خودکار نام، کد ملی، شماره تماس، سمت، قرارداد، حقوق ساعتی و حق بیمه
+                شناسایی خودکار نام، کدملی، مدارس متعدد، اطلاعات هویتی، تماس، بانکی و بیمه
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="w-8 h-8 rounded-full flex items-center justify-center text-gray-400 hover:text-gray-600 hover:bg-gray-100"
           >
@@ -349,13 +390,16 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
           </button>
         </div>
 
-        {/* Content */}
         <div className="p-5 overflow-y-auto space-y-5 flex-1">
-          {/* Top Controls: Template Download & Fallback School */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-4 bg-[#fcfaff] rounded-2xl border border-[#ede5ef]">
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold text-[#341648]">مدرسه پیش‌فرض برای موارد نامشخص:</span>
-              <SchoolSelect schools={schools} value={fallbackSchoolId} onChange={(value) => setFallbackSchoolId(Number(value))} className="px-3 py-1.5 bg-white rounded-xl border border-gray-200 text-xs font-bold text-[#341648]" />
+              <SchoolSelect
+                schools={schools}
+                value={fallbackSchoolId}
+                onChange={(value) => setFallbackSchoolId(Number(value))}
+                className="px-3 py-1.5 bg-white rounded-xl border border-gray-200 text-xs font-bold text-[#341648]"
+              />
             </div>
 
             <button
@@ -368,7 +412,6 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
             </button>
           </div>
 
-          {/* Upload Dropzone */}
           <div
             onDragOver={(e) => {
               e.preventDefault();
@@ -397,7 +440,7 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
               فایل اکسل کارکنان را اینجا بکشید یا برای انتخاب کلیک کنید
             </div>
             <p className="text-xs text-gray-500">
-              پشتیبانی از فرمت‌های XLSX، XLS و CSV (نرم‌افزار به‌صورت هوشمند سرستون‌ها را مطابقت می‌دهد)
+              پشتیبانی از فرمت‌های XLSX، XLS و CSV (جداسازی چند مدرسه با ویرگول «،»)
             </p>
             {fileName && (
               <div className="mt-3 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-100 text-emerald-900 text-xs font-bold border border-emerald-300">
@@ -414,24 +457,20 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
             </div>
           )}
 
-          {/* Detected Summary */}
           {parsedRows.length > 0 && (
             <div className="space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="font-bold text-sm text-[#341648]">
-                    پیش‌نمایش داده‌های شناسایی‌شده:
-                  </span>
+                  <span className="font-bold text-sm text-[#341648]">پیش‌نمایش داده‌های شناسایی‌شده:</span>
                   <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-xs border border-emerald-300">
                     {parsedRows.length} نفر کادر و معلم
                   </span>
                 </div>
-                <div className="text-xs text-gray-500">
-                  ستون‌های شناسایی‌شده: {detectedColumns.join(' • ')}
+                <div className="text-xs text-gray-500 truncate max-w-md">
+                  ستون‌ها: {detectedColumns.slice(0, 8).join(' • ')}{detectedColumns.length > 8 ? '...' : ''}
                 </div>
               </div>
 
-              {/* Table */}
               <div className="border border-[#e5dde8] rounded-2xl overflow-hidden bg-white shadow-2xs">
                 <div className="overflow-x-auto max-h-72">
                   <table className="w-full text-right text-xs">
@@ -441,11 +480,9 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
                         <th className="p-3">نام و نام خانوادگی</th>
                         <th className="p-3">کد ملی</th>
                         <th className="p-3">تلفن همراه</th>
-                        <th className="p-3">سمت / نقش</th>
-                        <th className="p-3">مدرسه</th>
-                        <th className="p-3">کدهای پارسیان</th>
-                        <th className="p-3">نوع قرارداد</th>
-                        <th className="p-3">نرخ ساعتی / پایه</th>
+                        <th className="p-3">سمت</th>
+                        <th className="p-3">مدارس فعال</th>
+                        <th className="p-3">قرارداد / نرخ</th>
                         <th className="p-3">وضعیت</th>
                       </tr>
                     </thead>
@@ -453,41 +490,20 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
                       {parsedRows.map((r, idx) => (
                         <tr key={idx} className="hover:bg-purple-50/30 transition-colors">
                           <td className="p-3 font-mono text-gray-400">{idx + 1}</td>
-                          <td className="p-3 font-bold text-[#341648]">{r.name}</td>
-                          <td className="p-3 font-mono">{r.national_id || '—'}</td>
-                          <td className="p-3 font-mono">{r.phone || '—'}</td>
-                          <td className="p-3">
-                            <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-800 font-semibold">
-                              {r.role}
-                            </span>
+                          <td className="p-3 font-bold text-[#341648]">
+                            {r.name}
+                            {r.father_name && <span className="block text-[10px] font-normal text-gray-500">فرزند {r.father_name}</span>}
                           </td>
-                          <td className="p-3 text-gray-700">{r.school_name}</td>
-                          <td className="p-3">
-                            {r.kol_code || r.moeen_code || r.tafsili_code ? (
-                              <span className="font-mono text-[11px] bg-amber-50 text-amber-900 px-1.5 py-0.5 rounded border border-amber-200">
-                                {r.kol_code || '-'}/{r.moeen_code || '-'}/{r.tafsili_code || '-'}
-                              </span>
-                            ) : (
-                              <span className="text-gray-300">—</span>
-                            )}
-                          </td>
-                          <td className="p-3">
-                            <span
-                              className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                                r.contract_type === 'hourly'
-                                  ? 'bg-amber-100 text-amber-900'
-                                  : 'bg-blue-100 text-blue-900'
-                              }`}
-                            >
-                              {r.contract_type === 'hourly' ? 'ساعتی' : 'ماهانه'}
-                            </span>
-                          </td>
-                          <td className="p-3 font-mono font-bold text-[#341648]">
+                          <td className="p-3 font-mono tabular-nums">{r.national_id || '—'}</td>
+                          <td className="p-3 font-mono tabular-nums">{r.phone || '—'}</td>
+                          <td className="p-3">{r.role_title}</td>
+                          <td className="p-3 text-gray-700">{r.schoolDisplay}</td>
+                          <td className="p-3 font-mono text-[#341648]">
                             {r.hourly_rate > 0
                               ? `${formatRial(r.hourly_rate)} / ساعت`
                               : r.base_salary > 0
                               ? `${formatRial(r.base_salary)} ماهانه`
-                              : '—'}
+                              : (r.contract_type === 'monthly' ? 'ماهانه' : r.contract_type === 'session' ? 'جلسه‌ای' : 'ساعتی')}
                           </td>
                           <td className="p-3">
                             {r.notes.length === 0 ? (
@@ -496,10 +512,7 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
                                 <span>تأیید</span>
                               </span>
                             ) : (
-                              <span
-                                className="inline-flex items-center gap-1 text-amber-700 text-[11px]"
-                                title={r.notes.join(' - ')}
-                              >
+                              <span className="inline-flex items-center gap-1 text-amber-700 text-[11px]" title={r.notes.join(' - ')}>
                                 <AlertCircle className="w-3.5 h-3.5" />
                                 <span>{r.notes[0]}</span>
                               </span>
@@ -515,7 +528,6 @@ export const StaffExcelModal: React.FC<StaffExcelModalProps> = ({
           )}
         </div>
 
-        {/* Footer Actions */}
         <div className="p-4 border-t border-[#e5dde8] bg-[#fdfcfd] flex items-center justify-between gap-3">
           <button
             type="button"

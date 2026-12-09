@@ -6,9 +6,19 @@ import { Header } from '../Header';
 import { StaffMember, PayrollPayment } from '../../types';
 import { JalaliDatePicker } from '../JalaliDatePicker';
 import { ReceiptImageUploader } from '../ReceiptImageUploader';
+import { AttachmentImg } from '../AttachmentImg';
+import { AttachmentViewer } from '../AttachmentViewer';
 import { PersianSearchInput } from '../PersianSearchInput';
 import { matchTokens } from '../../utils/studentSearch';
 import { formatRial, jalaliFromGregorian, todayJalali, jalaliToIso, latinDigits } from '../../utils/jalali';
+import {
+  canUserAccessStaff,
+  canUserManageStaff,
+  getStaffSchoolIds,
+  getStaffSchoolNames,
+  staffWorksAtSchool,
+  userAssignedSchoolIds,
+} from '../../utils/staffHelpers';
 import {
   GraduationCap,
   Users,
@@ -23,6 +33,16 @@ import {
   Receipt,
   FileSpreadsheet,
   PenTool,
+  Eye,
+  UploadCloud,
+  Phone,
+  MapPin,
+  Landmark,
+  BookOpen,
+  Building2,
+  CheckCircle2,
+  AlertCircle,
+  User as UserIcon,
 } from 'lucide-react';
 import { StaffExcelModal } from '../StaffExcelModal';
 import { SignatureUploader } from '../SignatureUploader';
@@ -41,16 +61,36 @@ const MONTH_NAMES = [
 ];
 
 const ROLE_OPTIONS = [
+  'آموزگار',
   'آموزگار ابتدایی',
+  'مربی مهد',
+  'کمک مربی مهد',
+  'مربی قرآن، حیات طیبه و خلاقیت',
   'مربی قرآن و حفظ',
-  'مربی تجوید و صوت',
-  'معاون آموزشی',
-  'معاون پرورشی',
-  'مربی ورزش و سلامت',
-  'مربی پیش‌دبستانی و مهد',
+  'مربی پرورشی دبستان',
+  'معاون آموزشی دبستان',
+  'معاون پرورشی دبستان',
+  'مدیر دبستان',
+  'مدیر مهد',
+  'مشاور',
+  'مراقب بهداشت',
+  'متصدی خدمات',
   'کادر اداری و دفتری',
-  'نیروهای خدماتی و تأسیسات',
+  'مدیر آموزشی مجموعه',
 ];
+
+const EDUCATION_DEGREE_OPTIONS = [
+  '',
+  'سیکل',
+  'دیپلم',
+  'فوق دیپلم',
+  'لیسانس',
+  'فوق لیسانس',
+  'دکتری',
+  'حوزوی',
+];
+
+type FormTab = 'basic' | 'personal' | 'contact' | 'finance';
 
 export const StaffScreen: React.FC = () => {
   const {
@@ -63,6 +103,7 @@ export const StaffScreen: React.FC = () => {
     addStaffMember,
     updateStaffMember,
     deleteStaffMember,
+    pushMissingStaffToSheet,
     addStaffWorkLog,
     deleteStaffWorkLog,
     addPayrollPayment,
@@ -73,42 +114,102 @@ export const StaffScreen: React.FC = () => {
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
+  const activeSchools = useMemo(
+    () => schools.filter((sc) => sc.active !== false),
+    [schools]
+  );
+  const managerSchoolIds = useMemo(
+    () => userAssignedSchoolIds(currentUser, schools),
+    [currentUser, schools]
+  );
 
   const [activeTab, setActiveTab] = useState<'staff' | 'work_logs' | 'payroll'>('staff');
-  const [selectedSchoolId, setSelectedSchoolId] = useState<number>(
-    isSenior ? 0 : currentUser?.school_id || 0
-  );
+  const [selectedSchoolId, setSelectedSchoolId] = useState<number>(() => {
+    if (isSenior) return 0;
+    return managerSchoolIds.length === 1 ? managerSchoolIds[0] : 0;
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const deferredQuery = useDeferredValue(searchQuery);
   const [selectedMonth, setSelectedMonth] = useState(MONTH_NAMES[0]);
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [isPushingSheet, setIsPushingSheet] = useState(false);
 
-  // Staff Modal
+  // Full photo viewer
+  const [viewingPhoto, setViewingPhoto] = useState<{ url: string; title: string } | null>(null);
+  useBackClose(!!viewingPhoto, () => setViewingPhoto(null));
+
+  // Staff Profile Detail Modal
+  const [viewingStaff, setViewingStaff] = useState<StaffMember | null>(null);
+  useBackClose(!!viewingStaff, () => setViewingStaff(null));
+
+  // Delete Confirm Modal
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<StaffMember | null>(null);
+  useBackClose(!!confirmDeleteTarget, () => setConfirmDeleteTarget(null));
+
+  // Staff Add / Edit Modal
   const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
   useBackClose(isStaffModalOpen, () => setIsStaffModalOpen(false));
   const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
   const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
+  const [formTab, setFormTab] = useState<FormTab>('basic');
+  const [staffError, setStaffError] = useState('');
+  const [showSignatureModal, setShowSignatureModal] = useState(false);
+  useBackClose(showSignatureModal, () => setShowSignatureModal(false));
+
+  // Form states - Basic + Schools + Photo
   const [staffName, setStaffName] = useState('');
+  const [staffFatherName, setStaffFatherName] = useState('');
   const [staffNationalId, setStaffNationalId] = useState('');
   const [staffPhone, setStaffPhone] = useState('');
   const [staffRole, setStaffRole] = useState(ROLE_OPTIONS[0]);
-  const [staffSchoolId, setStaffSchoolId] = useState<number>(currentUser?.school_id || 1);
+  const [staffSchoolIds, setStaffSchoolIds] = useState<number[]>([]);
+  const [staffIsAllSchools, setStaffIsAllSchools] = useState(false);
+  const [staffPhotoUrl, setStaffPhotoUrl] = useState('');
   const [staffContractType, setStaffContractType] = useState<'hourly' | 'monthly' | 'session'>('hourly');
+
+  // Form states - Personal, Family & Education
+  const [staffBirthDate, setStaffBirthDate] = useState('');
+  const [staffIdNumber, setStaffIdNumber] = useState('');
+  const [staffPersonnelCode, setStaffPersonnelCode] = useState('');
+  const [staffMaritalStatus, setStaffMaritalStatus] = useState('');
+  const [staffSpouseAlive, setStaffSpouseAlive] = useState('');
+  const [staffChildrenCount, setStaffChildrenCount] = useState('');
+  const [staffUnmarriedDaughters, setStaffUnmarriedDaughters] = useState('');
+  const [staffUnder18Sons, setStaffUnder18Sons] = useState('');
+  const [staffEducationDegree, setStaffEducationDegree] = useState('');
+  const [staffEducationField, setStaffEducationField] = useState('');
+  const [staffExperienceYears, setStaffExperienceYears] = useState('');
+  const [staffWeeklyHours, setStaffWeeklyHours] = useState('');
+  const [staffTeachingGrade, setStaffTeachingGrade] = useState('');
+  const [staffStudentCount, setStaffStudentCount] = useState('');
+  const [staffPrivateTeaching, setStaffPrivateTeaching] = useState('');
+
+  // Form states - Contact & Address
+  const [staffHomePhone, setStaffHomePhone] = useState('');
+  const [staffEitaaPhone, setStaffEitaaPhone] = useState('');
+  const [staffShadPhone, setStaffShadPhone] = useState('');
+  const [staffAddress, setStaffAddress] = useState('');
+
+  // Form states - Banking, Insurance & Payroll
+  const [staffBankCard, setStaffBankCard] = useState('');
+  const [staffBankAccount, setStaffBankAccount] = useState('');
+  const [staffShebaNumber, setStaffShebaNumber] = useState('');
+  const [staffTotalInsYears, setStaffTotalInsYears] = useState('');
+  const [staffQuranInsYears, setStaffQuranInsYears] = useState('');
+  const [staffInsuranceCode, setStaffInsuranceCode] = useState('');
   const [staffHourlyRate, setStaffHourlyRate] = useState('');
   const [staffBaseSalary, setStaffBaseSalary] = useState('');
   const [staffEmployerIns, setStaffEmployerIns] = useState('');
   const [staffEmployeeIns, setStaffEmployeeIns] = useState('');
-  const [staffBankCard, setStaffBankCard] = useState('');
   const [staffKolCode, setStaffKolCode] = useState('');
   const [staffMoeenCode, setStaffMoeenCode] = useState('');
   const [staffTafsiliCode, setStaffTafsiliCode] = useState('');
-  const [staffError, setStaffError] = useState('');
-  const [showSignatureModal, setShowSignatureModal] = useState(false);
-  useBackClose(showSignatureModal, () => setShowSignatureModal(false));
 
   // Work Log Modal
   const [isWorkLogModalOpen, setIsWorkLogModalOpen] = useState(false);
   useBackClose(isWorkLogModalOpen, () => setIsWorkLogModalOpen(false));
   const [workLogStaffId, setWorkLogStaffId] = useState<number>(staffMembers[0]?.id || 1);
+  const [workLogSchoolId, setWorkLogSchoolId] = useState<number>(managerSchoolIds[0] || schools[0]?.id || 1);
   const [workLogHours, setWorkLogHours] = useState('');
   const [workLogOvertime, setWorkLogOvertime] = useState('');
   const [workLogSessions, setWorkLogSessions] = useState('');
@@ -120,6 +221,7 @@ export const StaffScreen: React.FC = () => {
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   useBackClose(isPaymentModalOpen, () => setIsPaymentModalOpen(false));
   const [payStaffId, setPayStaffId] = useState<number>(staffMembers[0]?.id || 1);
+  const [paySchoolId, setPaySchoolId] = useState<number>(schools[0]?.id || 1);
   const [payType, setPayType] = useState<'salary' | 'insurance' | 'bonus'>('salary');
   const [payMonth, setPayMonth] = useState(MONTH_NAMES[0]);
   const [payGrossAmount, setPayGrossAmount] = useState('');
@@ -141,58 +243,168 @@ export const StaffScreen: React.FC = () => {
   } | null>(null);
   useBackClose(!!printSlipData, () => setPrintSlipData(null));
 
-  // Filter staff list with deferred query and tokenized Persian search
+  const accessibleSchools = useMemo(
+    () => (isSenior ? activeSchools : activeSchools.filter((sc) => managerSchoolIds.includes(sc.id))),
+    [isSenior, activeSchools, managerSchoolIds]
+  );
+
+  // Filter staff list respecting multi-school access & search
   const filteredStaff = useMemo(() => {
     return staffMembers.filter((s) => {
       if (!s.active) return false;
-      if (selectedSchoolId !== 0 && s.school_id !== selectedSchoolId) return false;
+      if (!canUserAccessStaff(currentUser, s, schools)) return false;
+      if (selectedSchoolId !== 0 && !staffWorksAtSchool(s, selectedSchoolId)) return false;
       if (deferredQuery.trim()) {
-        const combined = [s.name, s.role_title, s.phone, s.national_id, s.school_name]
+        const schoolLabel = getStaffSchoolNames(s, schools).join(' ');
+        const combined = [
+          s.name,
+          s.father_name,
+          s.role_title,
+          s.phone,
+          s.national_id,
+          s.personnel_code,
+          s.teaching_grade,
+          s.education_field,
+          schoolLabel,
+        ]
           .filter(Boolean)
           .join(' ');
         if (!matchTokens(combined, deferredQuery)) return false;
       }
       return true;
     });
-  }, [staffMembers, selectedSchoolId, deferredQuery]);
+  }, [staffMembers, currentUser, schools, selectedSchoolId, deferredQuery]);
 
   // Filter work logs
-  const filteredWorkLogs = staffWorkLogs.filter((l) => {
-    if (selectedSchoolId !== 0 && l.school_id !== selectedSchoolId) return false;
-    if (selectedMonth && l.month_name !== selectedMonth) return false;
-    return true;
-  });
+  const filteredWorkLogs = useMemo(
+    () =>
+      staffWorkLogs.filter((l) => {
+        if (!isSenior && !managerSchoolIds.includes(Number(l.school_id))) return false;
+        if (selectedSchoolId !== 0 && Number(l.school_id) !== selectedSchoolId) return false;
+        if (selectedMonth && l.month_name !== selectedMonth) return false;
+        return true;
+      }),
+    [staffWorkLogs, isSenior, managerSchoolIds, selectedSchoolId, selectedMonth]
+  );
 
   // Filter payments
-  const filteredPayments = payrollPayments.filter((p) => {
-    if (selectedSchoolId !== 0 && p.school_id !== selectedSchoolId) return false;
-    if (selectedMonth && p.month_name !== selectedMonth) return false;
-    return true;
-  });
+  const filteredPayments = useMemo(
+    () =>
+      payrollPayments.filter((p) => {
+        if (!isSenior && !managerSchoolIds.includes(Number(p.school_id))) return false;
+        if (selectedSchoolId !== 0 && Number(p.school_id) !== selectedSchoolId) return false;
+        if (selectedMonth && p.month_name !== selectedMonth) return false;
+        return true;
+      }),
+    [payrollPayments, isSenior, managerSchoolIds, selectedSchoolId, selectedMonth]
+  );
 
   const handleImportStaff = (imported: Omit<StaffMember, 'id'>[]) => {
-    let count = 0;
+    let addedCount = 0;
+    let updatedCount = 0;
     imported.forEach((st) => {
-      addStaffMember(st);
-      count++;
+      // Enforce manager school boundary when importing
+      let finalPayload = st;
+      if (!isSenior) {
+        const allowedSet = new Set(managerSchoolIds);
+        const filteredIds = getStaffSchoolIds(st).filter((id) => allowedSet.has(id));
+        const targetIds = filteredIds.length > 0 ? filteredIds : [managerSchoolIds[0] || schools[0]?.id || 1];
+        finalPayload = {
+          ...st,
+          is_all_schools: false,
+          school_id: targetIds[0],
+          school_ids: targetIds,
+        };
+      }
+      const existingByNid = finalPayload.national_id
+        ? staffMembers.find((item) => item.national_id === finalPayload.national_id)
+        : undefined;
+      if (existingByNid) {
+        if (canUserManageStaff(currentUser, existingByNid, schools)) {
+          updateStaffMember(existingByNid.id, finalPayload);
+          updatedCount++;
+        }
+      } else {
+        addStaffMember(finalPayload);
+        addedCount++;
+      }
     });
-    alert(`${count} نفر از کادر و معلمان با موفقیت از اکسل وارد سامانه شدند.`);
+    setNotice({
+      type: 'success',
+      text: `${addedCount} نفر جدید ثبت و ${updatedCount} نفر از فایل اکسل به‌روزرسانی شدند.`,
+    });
+  };
+
+  const handlePushMissingToSheet = async () => {
+    if (!pushMissingStaffToSheet || isPushingSheet) return;
+    setIsPushingSheet(true);
+    try {
+      const pushedCount = await pushMissingStaffToSheet();
+      setNotice({
+        type: 'success',
+        text:
+          pushedCount > 0
+            ? `${pushedCount} نفر از پرسنل جهت همگام‌سازی دسته‌ای به صف ارسال اضافه شدند.`
+            : 'همه پرسنل فعلی قبلاً در صف یا شیت همگام‌سازی شده‌اند.',
+      });
+    } catch {
+      setNotice({ type: 'error', text: 'خطا در آماده‌سازی همگام‌سازی پرسنل' });
+    } finally {
+      setIsPushingSheet(false);
+    }
   };
 
   // Open add staff modal
   const handleOpenAddStaff = () => {
     setEditingStaff(null);
+    setFormTab('basic');
     setStaffName('');
+    setStaffFatherName('');
     setStaffNationalId('');
     setStaffPhone('');
     setStaffRole(ROLE_OPTIONS[0]);
-    setStaffSchoolId(selectedSchoolId !== 0 ? selectedSchoolId : schools[0]?.id || 1);
+    const defaultSchool =
+      selectedSchoolId !== 0
+        ? selectedSchoolId
+        : isSenior
+        ? activeSchools[0]?.id || 1
+        : managerSchoolIds[0] || 1;
+    setStaffSchoolIds([defaultSchool]);
+    setStaffIsAllSchools(false);
+    setStaffPhotoUrl('');
     setStaffContractType('hourly');
+
+    setStaffBirthDate('');
+    setStaffIdNumber('');
+    setStaffPersonnelCode('');
+    setStaffMaritalStatus('متاهل');
+    setStaffSpouseAlive('بله');
+    setStaffChildrenCount('0');
+    setStaffUnmarriedDaughters('0');
+    setStaffUnder18Sons('0');
+    setStaffEducationDegree('لیسانس');
+    setStaffEducationField('');
+    setStaffExperienceYears('');
+    setStaffWeeklyHours('');
+    setStaffTeachingGrade('');
+    setStaffStudentCount('');
+    setStaffPrivateTeaching('');
+
+    setStaffHomePhone('');
+    setStaffEitaaPhone('');
+    setStaffShadPhone('');
+    setStaffAddress('');
+
+    setStaffBankCard('');
+    setStaffBankAccount('');
+    setStaffShebaNumber('');
+    setStaffTotalInsYears('');
+    setStaffQuranInsYears('');
+    setStaffInsuranceCode('');
     setStaffHourlyRate('1,500,000');
     setStaffBaseSalary('0');
     setStaffEmployerIns('0');
     setStaffEmployeeIns('0');
-    setStaffBankCard('');
     setStaffKolCode('');
     setStaffMoeenCode('');
     setStaffTafsiliCode('');
@@ -203,17 +415,48 @@ export const StaffScreen: React.FC = () => {
   // Open edit staff modal
   const handleOpenEditStaff = (st: StaffMember) => {
     setEditingStaff(st);
+    setFormTab('basic');
     setStaffName(st.name);
-    setStaffNationalId(st.national_id);
-    setStaffPhone(st.phone);
-    setStaffRole(st.role_title);
-    setStaffSchoolId(st.school_id);
-    setStaffContractType(st.contract_type);
+    setStaffFatherName(st.father_name || '');
+    setStaffNationalId(st.national_id || '');
+    setStaffPhone(st.phone || '');
+    setStaffRole(st.role_title || ROLE_OPTIONS[0]);
+    setStaffSchoolIds(getStaffSchoolIds(st));
+    setStaffIsAllSchools(Boolean(st.is_all_schools));
+    setStaffPhotoUrl(st.photo_url || '');
+    setStaffContractType(st.contract_type || 'hourly');
+
+    setStaffBirthDate(st.birth_date || '');
+    setStaffIdNumber(st.id_number || '');
+    setStaffPersonnelCode(st.personnel_code || '');
+    setStaffMaritalStatus(st.marital_status || '');
+    setStaffSpouseAlive(st.spouse_alive || '');
+    setStaffChildrenCount(st.children_count !== undefined ? String(st.children_count) : '');
+    setStaffUnmarriedDaughters(st.unmarried_daughters !== undefined ? String(st.unmarried_daughters) : '');
+    setStaffUnder18Sons(st.under18_sons !== undefined ? String(st.under18_sons) : '');
+    setStaffEducationDegree(st.education_degree || '');
+    setStaffEducationField(st.education_field || '');
+    setStaffExperienceYears(st.experience_years || '');
+    setStaffWeeklyHours(st.weekly_hours || '');
+    setStaffTeachingGrade(st.teaching_grade || '');
+    setStaffStudentCount(st.student_count || '');
+    setStaffPrivateTeaching(st.private_teaching || '');
+
+    setStaffHomePhone(st.home_phone || '');
+    setStaffEitaaPhone(st.eitaa_phone || '');
+    setStaffShadPhone(st.shad_phone || '');
+    setStaffAddress(st.address || '');
+
+    setStaffBankCard(st.bank_card_or_sheba || '');
+    setStaffBankAccount(st.bank_account_number || '');
+    setStaffShebaNumber(st.sheba_number || '');
+    setStaffTotalInsYears(st.total_insurance_years || '');
+    setStaffQuranInsYears(st.quran_school_insurance_years || '');
+    setStaffInsuranceCode(st.insurance_code || '');
     setStaffHourlyRate(st.hourly_rate ? Number(st.hourly_rate).toLocaleString('en-US') : '');
     setStaffBaseSalary(st.base_salary ? Number(st.base_salary).toLocaleString('en-US') : '');
     setStaffEmployerIns(st.insurance_employer_share ? Number(st.insurance_employer_share).toLocaleString('en-US') : '');
     setStaffEmployeeIns(st.insurance_employee_share ? Number(st.insurance_employee_share).toLocaleString('en-US') : '');
-    setStaffBankCard(st.bank_card_or_sheba || '');
     setStaffKolCode(st.kol_code || '');
     setStaffMoeenCode(st.moeen_code || '');
     setStaffTafsiliCode(st.tafsili_code || '');
@@ -221,72 +464,165 @@ export const StaffScreen: React.FC = () => {
     setIsStaffModalOpen(true);
   };
 
+  const toggleSchoolSelection = (schoolId: number) => {
+    setStaffIsAllSchools(false);
+    setStaffSchoolIds((prev) =>
+      prev.includes(schoolId) ? prev.filter((id) => id !== schoolId) : [...prev, schoolId]
+    );
+  };
+
   // Save staff member
   const handleSaveStaff = (e: React.FormEvent) => {
     e.preventDefault();
     setStaffError('');
+    const cleanPhone = latinDigits(staffPhone).replace(/\D/g, '');
+    const normalizedPhone = /^9\d{9}$/.test(cleanPhone) ? '0' + cleanPhone : cleanPhone;
+
     if (!staffName.trim()) {
+      setFormTab('basic');
       setStaffError('نام و نام خانوادگی پرسنل را وارد کنید.');
       return;
     }
-    if (!staffPhone.trim() || !/^0\d{10}$/.test(staffPhone.trim())) {
+    if (!normalizedPhone || !/^0\d{10}$/.test(normalizedPhone)) {
+      setFormTab('basic');
       setStaffError('شماره تلفن همراه باید ۱۱ رقمی و با ۰ شروع شود.');
       return;
     }
 
-    const hr = Number(latinDigits(staffHourlyRate).replace(/\D/g, '')) || 0;
-    const base = Number(latinDigits(staffBaseSalary).replace(/\D/g, '')) || 0;
-    const insEmp = Number(latinDigits(staffEmployerIns).replace(/\D/g, '')) || 0;
-    const insUser = Number(latinDigits(staffEmployeeIns).replace(/\D/g, '')) || 0;
+    let finalSchoolIds = staffSchoolIds;
+    if (!isSenior && editingStaff) {
+      // Preserve external schools assigned to other managers
+      const foreignSchools = getStaffSchoolIds(editingStaff).filter(
+        (sid) => !managerSchoolIds.includes(sid)
+      );
+      const localSelection = staffSchoolIds.filter((sid) => managerSchoolIds.includes(sid));
+      finalSchoolIds = Array.from(new Set([...localSelection, ...foreignSchools]));
+    }
+    if (!staffIsAllSchools && finalSchoolIds.length === 0) {
+      setFormTab('basic');
+      setStaffError('حداقل یک مدرسه یا مرکز فعالیت را انتخاب کنید.');
+      return;
+    }
 
-    const school = schools.find((sc) => sc.id === staffSchoolId);
+    const toIntOrUndef = (v: string) => {
+      const cleaned = latinDigits(v).replace(/\D/g, '');
+      return cleaned === '' ? undefined : Number(cleaned);
+    };
+
+    const primarySchoolId = staffIsAllSchools
+      ? (editingStaff?.school_id || finalSchoolIds[0] || activeSchools[0]?.id || 1)
+      : finalSchoolIds[0];
+
+    const payloadBase: Omit<StaffMember, 'id'> = {
+      name: staffName.trim(),
+      father_name: staffFatherName.trim() || undefined,
+      national_id: latinDigits(staffNationalId).replace(/\D/g, ''),
+      phone: normalizedPhone,
+      role_title: staffRole.trim() || ROLE_OPTIONS[0],
+      school_id: primarySchoolId,
+      school_ids: staffIsAllSchools
+        ? activeSchools.map((s) => s.id)
+        : finalSchoolIds,
+      is_all_schools: isSenior ? staffIsAllSchools : Boolean(editingStaff?.is_all_schools),
+      photo_url: staffPhotoUrl.trim() || undefined,
+      contract_type: staffContractType,
+      birth_date: latinDigits(staffBirthDate).trim() || undefined,
+      id_number: latinDigits(staffIdNumber).trim() || undefined,
+      personnel_code: latinDigits(staffPersonnelCode).trim() || undefined,
+      marital_status: staffMaritalStatus.trim() || undefined,
+      spouse_alive: staffSpouseAlive.trim() || undefined,
+      children_count: toIntOrUndef(staffChildrenCount),
+      unmarried_daughters: toIntOrUndef(staffUnmarriedDaughters),
+      under18_sons: toIntOrUndef(staffUnder18Sons),
+      education_degree: staffEducationDegree.trim() || undefined,
+      education_field: staffEducationField.trim() || undefined,
+      experience_years: staffExperienceYears.trim() || undefined,
+      weekly_hours: staffWeeklyHours.trim() || undefined,
+      teaching_grade: staffTeachingGrade.trim() || undefined,
+      student_count: staffStudentCount.trim() || undefined,
+      private_teaching: staffPrivateTeaching.trim() || undefined,
+      home_phone: latinDigits(staffHomePhone).trim() || undefined,
+      eitaa_phone: latinDigits(staffEitaaPhone).trim() || undefined,
+      shad_phone: latinDigits(staffShadPhone).trim() || undefined,
+      address: staffAddress.trim() || undefined,
+      bank_card_or_sheba: latinDigits(staffBankCard).trim() || undefined,
+      bank_account_number: latinDigits(staffBankAccount).trim() || undefined,
+      sheba_number: staffShebaNumber.trim() || undefined,
+      total_insurance_years: staffTotalInsYears.trim() || undefined,
+      quran_school_insurance_years: staffQuranInsYears.trim() || undefined,
+      insurance_code: latinDigits(staffInsuranceCode).trim() || undefined,
+      hourly_rate: isSenior
+        ? Number(latinDigits(staffHourlyRate).replace(/\D/g, '')) || 0
+        : (editingStaff?.hourly_rate ?? 0),
+      base_salary: isSenior
+        ? Number(latinDigits(staffBaseSalary).replace(/\D/g, '')) || 0
+        : (editingStaff?.base_salary ?? 0),
+      insurance_employer_share: isSenior
+        ? Number(latinDigits(staffEmployerIns).replace(/\D/g, '')) || 0
+        : (editingStaff?.insurance_employer_share ?? 0),
+      insurance_employee_share: isSenior
+        ? Number(latinDigits(staffEmployeeIns).replace(/\D/g, '')) || 0
+        : (editingStaff?.insurance_employee_share ?? 0),
+      kol_code: staffKolCode.trim() || undefined,
+      moeen_code: staffMoeenCode.trim() || undefined,
+      tafsili_code: staffTafsiliCode.trim() || undefined,
+      active: true,
+      created_at: editingStaff?.created_at || todayJalali(),
+    };
 
     if (editingStaff) {
-      updateStaffMember(editingStaff.id, {
-        name: staffName.trim(),
-        national_id: staffNationalId.trim(),
-        phone: staffPhone.trim(),
-        role_title: staffRole,
-        school_id: staffSchoolId,
-        school_name: school?.name,
-        contract_type: staffContractType,
-        hourly_rate: hr,
-        base_salary: base,
-        insurance_employer_share: insEmp,
-        insurance_employee_share: insUser,
-        bank_card_or_sheba: staffBankCard.trim(),
-        kol_code: staffKolCode.trim() || undefined,
-        moeen_code: staffMoeenCode.trim() || undefined,
-        tafsili_code: staffTafsiliCode.trim() || undefined,
-      });
+      updateStaffMember(editingStaff.id, payloadBase);
+      if (viewingStaff?.id === editingStaff.id) {
+        setViewingStaff({ ...editingStaff, ...payloadBase });
+      }
+      setNotice({ type: 'success', text: `مشخصات «${payloadBase.name}» با موفقیت به‌روزرسانی شد.` });
     } else {
-      addStaffMember({
-        name: staffName.trim(),
-        national_id: staffNationalId.trim(),
-        phone: staffPhone.trim(),
-        role_title: staffRole,
-        school_id: staffSchoolId,
-        school_name: school?.name,
-        contract_type: staffContractType,
-        hourly_rate: hr,
-        base_salary: base,
-        insurance_employer_share: insEmp,
-        insurance_employee_share: insUser,
-        bank_card_or_sheba: staffBankCard.trim(),
-        kol_code: staffKolCode.trim() || undefined,
-        moeen_code: staffMoeenCode.trim() || undefined,
-        tafsili_code: staffTafsiliCode.trim() || undefined,
-        active: true,
-        created_at: todayJalali(),
-      });
+      addStaffMember(payloadBase);
+      setNotice({ type: 'success', text: `«${payloadBase.name}» به فهرست کارکنان اضافه شد.` });
     }
 
     setIsStaffModalOpen(false);
   };
 
+  const handleConfirmDelete = () => {
+    if (!confirmDeleteTarget) return;
+    const targetName = confirmDeleteTarget.name;
+    const result = deleteStaffMember(confirmDeleteTarget.id);
+    setConfirmDeleteTarget(null);
+    if (viewingStaff?.id === confirmDeleteTarget.id) setViewingStaff(null);
+    if (result === 'detached') {
+      setNotice({
+        type: 'success',
+        text: `«${targetName}» از مدرسه شما حذف شد و در سایر مدارس خود همچنان فعال است.`,
+      });
+    } else {
+      setNotice({
+        type: 'success',
+        text: `پرونده «${targetName}» با موفقیت حذف شد.`,
+      });
+    }
+  };
+
+  // Resolve valid worklog / payroll school choices for a given staff member
+  const getTargetSchoolChoicesForStaff = (staff?: StaffMember) => {
+    if (!staff) return accessibleSchools;
+    if (staff.is_all_schools) return accessibleSchools;
+    const ids = getStaffSchoolIds(staff);
+    const matching = accessibleSchools.filter((sc) => ids.includes(sc.id));
+    return matching.length > 0 ? matching : accessibleSchools;
+  };
+
   // Open Work Log Modal
   const handleOpenWorkLog = (staffId?: number) => {
-    setWorkLogStaffId(staffId || filteredStaff[0]?.id || 1);
+    const chosenId = staffId || filteredStaff[0]?.id || 1;
+    const st = staffMembers.find((s) => s.id === chosenId);
+    const choices = getTargetSchoolChoicesForStaff(st);
+    const defaultSc =
+      selectedSchoolId !== 0 && choices.some((c) => c.id === selectedSchoolId)
+        ? selectedSchoolId
+        : choices[0]?.id || st?.school_id || 1;
+    setWorkLogStaffId(chosenId);
+    setWorkLogSchoolId(defaultSc);
     setWorkLogHours('');
     setWorkLogOvertime('');
     setWorkLogSessions('');
@@ -315,12 +651,13 @@ export const StaffScreen: React.FC = () => {
       setWorkLogError('پرسنل انتخاب شده معتبر نیست.');
       return;
     }
+    const targetSchool = schools.find((sc) => sc.id === workLogSchoolId);
 
     addStaffWorkLog({
       staff_id: st.id,
       staff_name: st.name,
-      school_id: st.school_id,
-      school_name: st.school_name,
+      school_id: workLogSchoolId || st.school_id,
+      school_name: targetSchool?.name || st.school_name,
       month_name: selectedMonth,
       work_hours: hours,
       overtime_hours: overtime,
@@ -337,7 +674,14 @@ export const StaffScreen: React.FC = () => {
   // Open Payment Modal
   const handleOpenPayment = (staffId?: number, type: 'salary' | 'insurance' = 'salary') => {
     const targetId = staffId || filteredStaff[0]?.id || 1;
+    const targetStaff = staffMembers.find((s) => s.id === targetId);
+    const choices = getTargetSchoolChoicesForStaff(targetStaff);
+    const defaultSc =
+      selectedSchoolId !== 0 && choices.some((c) => c.id === selectedSchoolId)
+        ? selectedSchoolId
+        : choices[0]?.id || targetStaff?.school_id || 1;
     setPayStaffId(targetId);
+    setPaySchoolId(defaultSc);
     setPayType(type);
     setPayMonth(selectedMonth);
     setPayDate(todayJalali());
@@ -347,17 +691,14 @@ export const StaffScreen: React.FC = () => {
     setPayNotes('');
     setPaymentError('');
 
-    // Precalculate salary
     const calc = calculateStaffPayroll(targetId, selectedMonth);
-    const targetStaff = staffMembers.find((s) => s.id === targetId);
 
     if (type === 'salary') {
       setPayGrossAmount(calc.grossAmount.toLocaleString('en-US'));
       setPayInsuranceDeduction(calc.insuranceEmployee.toLocaleString('en-US'));
       setPayNetAmount(calc.netPayable.toLocaleString('en-US'));
-      setPayNotes(`واریز حقوق ${selectedMonth} به شماره حساب/کارت ${targetStaff?.bank_card_or_sheba || 'بانکی'}`);
+      setPayNotes(`واریز حقوق ${selectedMonth} به شماره حساب/کارت ${targetStaff?.bank_card_or_sheba || targetStaff?.bank_account_number || 'بانکی'}`);
     } else {
-      // Insurance payment
       const totalIns = calc.insuranceEmployer + calc.insuranceEmployee;
       setPayGrossAmount(totalIns.toLocaleString('en-US'));
       setPayInsuranceDeduction('0');
@@ -395,12 +736,13 @@ export const StaffScreen: React.FC = () => {
       setPaymentError('پرسنل انتخاب شده معتبر نیست.');
       return;
     }
+    const targetSchool = schools.find((sc) => sc.id === paySchoolId);
 
     addPayrollPayment({
       staff_id: st.id,
       staff_name: st.name,
-      school_id: st.school_id,
-      school_name: st.school_name,
+      school_id: paySchoolId || st.school_id,
+      school_name: targetSchool?.name || st.school_name,
       month_name: payMonth,
       payment_type: payType,
       gross_amount: gross,
@@ -430,59 +772,105 @@ export const StaffScreen: React.FC = () => {
     });
   };
 
+  const workLogStaffObj = staffMembers.find((s) => s.id === workLogStaffId);
+  const workLogSchoolChoices = getTargetSchoolChoicesForStaff(workLogStaffObj);
+  const payStaffObj = staffMembers.find((s) => s.id === payStaffId);
+  const paySchoolChoices = getTargetSchoolChoicesForStaff(payStaffObj);
+
+  const foreignSchoolsForEditing = useMemo(() => {
+    if (!editingStaff || isSenior) return [];
+    const foreignIds = getStaffSchoolIds(editingStaff).filter((sid) => !managerSchoolIds.includes(sid));
+    return foreignIds.map((sid) => schools.find((sc) => sc.id === sid)?.name || `مدرسه ${sid}`);
+  }, [editingStaff, isSenior, managerSchoolIds, schools]);
+
   return (
     <div className="min-h-screen bg-[#f8f5f9] pb-16">
       <Header title="مدیریت کارکنان، معلمان و پرداخت حقوق" />
 
-      <main className="max-w-5xl mx-auto px-4 py-6 space-y-6">
-        {/* Banner with Neyrizi title and Quranic motif */}
+      <main className="max-w-5xl mx-auto px-4 py-6 space-y-5">
+        {/* Banner */}
         <div
-          className="rounded-3xl p-6 text-white shadow-xl relative overflow-hidden"
+          className="rounded-3xl p-5 sm:p-6 text-white shadow-xl relative overflow-hidden"
           style={{
             background: `linear-gradient(135deg, ${accentColor} 0%, #2c0f38 100%)`,
           }}
         >
           <div className="relative z-10 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
-              <div className="flex items-center gap-2 mb-1.5">
-                <span className="text-[11px] font-bold bg-white/20 text-[#f5dff2] px-3 py-0.5 rounded-full">
-                  مدرسه القرآن الکریم شهرضا
-                </span>
-                <span className="text-[11px] font-bold bg-amber-400 text-[#341648] px-2.5 py-0.5 rounded-full">
-                  امور اداری و حقوق دستمزد
-                </span>
-              </div>
-              <h2 className="text-xl sm:text-2xl font-black font-neyrizi tracking-wide">
-                مدیریت جامع معلمان، مربیان و پرداخت حقوق و بیمه
+              <span className="text-[11px] font-bold text-[#f5dff2]/90 tracking-wide">
+                مدرسه القرآن الکریم شهرضا • امور اداری و منابع انسانی
+              </span>
+              <h2 className="text-xl sm:text-2xl font-black font-neyrizi tracking-wide mt-1">
+                مدیریت جامع پرسنل، معلمان و حقوق دستمزد
               </h2>
-              <p className="text-xs text-[#f5dff2]/90 mt-1 max-w-2xl leading-relaxed">
-                سامانه ثبت ساعات کارکرد معلمان و مربیان، محاسبه اتوماتیک حقوق، پرداخت حقوق و بیمه به تأمین اجتماعی و صدور فیش رسمی حقوق
+              <p className="text-xs text-[#f5dff2]/85 mt-1 max-w-2xl leading-relaxed">
+                پرونده کامل پرسنل چندمدرسه‌ای، تصویر پرسنلی، ثبت کارکرد ساعتی و صدور فیش حقوقی
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 self-stretch sm:self-auto">
+              {isSenior && pushMissingStaffToSheet && (
+                <button
+                  type="button"
+                  disabled={isPushingSheet}
+                  onClick={() => void handlePushMissingToSheet()}
+                  className="w-full sm:w-auto px-3.5 py-2.5 rounded-2xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs transition-all active:scale-95 flex items-center justify-center gap-1.5 border border-white/25 disabled:opacity-50"
+                >
+                  <UploadCloud className="w-4 h-4" />
+                  <span>{isPushingSheet ? 'در حال افزودن...' : 'ارسال پرسنل به شیت'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setIsExcelModalOpen(true)}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-2xl bg-white/95 hover:bg-white text-[#341648] font-bold text-xs shadow-md transition-all active:scale-95 flex items-center justify-center gap-1.5 border border-amber-300/60"
+                className="w-full sm:w-auto px-3.5 py-2.5 rounded-2xl bg-white/95 hover:bg-white text-[#341648] font-bold text-xs shadow-sm transition-all active:scale-95 flex items-center justify-center gap-1.5 border border-amber-300/60"
               >
                 <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                <span>ورود هوشمند از فایل اکسل</span>
+                <span>ورود از اکسل</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleOpenAddStaff}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-[#341648] font-bold text-xs shadow-md transition-all active:scale-95 flex items-center justify-center gap-1.5"
+                className="w-full sm:w-auto px-4 py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-[#341648] font-bold text-xs shadow-sm transition-all active:scale-95 flex items-center justify-center gap-1.5"
               >
                 <PlusCircle className="w-4 h-4" />
-                <span>افزودن معلم / پرسنل جدید</span>
+                <span>افزودن پرسنل جدید</span>
               </button>
             </div>
           </div>
         </div>
 
-        {/* Global Filter Bar: Month Selector & School Selector */}
+        {/* Inline Status Notice */}
+        {notice && (
+          <div
+            className={`px-4 py-3 rounded-2xl border text-xs font-bold flex items-center justify-between gap-3 ${
+              notice.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-rose-50 border-rose-200 text-rose-900'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {notice.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              )}
+              <span>{notice.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="p-1 rounded-lg hover:bg-black/5"
+              aria-label="بستن اعلان"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Global Filter Bar: Month & School */}
         <div className="bg-white rounded-3xl p-4 sm:p-5 border border-[#e5dde8] shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <span className="text-xs font-bold text-[#341648] whitespace-nowrap">دوره کارکرد:</span>
@@ -503,11 +891,35 @@ export const StaffScreen: React.FC = () => {
             {isSenior ? (
               <div className="flex items-center gap-2 w-full sm:w-auto">
                 <span className="text-xs font-bold text-[#341648] whitespace-nowrap">مدرسه:</span>
-                <SchoolSelect schools={schools} value={selectedSchoolId} onChange={(value) => setSelectedSchoolId(Number(value))} className="px-3 py-2 bg-[#fcfaff] rounded-xl border border-[#e5dde8] text-xs font-bold text-[#341648] focus:outline-hidden w-full sm:w-auto" includeAll allValue={0} allLabel={`همه مدارس و مراکز قرآنی شهرضا`} />
+                <SchoolSelect
+                  schools={schools}
+                  value={selectedSchoolId}
+                  onChange={(value) => setSelectedSchoolId(Number(value))}
+                  className="px-3 py-2 bg-[#fcfaff] rounded-xl border border-[#e5dde8] text-xs font-bold text-[#341648] focus:outline-hidden w-full sm:w-auto"
+                  includeAll
+                  allValue={0}
+                  allLabel="همه مدارس و مراکز قرآنی شهرضا"
+                />
+              </div>
+            ) : accessibleSchools.length > 1 ? (
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <span className="text-xs font-bold text-[#341648] whitespace-nowrap">مدرسه:</span>
+                <select
+                  value={selectedSchoolId}
+                  onChange={(e) => setSelectedSchoolId(Number(e.target.value))}
+                  className="px-3 py-2 bg-[#fcfaff] rounded-xl border border-[#e5dde8] text-xs font-bold text-[#341648] focus:outline-hidden w-full sm:w-auto"
+                >
+                  <option value={0}>همه مدارس من ({accessibleSchools.length})</option>
+                  {accessibleSchools.map((sc) => (
+                    <option key={sc.id} value={sc.id}>
+                      {sc.name}
+                    </option>
+                  ))}
+                </select>
               </div>
             ) : (
               <span className="text-xs font-bold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-xl border border-gray-200">
-                {currentUser?.school_name || 'مدرسه شما'}
+                {accessibleSchools[0]?.name || currentUser?.school_name || 'مدرسه شما'}
               </span>
             )}
           </div>
@@ -526,7 +938,7 @@ export const StaffScreen: React.FC = () => {
             style={activeTab === 'staff' ? { backgroundColor: accentColor } : {}}
           >
             <Users className="w-4 h-4" />
-            <span>معلمان و پرسنل ({filteredStaff.length})</span>
+            <span className="tabular-nums">معلمان و پرسنل ({filteredStaff.length})</span>
           </button>
 
           <button
@@ -540,7 +952,7 @@ export const StaffScreen: React.FC = () => {
             style={activeTab === 'work_logs' ? { backgroundColor: accentColor } : {}}
           >
             <Clock className="w-4 h-4" />
-            <span>کارکرد ساعتی و حضور ({filteredWorkLogs.length})</span>
+            <span className="tabular-nums">کارکرد ساعتی ({filteredWorkLogs.length})</span>
           </button>
 
           <button
@@ -554,24 +966,22 @@ export const StaffScreen: React.FC = () => {
             style={activeTab === 'payroll' ? { backgroundColor: accentColor } : {}}
           >
             <CreditCard className="w-4 h-4" />
-            <span>پرداخت حقوق و بیمه ({filteredPayments.length})</span>
+            <span className="tabular-nums">پرداخت حقوق و بیمه ({filteredPayments.length})</span>
           </button>
         </div>
 
         {/* Tab 1: Staff Directory */}
         {activeTab === 'staff' && (
           <div className="space-y-4">
-            {/* Search Box */}
             <div className="bg-white rounded-3xl p-4 border border-[#e5dde8] shadow-xs">
               <PersianSearchInput
                 value={searchQuery}
                 onChange={setSearchQuery}
-                placeholder="جست‌وجوی نام، سمت، کدملی یا شماره همراه معلم..."
+                placeholder="جست‌وجوی نام، سمت، کدملی، شماره همراه یا نام مدرسه..."
                 buttonLabel="جستجو"
               />
             </div>
 
-            {/* Staff Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {filteredStaff.length === 0 ? (
                 <div className="col-span-full bg-white rounded-3xl p-12 text-center text-gray-400 space-y-2 border border-[#e5dde8]">
@@ -582,92 +992,144 @@ export const StaffScreen: React.FC = () => {
                     onClick={handleOpenAddStaff}
                     className="mt-2 px-4 py-2 bg-purple-700 text-white rounded-xl text-xs font-bold"
                   >
-                    افزودن اولین معلم / مربی
+                    افزودن اولین معلم / پرسنل
                   </button>
                 </div>
               ) : (
                 filteredStaff.map((st) => {
                   const calc = calculateStaffPayroll(st.id, selectedMonth);
+                  const staffSchoolsList = getStaffSchoolNames(st, schools);
+                  const canManage = canUserManageStaff(currentUser, st, schools);
+                  const accountDisplay = st.bank_card_or_sheba || st.bank_account_number || st.sheba_number;
+
                   return (
                     <div
                       key={st.id}
-                      className="bg-white rounded-3xl p-5 border border-[#e5dde8] hover:border-purple-300 shadow-xs hover:shadow-md transition-all space-y-3.5 flex flex-col justify-between"
+                      className="bg-white rounded-3xl p-5 border border-[#e5dde8] hover:border-purple-300 shadow-xs transition-all space-y-3.5 flex flex-col justify-between"
                     >
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-3">
-                            <div className="w-11 h-11 rounded-2xl bg-purple-50 text-purple-700 flex items-center justify-center font-bold text-base border border-purple-200">
-                              <GraduationCap className="w-6 h-6" />
-                            </div>
-                            <div>
-                              <h4 className="text-sm font-bold text-[#341648]">{st.name}</h4>
-                              <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                                <span className="text-[10px] bg-purple-100 text-purple-900 font-bold px-2 py-0.5 rounded-md">
-                                  {st.role_title}
-                                </span>
-                                <span className="text-[10px] bg-gray-100 text-gray-700 font-semibold px-2 py-0.5 rounded-md">
-                                  {st.school_name}
-                                </span>
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-start gap-3 min-w-0">
+                            {st.photo_url ? (
+                              <button
+                                type="button"
+                                onClick={() => setViewingPhoto({ url: st.photo_url!, title: `تصویر پرسنلی - ${st.name}` })}
+                                className="w-12 h-12 rounded-2xl overflow-hidden border border-[#e5dde8] shrink-0 bg-[#f5f2f7] hover:ring-2 hover:ring-purple-400 transition-all"
+                                title="بزرگ‌نمایی تصویر پرسنلی"
+                              >
+                                <AttachmentImg src={st.photo_url} alt={st.name} className="w-full h-full object-cover" />
+                              </button>
+                            ) : (
+                              <div className="w-12 h-12 rounded-2xl bg-[#f5f2f7] text-[#62205f] flex items-center justify-center font-bold border border-[#e5dde8] shrink-0">
+                                <UserIcon className="w-5 h-5" />
+                              </div>
+                            )}
+
+                            <div className="min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => setViewingStaff(st)}
+                                className="text-right text-sm font-bold text-[#341648] hover:text-[#62205f] transition-colors truncate block max-w-full"
+                              >
+                                {st.name}
+                              </button>
+                              <div className="text-[11px] text-gray-500 mt-0.5 truncate">
+                                {st.role_title}
+                                {st.father_name ? ` • فرزند ${st.father_name}` : ''}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                                {staffSchoolsList.slice(0, 2).map((sname, idx) => (
+                                  <span
+                                    key={idx}
+                                    className="text-[10px] bg-[#f5f2f7] text-[#341648] font-semibold px-2 py-0.5 rounded-md border border-[#e5dde8]"
+                                  >
+                                    {sname}
+                                  </span>
+                                ))}
+                                {staffSchoolsList.length > 2 && (
+                                  <span className="text-[10px] text-gray-500 font-semibold px-1.5">
+                                    +{staffSchoolsList.length - 2} مدرسه
+                                  </span>
+                                )}
                               </div>
                             </div>
                           </div>
 
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200/60 shrink-0">
                             {st.contract_type === 'hourly'
                               ? 'ساعتی'
                               : st.contract_type === 'session'
                               ? 'جلسه‌ای'
-                              : 'ماهانه ثابت'}
+                              : 'ماهانه'}
                           </span>
                         </div>
 
-                        {/* Details */}
-                        <div className="grid grid-cols-2 gap-2 text-xs text-gray-600 pt-3 border-t border-gray-100">
+                        {/* Concise Scannable Info Grid */}
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs text-gray-600 pt-3 border-t border-gray-100">
                           <div>
-                            <span className="text-gray-400">شماره تماس:</span>{' '}
-                            <span className="font-mono font-bold text-gray-800">{st.phone}</span>
+                            <span className="text-gray-400">تلفن همراه:</span>{' '}
+                            <span className="font-mono tabular-nums font-bold text-gray-800" dir="ltr">
+                              {st.phone}
+                            </span>
                           </div>
                           <div>
                             <span className="text-gray-400">کد ملی:</span>{' '}
-                            <span className="font-mono text-gray-800">{st.national_id || '---'}</span>
-                          </div>
-                          <div>
-                            <span className="text-gray-400">نرخ ساعت:</span>{' '}
-                            <span className="font-mono font-bold text-purple-900">
-                              {st.hourly_rate ? formatRial(st.hourly_rate) : '---'}
+                            <span className="font-mono tabular-nums text-gray-800" dir="ltr">
+                              {st.national_id || '---'}
                             </span>
                           </div>
-                          <div>
-                            <span className="text-gray-400">حقوق پایه:</span>{' '}
-                            <span className="font-mono text-gray-800">
-                              {st.base_salary ? formatRial(st.base_salary) : 'ساعتی'}
+                          <div className="truncate">
+                            <span className="text-gray-400">تحصیلات:</span>{' '}
+                            <span className="text-gray-800 font-semibold">
+                              {[st.education_degree, st.education_field].filter(Boolean).join(' - ') || '---'}
                             </span>
                           </div>
+                          <div className="truncate">
+                            <span className="text-gray-400">پایه / سابقه:</span>{' '}
+                            <span className="text-gray-800">
+                              {st.teaching_grade || (st.experience_years ? `${st.experience_years} سال` : '---')}
+                            </span>
+                          </div>
+                          {accountDisplay && (
+                            <div className="col-span-2 truncate text-[11px]">
+                              <span className="text-gray-400">کارت/حساب:</span>{' '}
+                              <span className="font-mono tabular-nums text-gray-700" dir="ltr">
+                                {accountDisplay}
+                              </span>
+                            </div>
+                          )}
                           {(st.kol_code || st.moeen_code || st.tafsili_code) && (
-                            <div className="col-span-2 bg-amber-50/80 px-2 py-1 rounded-lg border border-amber-200 flex items-center justify-between text-[11px]">
-                              <span className="text-amber-900 font-bold">کدهای حسابداری پارسیان:</span>
-                              <span className="font-mono font-bold text-amber-950" dir="ltr">
-                                کل: {st.kol_code || '-'} | معین: {st.moeen_code || '-'} | تفصیلی: {st.tafsili_code || '-'}
+                            <div className="col-span-2 bg-amber-50/70 px-2 py-1 rounded-lg border border-amber-200 flex items-center justify-between text-[11px]">
+                              <span className="text-amber-900 font-bold">پارسیان:</span>
+                              <span className="font-mono tabular-nums font-bold text-amber-950" dir="ltr">
+                                {st.kol_code || '-'}/{st.moeen_code || '-'}/{st.tafsili_code || '-'}
                               </span>
                             </div>
                           )}
                         </div>
 
-                        {/* Current Month Work Log Badge */}
-                        <div className="bg-purple-50/60 p-2.5 rounded-xl border border-purple-100 flex items-center justify-between text-xs mt-3">
-                          <span className="text-purple-950 font-bold">
-                            کارکرد {selectedMonth}:
-                          </span>
-                          <span className="font-bold text-purple-900">
-                            {calc.workHours} ساعت عادی + {calc.overtimeHours} اضافه
-                            {calc.sessionsCount > 0 && ` + ${calc.sessionsCount} جلسه`}
+                        {/* Month Work Log Bar */}
+                        <div className="bg-[#fcfaff] px-3 py-2 rounded-xl border border-[#ede5ef] flex items-center justify-between text-xs">
+                          <span className="text-[#341648] font-bold">کارکرد {selectedMonth}:</span>
+                          <span className="font-bold text-[#62205f] tabular-nums">
+                            {calc.workHours} ساعت + {calc.overtimeHours} اضافه
+                            {calc.sessionsCount > 0 ? ` + ${calc.sessionsCount} جلسه` : ''}
                           </span>
                         </div>
                       </div>
 
-                      {/* Actions */}
+                      {/* Actions Row */}
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100 text-xs">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setViewingStaff(st)}
+                            className="px-2.5 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold flex items-center gap-1 text-[11px]"
+                            title="مشاهده پرونده کامل پرسنل"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>پرونده</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleOpenWorkLog(st.id)}
@@ -675,7 +1137,7 @@ export const StaffScreen: React.FC = () => {
                             title="ثبت ساعت کارکرد ماهانه"
                           >
                             <Clock className="w-3.5 h-3.5" />
-                            <span>ثبت کارکرد</span>
+                            <span>کارکرد</span>
                           </button>
                           <button
                             type="button"
@@ -684,7 +1146,7 @@ export const StaffScreen: React.FC = () => {
                             title="مشاهده و چاپ فیش حقوقی"
                           >
                             <Printer className="w-3.5 h-3.5" />
-                            <span>فیش حقوق</span>
+                            <span>فیش</span>
                           </button>
                         </div>
 
@@ -693,34 +1155,38 @@ export const StaffScreen: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleOpenPayment(st.id, 'salary')}
-                              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1 text-[11px] shadow-2xs"
+                              className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1 text-[11px]"
                               title="پرداخت حقوق ماهانه"
                             >
                               <CreditCard className="w-3.5 h-3.5" />
-                              <span>پرداخت حقوق</span>
+                              <span>پرداخت</span>
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditStaff(st)}
-                            className="p-1.5 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-600"
-                            title="ویرایش مشخصات"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                          {isSenior && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (window.confirm(`آیا از حذف معلم/پرسنل ${st.name} اطمینان دارید؟`)) {
-                                  deleteStaffMember(st.id);
+                          {canManage ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditStaff(st)}
+                                className="p-1.5 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-600"
+                                title="ویرایش مشخصات"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteTarget(st)}
+                                className="p-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700"
+                                title={
+                                  !isSenior && getStaffSchoolIds(st).some((sid) => !managerSchoolIds.includes(sid))
+                                    ? 'حذف از مدرسه شما'
+                                    : 'حذف پرسنل'
                                 }
-                              }}
-                              className="p-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700"
-                              title="حذف"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-[10px] text-gray-400 font-semibold px-2">کل مجموعه</span>
                           )}
                         </div>
                       </div>
@@ -803,11 +1269,7 @@ export const StaffScreen: React.FC = () => {
                       <div className="flex items-center gap-2 self-end sm:self-auto">
                         <button
                           type="button"
-                          onClick={() => {
-                            if (window.confirm('آیا از حذف این رکورد کارکرد اطمینان دارید؟')) {
-                              deleteStaffWorkLog(log.id);
-                            }
-                          }}
+                          onClick={() => deleteStaffWorkLog(log.id)}
                           className="p-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs"
                           title="حذف رکورد"
                         >
@@ -857,7 +1319,6 @@ export const StaffScreen: React.FC = () => {
               )}
             </div>
 
-            {/* Payments List */}
             <div className="bg-white rounded-3xl border border-[#e5dde8] shadow-xs overflow-hidden">
               {filteredPayments.length === 0 ? (
                 <div className="p-12 text-center text-gray-400 space-y-2">
@@ -879,11 +1340,13 @@ export const StaffScreen: React.FC = () => {
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-bold text-[#341648]">{p.staff_name}</span>
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                            p.payment_type === 'salary'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-indigo-100 text-indigo-800'
-                          }`}>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                              p.payment_type === 'salary'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-indigo-100 text-indigo-800'
+                            }`}
+                          >
                             {p.payment_type === 'salary' ? 'پرداخت حقوق' : 'پرداخت بیمه تامین اجتماعی'}
                           </span>
                           <span className="text-[10px] bg-purple-100 text-purple-900 font-semibold px-2 py-0.5 rounded-md">
@@ -946,11 +1409,7 @@ export const StaffScreen: React.FC = () => {
                         {isSenior && (
                           <button
                             type="button"
-                            onClick={() => {
-                              if (window.confirm('آیا از حذف این پرداخت اطمینان دارید؟')) {
-                                deletePayrollPayment(p.id);
-                              }
-                            }}
+                            onClick={() => deletePayrollPayment(p.id)}
                             className="p-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs"
                             title="حذف"
                           >
@@ -967,258 +1426,815 @@ export const StaffScreen: React.FC = () => {
         )}
       </main>
 
-      {/* Staff Modal (Add / Edit) */}
+      {/* Staff Profile Detail Modal */}
+      {viewingStaff && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setViewingStaff(null)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-2xl w-full p-5 sm:p-6 space-y-5 shadow-2xl border border-[#e5dde8] max-h-[92vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-4">
+              <div className="flex items-center gap-3.5">
+                {viewingStaff.photo_url ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setViewingPhoto({ url: viewingStaff.photo_url!, title: `تصویر پرسنلی - ${viewingStaff.name}` })
+                    }
+                    className="w-16 h-16 rounded-2xl overflow-hidden border-2 border-purple-200 shrink-0 bg-[#f5f2f7] hover:ring-2 hover:ring-purple-500 transition-all"
+                  >
+                    <AttachmentImg src={viewingStaff.photo_url} alt={viewingStaff.name} className="w-full h-full object-cover" />
+                  </button>
+                ) : (
+                  <div className="w-16 h-16 rounded-2xl bg-[#f5f2f7] text-[#62205f] flex items-center justify-center border border-[#e5dde8] shrink-0">
+                    <UserIcon className="w-7 h-7" />
+                  </div>
+                )}
+                <div>
+                  <h4 className="text-base sm:text-lg font-black text-[#341648]">{viewingStaff.name}</h4>
+                  <div className="text-xs text-gray-600 mt-0.5">
+                    {viewingStaff.role_title}
+                    {viewingStaff.father_name ? ` • فرزند ${viewingStaff.father_name}` : ''}
+                  </div>
+                  <div className="flex flex-wrap gap-1 mt-1.5">
+                    {getStaffSchoolNames(viewingStaff, schools).map((scName, idx) => (
+                      <span
+                        key={idx}
+                        className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-purple-50 text-purple-900 border border-purple-200"
+                      >
+                        {scName}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {canUserManageStaff(currentUser, viewingStaff, schools) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const st = viewingStaff;
+                      setViewingStaff(null);
+                      handleOpenEditStaff(st);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold flex items-center gap-1"
+                  >
+                    <Edit2 className="w-3.5 h-3.5" />
+                    <span>ویرایش</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setViewingStaff(null)}
+                  className="p-2 rounded-xl hover:bg-gray-100 text-gray-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Section 1: Identity & Family */}
+            <div className="bg-[#fcfaff] rounded-2xl p-4 border border-[#ede5ef] space-y-2.5">
+              <div className="text-xs font-bold text-[#341648] flex items-center gap-1.5">
+                <UserIcon className="w-3.5 h-3.5 text-[#62205f]" />
+                <span>اطلاعات هویتی و خانوادگی</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                <div><span className="text-gray-400">کد ملی:</span> <strong className="font-mono tabular-nums">{viewingStaff.national_id || '---'}</strong></div>
+                <div><span className="text-gray-400">تاریخ تولد:</span> <strong className="font-mono tabular-nums">{viewingStaff.birth_date || '---'}</strong></div>
+                <div><span className="text-gray-400">شماره شناسنامه:</span> <strong className="font-mono tabular-nums">{viewingStaff.id_number || '---'}</strong></div>
+                <div><span className="text-gray-400">کد پرسنلی:</span> <strong className="font-mono tabular-nums">{viewingStaff.personnel_code || '---'}</strong></div>
+                <div><span className="text-gray-400">وضعیت تاهل:</span> <strong>{viewingStaff.marital_status || '---'}</strong></div>
+                <div><span className="text-gray-400">همسر در قید حیات:</span> <strong>{viewingStaff.spouse_alive || '---'}</strong></div>
+                <div><span className="text-gray-400">تعداد فرزند:</span> <strong className="tabular-nums">{viewingStaff.children_count ?? '---'}</strong></div>
+                <div><span className="text-gray-400">دختر مجرد:</span> <strong className="tabular-nums">{viewingStaff.unmarried_daughters ?? '---'}</strong></div>
+                <div><span className="text-gray-400">پسر زیر ۱۸ سال:</span> <strong className="tabular-nums">{viewingStaff.under18_sons ?? '---'}</strong></div>
+              </div>
+            </div>
+
+            {/* Section 2: Education & Teaching */}
+            <div className="bg-[#fcfaff] rounded-2xl p-4 border border-[#ede5ef] space-y-2.5">
+              <div className="text-xs font-bold text-[#341648] flex items-center gap-1.5">
+                <BookOpen className="w-3.5 h-3.5 text-[#62205f]" />
+                <span>تحصیلات، سوابق و تدریس</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                <div><span className="text-gray-400">مدرک تحصیلی:</span> <strong>{viewingStaff.education_degree || '---'}</strong></div>
+                <div className="sm:col-span-2"><span className="text-gray-400">رشته تحصیلی:</span> <strong>{viewingStaff.education_field || '---'}</strong></div>
+                <div><span className="text-gray-400">سابقه تا ۱۴۰۵/۶:</span> <strong>{viewingStaff.experience_years || '---'}</strong></div>
+                <div><span className="text-gray-400">تدریس هفتگی:</span> <strong>{viewingStaff.weekly_hours || '---'}</strong></div>
+                <div><span className="text-gray-400">پایه تدریس:</span> <strong>{viewingStaff.teaching_grade || '---'}</strong></div>
+                <div><span className="text-gray-400">تعداد دانش‌آموز:</span> <strong>{viewingStaff.student_count || '---'}</strong></div>
+                <div><span className="text-gray-400">چند کلاس / خصوصی:</span> <strong>{viewingStaff.private_teaching || '---'}</strong></div>
+              </div>
+            </div>
+
+            {/* Section 3: Contact & Address */}
+            <div className="bg-[#fcfaff] rounded-2xl p-4 border border-[#ede5ef] space-y-2.5">
+              <div className="text-xs font-bold text-[#341648] flex items-center gap-1.5">
+                <Phone className="w-3.5 h-3.5 text-[#62205f]" />
+                <span>اطلاعات تماس و محل سکونت</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div><span className="text-gray-400">همراه:</span> <strong className="font-mono tabular-nums" dir="ltr">{viewingStaff.phone || '---'}</strong></div>
+                <div><span className="text-gray-400">تلفن منزل:</span> <strong className="font-mono tabular-nums" dir="ltr">{viewingStaff.home_phone || '---'}</strong></div>
+                <div><span className="text-gray-400">ایتا:</span> <strong className="font-mono tabular-nums" dir="ltr">{viewingStaff.eitaa_phone || '---'}</strong></div>
+                <div><span className="text-gray-400">شاد:</span> <strong className="font-mono tabular-nums" dir="ltr">{viewingStaff.shad_phone || '---'}</strong></div>
+                <div className="col-span-2 flex items-start gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-gray-400 shrink-0 mt-0.5" />
+                  <span><span className="text-gray-400">آدرس:</span> <strong>{viewingStaff.address || '---'}</strong></span>
+                </div>
+              </div>
+            </div>
+
+            {/* Section 4: Banking & Insurance */}
+            <div className="bg-[#fcfaff] rounded-2xl p-4 border border-[#ede5ef] space-y-2.5">
+              <div className="text-xs font-bold text-[#341648] flex items-center gap-1.5">
+                <Landmark className="w-3.5 h-3.5 text-[#62205f]" />
+                <span>اطلاعات بانکی، بیمه و حقوق</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div><span className="text-gray-400">شماره کارت:</span> <strong className="font-mono tabular-nums" dir="ltr">{viewingStaff.bank_card_or_sheba || '---'}</strong></div>
+                <div><span className="text-gray-400">شماره حساب ملی:</span> <strong className="font-mono tabular-nums" dir="ltr">{viewingStaff.bank_account_number || '---'}</strong></div>
+                <div className="sm:col-span-2"><span className="text-gray-400">شماره شبا:</span> <strong className="font-mono tabular-nums" dir="ltr">{viewingStaff.sheba_number || '---'}</strong></div>
+                <div><span className="text-gray-400">کل سابقه بیمه:</span> <strong>{viewingStaff.total_insurance_years || '---'}</strong></div>
+                <div><span className="text-gray-400">بیمه مدرسه القرآن:</span> <strong>{viewingStaff.quran_school_insurance_years || '---'}</strong></div>
+                <div><span className="text-gray-400">کد بیمه:</span> <strong className="font-mono tabular-nums" dir="ltr">{viewingStaff.insurance_code || '---'}</strong></div>
+                <div>
+                  <span className="text-gray-400">نرخ / حقوق پایه:</span>{' '}
+                  <strong className="font-mono tabular-nums">
+                    {viewingStaff.hourly_rate
+                      ? `${formatRial(viewingStaff.hourly_rate)} ساعتی`
+                      : viewingStaff.base_salary
+                      ? `${formatRial(viewingStaff.base_salary)} پایه`
+                      : 'تعیین‌نشده'}
+                  </strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete / Detach Confirm Modal */}
+      {confirmDeleteTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setConfirmDeleteTarget(null)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-[#e5dde8]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h4 className="text-base font-bold text-[#341648]">تایید حذف پرسنل</h4>
+            {!isSenior && getStaffSchoolIds(confirmDeleteTarget).some((sid) => !managerSchoolIds.includes(sid)) ? (
+              <p className="text-xs text-gray-600 leading-relaxed">
+                «<strong>{confirmDeleteTarget.name}</strong>» علاوه بر مدرسه شما، در سایر مدارس مجموعه نیز فعال است. با تایید حذف، این نیرو فقط از فهرست مدرسه شما جدا شده و پرونده او در سایر مدارس حفظ می‌شود.
+              </p>
+            ) : (
+              <p className="text-xs text-gray-600 leading-relaxed">
+                آیا از حذف کامل پرونده «<strong>{confirmDeleteTarget.name}</strong>» اطمینان دارید؟
+              </p>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-600"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+              >
+                تایید حذف
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Staff Add / Edit Modal (Multi-Section Tabs) */}
       {isStaffModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl border border-[#e5dde8] max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+          <div className="bg-white rounded-3xl max-w-2xl w-full p-5 sm:p-6 space-y-4 shadow-2xl border border-[#e5dde8] max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3 shrink-0">
               <h4 className="text-base font-bold text-[#341648]">
-                {editingStaff ? 'ویرایش مشخصات معلم / پرسنل' : 'ثبت مشخصات معلم و مربی جدید'}
+                {editingStaff ? `ویرایش پرونده ${editingStaff.name}` : 'ثبت پرونده پرسنل / معلم جدید'}
               </h4>
               <button
                 type="button"
                 onClick={() => setIsStaffModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600 text-sm font-bold"
+                className="p-1.5 rounded-xl text-gray-400 hover:text-gray-600 hover:bg-gray-100"
               >
-                ✕
+                <X className="w-4 h-4" />
               </button>
             </div>
 
+            {/* Section Tabs */}
+            <div className="flex items-center gap-1.5 bg-[#fcfaff] p-1.5 rounded-2xl border border-[#ede5ef] overflow-x-auto shrink-0">
+              {(
+                [
+                  { id: 'basic', label: 'پایه، تصویر و مدارس' },
+                  { id: 'personal', label: 'هویتی و تحصیلات' },
+                  { id: 'contact', label: 'تماس و آدرس' },
+                  { id: 'finance', label: 'بانکی، بیمه و حقوق' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFormTab(tab.id)}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
+                    formTab === tab.id
+                      ? 'bg-[#62205f] text-white shadow-xs'
+                      : 'text-gray-600 hover:text-[#341648] hover:bg-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
             {staffError && (
-              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-semibold">
-                ⚠️ {staffError}
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-semibold shrink-0 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{staffError}</span>
               </div>
             )}
 
-            <form onSubmit={handleSaveStaff} className="space-y-3.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-[#341648] mb-1">
-                    نام و نام خانوادگی <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={staffName}
-                    onChange={(e) => setStaffName(e.target.value)}
-                    placeholder="مثال: علیرضا کاظمی"
-                    className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-semibold focus:outline-hidden"
-                  />
-                </div>
+            <form onSubmit={handleSaveStaff} className="flex flex-col min-h-0 flex-1">
+              <div className="overflow-y-auto flex-1 space-y-4 pl-1">
+                {formTab === 'basic' && (
+                  <>
+                    <ReceiptImageUploader
+                      value={staffPhotoUrl}
+                      onChange={setStaffPhotoUrl}
+                      required={false}
+                      label="تصویر پرسنلی (اختیاری)"
+                      emptyTitle="انتخاب یا ثبت عکس پرسنلی"
+                      helperText="عکس پرسنلی برای کارت کارکنان و پرونده ذخیره می‌شود."
+                    />
 
-                <div>
-                  <label className="block text-xs font-bold text-[#341648] mb-1">
-                    شماره همراه <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={staffPhone}
-                    onChange={(e) => setStaffPhone(e.target.value)}
-                    placeholder="مثال: 09132214567"
-                    className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono focus:outline-hidden"
-                    dir="ltr"
-                  />
-                </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">
+                          نام و نام خانوادگی <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={staffName}
+                          onChange={(e) => setStaffName(e.target.value)}
+                          placeholder="مثال: سیده مرضیه قریشی"
+                          className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-semibold focus:outline-hidden"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">نام پدر</label>
+                        <input
+                          type="text"
+                          value={staffFatherName}
+                          onChange={(e) => setStaffFatherName(e.target.value)}
+                          placeholder="نام پدر"
+                          className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-semibold focus:outline-hidden"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">
+                          شماره همراه <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          type="tel"
+                          value={staffPhone}
+                          onChange={(e) => setStaffPhone(e.target.value)}
+                          placeholder="09131234567"
+                          className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono focus:outline-hidden"
+                          dir="ltr"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">کد ملی</label>
+                        <input
+                          type="tel"
+                          value={staffNationalId}
+                          onChange={(e) => setStaffNationalId(e.target.value)}
+                          placeholder="۱۰ رقم کد ملی"
+                          className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono focus:outline-hidden"
+                          dir="ltr"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">سمت / عنوان شغلی</label>
+                        <input
+                          type="text"
+                          list="staff-role-options-list"
+                          value={staffRole}
+                          onChange={(e) => setStaffRole(e.target.value)}
+                          placeholder="انتخاب یا تایپ سمت شغلی"
+                          className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-semibold text-[#302735]"
+                        />
+                        <datalist id="staff-role-options-list">
+                          {ROLE_OPTIONS.map((r) => (
+                            <option key={r} value={r} />
+                          ))}
+                        </datalist>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">شیوه قرارداد</label>
+                        <select
+                          value={staffContractType}
+                          onChange={(e) => setStaffContractType(e.target.value as 'hourly' | 'monthly' | 'session')}
+                          className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-semibold text-[#302735]"
+                        >
+                          <option value="hourly">ساعتی (کارکرد بر مبنای ساعت)</option>
+                          <option value="monthly">ماهانه ثابت</option>
+                          <option value="session">جلسه‌ای</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Multi-school checkboxes */}
+                    <div className="bg-[#fcfaff] p-4 rounded-2xl border border-[#ede5ef] space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#341648] flex items-center gap-1.5">
+                          <Building2 className="w-4 h-4 text-[#62205f]" />
+                          <span>مدارس و مراکز محل فعالیت (امکان انتخاب چند مدرسه)</span>
+                        </span>
+                        {isSenior && (
+                          <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#62205f] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={staffIsAllSchools}
+                              onChange={(e) => setStaffIsAllSchools(e.target.checked)}
+                              className="rounded border-gray-300 text-purple-700"
+                            />
+                            <span>در کل مجموعه</span>
+                          </label>
+                        )}
+                      </div>
+
+                      {staffIsAllSchools ? (
+                        <div className="text-xs font-semibold text-purple-900 bg-purple-50 border border-purple-200 px-3 py-2 rounded-xl">
+                          این پرسنل در تمام مدارس و مراکز مجموعه القرآن فعال است.
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {(isSenior ? activeSchools : accessibleSchools).map((sc) => {
+                            const checked = staffSchoolIds.includes(sc.id);
+                            return (
+                              <label
+                                key={sc.id}
+                                className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs cursor-pointer transition-all ${
+                                  checked
+                                    ? 'bg-purple-50 border-purple-300 text-[#341648] font-bold'
+                                    : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleSchoolSelection(sc.id)}
+                                  className="rounded border-gray-300 text-purple-700"
+                                />
+                                <span className="truncate">{sc.name}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {foreignSchoolsForEditing.length > 0 && (
+                        <div className="text-[11px] text-gray-600 pt-1">
+                          سایر مدارس متصل (غیرقابل تغییر توسط این حساب):{' '}
+                          <span className="font-bold text-[#341648]">{foreignSchoolsForEditing.join('، ')}</span>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {formTab === 'personal' && (
+                  <div className="space-y-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">تاریخ تولد (۸ رقمی)</label>
+                        <input
+                          type="text"
+                          value={staffBirthDate}
+                          onChange={(e) => setStaffBirthDate(e.target.value)}
+                          placeholder="13631001"
+                          className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono"
+                          dir="ltr"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">شماره شناسنامه</label>
+                        <input
+                          type="text"
+                          value={staffIdNumber}
+                          onChange={(e) => setStaffIdNumber(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono"
+                          dir="ltr"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">کد پرسنلی آموزش و پرورش</label>
+                        <input
+                          type="text"
+                          value={staffPersonnelCode}
+                          onChange={(e) => setStaffPersonnelCode(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono"
+                          dir="ltr"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">وضعیت تاهل</label>
+                        <select
+                          value={staffMaritalStatus}
+                          onChange={(e) => setStaffMaritalStatus(e.target.value)}
+                          className="w-full px-2.5 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs"
+                        >
+                          <option value="">نامشخص</option>
+                          <option value="متاهل">متاهل</option>
+                          <option value="مجرد">مجرد</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">همسر در قید حیات</label>
+                        <select
+                          value={staffSpouseAlive}
+                          onChange={(e) => setStaffSpouseAlive(e.target.value)}
+                          className="w-full px-2.5 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs"
+                        >
+                          <option value="">نامشخص</option>
+                          <option value="بله">بله</option>
+                          <option value="خیر">خیر</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">تعداد فرزند</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={staffChildrenCount}
+                          onChange={(e) => setStaffChildrenCount(e.target.value)}
+                          className="w-full px-2.5 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono"
+                          dir="ltr"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">دختر مجرد</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={staffUnmarriedDaughters}
+                          onChange={(e) => setStaffUnmarriedDaughters(e.target.value)}
+                          className="w-full px-2.5 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono"
+                          dir="ltr"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">پسر زیر ۱۸</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={staffUnder18Sons}
+                          onChange={(e) => setStaffUnder18Sons(e.target.value)}
+                          className="w-full px-2.5 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono"
+                          dir="ltr"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">مدرک تحصیلی</label>
+                        <select
+                          value={staffEducationDegree}
+                          onChange={(e) => setStaffEducationDegree(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs"
+                        >
+                          {EDUCATION_DEGREE_OPTIONS.map((deg) => (
+                            <option key={deg || 'empty'} value={deg}>
+                              {deg || 'انتخاب مدرک'}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">رشته تحصیلی</label>
+                        <input
+                          type="text"
+                          value={staffEducationField}
+                          onChange={(e) => setStaffEducationField(e.target.value)}
+                          placeholder="مثال: آموزش ابتدایی"
+                          className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">سابقه تا ۱۴۰۵/۶</label>
+                        <input
+                          type="text"
+                          value={staffExperienceYears}
+                          onChange={(e) => setStaffExperienceYears(e.target.value)}
+                          className="w-full px-2.5 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">ساعت تدریس هفتگی</label>
+                        <input
+                          type="text"
+                          value={staffWeeklyHours}
+                          onChange={(e) => setStaffWeeklyHours(e.target.value)}
+                          className="w-full px-2.5 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">پایه تدریس</label>
+                        <input
+                          type="text"
+                          value={staffTeachingGrade}
+                          onChange={(e) => setStaffTeachingGrade(e.target.value)}
+                          className="w-full px-2.5 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">تعداد دانش‌آموز</label>
+                        <input
+                          type="text"
+                          value={staffStudentCount}
+                          onChange={(e) => setStaffStudentCount(e.target.value)}
+                          className="w-full px-2.5 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#341648] mb-1">تدریس چند کلاس / خصوصی</label>
+                      <input
+                        type="text"
+                        value={staffPrivateTeaching}
+                        onChange={(e) => setStaffPrivateTeaching(e.target.value)}
+                        placeholder="مثال: بله / خیر"
+                        className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {formTab === 'contact' && (
+                  <div className="space-y-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">تلفن منزل</label>
+                        <input
+                          type="tel"
+                          value={staffHomePhone}
+                          onChange={(e) => setStaffHomePhone(e.target.value)}
+                          placeholder="03153501234"
+                          className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono"
+                          dir="ltr"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">شماره ایتا</label>
+                        <input
+                          type="tel"
+                          value={staffEitaaPhone}
+                          onChange={(e) => setStaffEitaaPhone(e.target.value)}
+                          placeholder="0913..."
+                          className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono"
+                          dir="ltr"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">شماره شاد</label>
+                        <input
+                          type="tel"
+                          value={staffShadPhone}
+                          onChange={(e) => setStaffShadPhone(e.target.value)}
+                          placeholder="0913..."
+                          className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono"
+                          dir="ltr"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#341648] mb-1">آدرس کامل منزل</label>
+                      <textarea
+                        rows={3}
+                        value={staffAddress}
+                        onChange={(e) => setStaffAddress(e.target.value)}
+                        placeholder="نشانی دقیق محل سکونت..."
+                        className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs leading-relaxed focus:outline-hidden"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {formTab === 'finance' && (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">شماره کارت بانک ملی</label>
+                        <input
+                          type="text"
+                          value={staffBankCard}
+                          onChange={(e) => setStaffBankCard(e.target.value)}
+                          placeholder="603799..."
+                          className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono"
+                          dir="ltr"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">شماره حساب بانک ملی</label>
+                        <input
+                          type="text"
+                          value={staffBankAccount}
+                          onChange={(e) => setStaffBankAccount(e.target.value)}
+                          placeholder="010..."
+                          className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono"
+                          dir="ltr"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#341648] mb-1">شماره شبا (IR...)</label>
+                      <input
+                        type="text"
+                        value={staffShebaNumber}
+                        onChange={(e) => setStaffShebaNumber(e.target.value)}
+                        placeholder="IR..."
+                        className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono"
+                        dir="ltr"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">کل سابقه بیمه (سال)</label>
+                        <input
+                          type="text"
+                          value={staffTotalInsYears}
+                          onChange={(e) => setStaffTotalInsYears(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">بیمه در مدرسه القرآن</label>
+                        <input
+                          type="text"
+                          value={staffQuranInsYears}
+                          onChange={(e) => setStaffQuranInsYears(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#341648] mb-1">کد بیمه</label>
+                        <input
+                          type="text"
+                          value={staffInsuranceCode}
+                          onChange={(e) => setStaffInsuranceCode(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono"
+                          dir="ltr"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Financial Terms (editable by Senior) */}
+                    <div className="bg-purple-50/60 p-4 rounded-2xl border border-purple-200 space-y-3">
+                      <span className="text-xs font-bold text-purple-950 flex items-center gap-1.5">
+                        <ShieldCheck className="w-4 h-4 text-purple-700" />
+                        <span>نرخ دستمزد و بیمه {isSenior ? '(قابل ویرایش مدیر ارشد)' : '(فقط مشاهده)'}</span>
+                      </span>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-bold text-gray-700 mb-1">نرخ هر ساعت کارکرد (ریال)</label>
+                          <input
+                            type="tel"
+                            inputMode="numeric"
+                            disabled={!isSenior}
+                            value={staffHourlyRate}
+                            onChange={(e) => {
+                              const raw = latinDigits(e.target.value).replace(/\D/g, '');
+                              setStaffHourlyRate(raw ? Number(raw).toLocaleString('en-US') : '');
+                            }}
+                            placeholder="1,500,000"
+                            className="w-full px-3 py-2 bg-white rounded-xl border border-gray-300 text-xs font-mono text-left disabled:bg-gray-100"
+                            dir="ltr"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-700 mb-1">حقوق پایه ماهانه (ریال)</label>
+                          <input
+                            type="tel"
+                            inputMode="numeric"
+                            disabled={!isSenior}
+                            value={staffBaseSalary}
+                            onChange={(e) => {
+                              const raw = latinDigits(e.target.value).replace(/\D/g, '');
+                              setStaffBaseSalary(raw ? Number(raw).toLocaleString('en-US') : '');
+                            }}
+                            placeholder="120,000,000"
+                            className="w-full px-3 py-2 bg-white rounded-xl border border-gray-300 text-xs font-mono text-left disabled:bg-gray-100"
+                            dir="ltr"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-700 mb-1">سهم بیمه کارفرما (ریال)</label>
+                          <input
+                            type="tel"
+                            inputMode="numeric"
+                            disabled={!isSenior}
+                            value={staffEmployerIns}
+                            onChange={(e) => {
+                              const raw = latinDigits(e.target.value).replace(/\D/g, '');
+                              setStaffEmployerIns(raw ? Number(raw).toLocaleString('en-US') : '');
+                            }}
+                            className="w-full px-3 py-2 bg-white rounded-xl border border-gray-300 text-xs font-mono text-left disabled:bg-gray-100"
+                            dir="ltr"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-700 mb-1">کسورات بیمه کارمند (ریال)</label>
+                          <input
+                            type="tel"
+                            inputMode="numeric"
+                            disabled={!isSenior}
+                            value={staffEmployeeIns}
+                            onChange={(e) => {
+                              const raw = latinDigits(e.target.value).replace(/\D/g, '');
+                              setStaffEmployeeIns(raw ? Number(raw).toLocaleString('en-US') : '');
+                            }}
+                            className="w-full px-3 py-2 bg-white rounded-xl border border-gray-300 text-xs font-mono text-left disabled:bg-gray-100"
+                            dir="ltr"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Parsian Codes */}
+                    <div className="bg-amber-50/50 p-3.5 rounded-2xl border border-amber-200/80 space-y-2.5">
+                      <div className="text-xs font-bold text-amber-950 flex items-center justify-between">
+                        <span>کدهای حسابداری پارسیان</span>
+                        <span className="text-[10px] text-amber-800 font-normal">کل • معین • تفصیلی</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <input
+                          type="text"
+                          value={staffKolCode}
+                          onChange={(e) => setStaffKolCode(e.target.value)}
+                          placeholder="کل"
+                          className="w-full px-2.5 py-2 bg-white rounded-xl border border-amber-200 text-xs font-mono text-center"
+                          dir="ltr"
+                        />
+                        <input
+                          type="text"
+                          value={staffMoeenCode}
+                          onChange={(e) => setStaffMoeenCode(e.target.value)}
+                          placeholder="معین"
+                          className="w-full px-2.5 py-2 bg-white rounded-xl border border-amber-200 text-xs font-mono text-center"
+                          dir="ltr"
+                        />
+                        <input
+                          type="text"
+                          value={staffTafsiliCode}
+                          onChange={(e) => setStaffTafsiliCode(e.target.value)}
+                          placeholder="تفصیلی"
+                          className="w-full px-2.5 py-2 bg-white rounded-xl border border-amber-200 text-xs font-mono text-center"
+                          dir="ltr"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-[#341648] mb-1">سمت / عنوان شغلی</label>
-                  <select
-                    value={staffRole}
-                    onChange={(e) => setStaffRole(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-semibold text-[#302735]"
-                  >
-                    {ROLE_OPTIONS.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[#341648] mb-1">مدرسه مربوطه</label>
-                  <SchoolSelect schools={schools} value={staffSchoolId} onChange={(value) => setStaffSchoolId(Number(value))} className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-semibold text-[#302735]" disabled={!isSenior} />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-[#341648] mb-1">کد ملی</label>
-                  <input
-                    type="text"
-                    value={staffNationalId}
-                    onChange={(e) => setStaffNationalId(e.target.value)}
-                    placeholder="۱۰ رقم کد ملی"
-                    className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono focus:outline-hidden"
-                    dir="ltr"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[#341648] mb-1">شیوه قرارداد و محاسبه</label>
-                  <select
-                    value={staffContractType}
-                    onChange={(e) => setStaffContractType(e.target.value as any)}
-                    className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-semibold text-[#302735]"
-                  >
-                    <option value="hourly">ساعتی (کارکرد بر مبنای ساعت)</option>
-                    <option value="monthly">ماهانه ثابت (به اضافه اضافه‌کار)</option>
-                    <option value="session">جلسه‌ای (مربیان کلاس‌های قرآن)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Financial terms (editable by Senior Manager) */}
-              <div className="bg-purple-50/60 p-4 rounded-2xl border border-purple-200 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-purple-950 flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-purple-700" />
-                    <span>مقررات مالی و نرخ دستمزد {isSenior ? '⭐ (قابل ویرایش مدیر ارشد)' : '(مشاهده)'}</span>
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1">
-                      نرخ هر ساعت کارکرد (ریال)
-                    </label>
-                    <input
-                      type="tel"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      disabled={!isSenior}
-                      value={staffHourlyRate}
-                      onChange={(e) => {
-                        const raw = latinDigits(e.target.value).replace(/\D/g, '');
-                        setStaffHourlyRate(raw ? Number(raw).toLocaleString('en-US') : '');
-                      }}
-                      placeholder="مثال: ۱,۵۰۰,۰۰۰"
-                      className="w-full px-3 py-2 bg-white rounded-xl border border-gray-300 text-xs font-mono text-left focus:outline-hidden"
-                      dir="ltr"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1">
-                      حقوق پایه ماهانه (ریال)
-                    </label>
-                    <input
-                      type="tel"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      disabled={!isSenior}
-                      value={staffBaseSalary}
-                      onChange={(e) => {
-                        const raw = latinDigits(e.target.value).replace(/\D/g, '');
-                        setStaffBaseSalary(raw ? Number(raw).toLocaleString('en-US') : '');
-                      }}
-                      placeholder="مثال: ۱۲۰,۰۰۰,۰۰۰"
-                      className="w-full px-3 py-2 bg-white rounded-xl border border-gray-300 text-xs font-mono text-left focus:outline-hidden"
-                      dir="ltr"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1">
-                      سهم بیمه کارفرما / مدرسه (ریال)
-                    </label>
-                    <input
-                      type="tel"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      disabled={!isSenior}
-                      value={staffEmployerIns}
-                      onChange={(e) => {
-                        const raw = latinDigits(e.target.value).replace(/\D/g, '');
-                        setStaffEmployerIns(raw ? Number(raw).toLocaleString('en-US') : '');
-                      }}
-                      placeholder="۲۳ درصد سهم مدرسه"
-                      className="w-full px-3 py-2 bg-white rounded-xl border border-gray-300 text-xs font-mono text-left focus:outline-hidden"
-                      dir="ltr"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1">
-                      کسورات سهم بیمه کارمند (ریال)
-                    </label>
-                    <input
-                      type="tel"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      disabled={!isSenior}
-                      value={staffEmployeeIns}
-                      onChange={(e) => {
-                        const raw = latinDigits(e.target.value).replace(/\D/g, '');
-                        setStaffEmployeeIns(raw ? Number(raw).toLocaleString('en-US') : '');
-                      }}
-                      placeholder="۷ درصد کسر از حقوق"
-                      className="w-full px-3 py-2 bg-white rounded-xl border border-gray-300 text-xs font-mono text-left focus:outline-hidden"
-                      dir="ltr"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Parsian Accounting Codes */}
-              <div className="bg-amber-50/50 p-3.5 rounded-2xl border border-amber-200/80 space-y-2.5">
-                <div className="text-xs font-bold text-amber-950 flex items-center justify-between">
-                  <span>کدهای حسابداری پارسیان (معلم / پرسنل)</span>
-                  <span className="text-[10px] text-amber-800 font-normal">کل • معین • تفصیلی</span>
-                </div>
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-700 mb-1">کد کل</label>
-                    <input
-                      type="text"
-                      value={staffKolCode}
-                      onChange={(e) => setStaffKolCode(e.target.value)}
-                      placeholder="مثال: ۸۰۱"
-                      className="w-full px-2.5 py-2 bg-white rounded-xl border border-amber-200 text-xs font-mono text-center focus:outline-hidden"
-                      dir="ltr"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-700 mb-1">کد معین</label>
-                    <input
-                      type="text"
-                      value={staffMoeenCode}
-                      onChange={(e) => setStaffMoeenCode(e.target.value)}
-                      placeholder="مثال: ۱۲"
-                      className="w-full px-2.5 py-2 bg-white rounded-xl border border-amber-200 text-xs font-mono text-center focus:outline-hidden"
-                      dir="ltr"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-700 mb-1">کد تفصیلی</label>
-                    <input
-                      type="text"
-                      value={staffTafsiliCode}
-                      onChange={(e) => setStaffTafsiliCode(e.target.value)}
-                      placeholder="مثال: ۱۰۴"
-                      className="w-full px-2.5 py-2 bg-white rounded-xl border border-amber-200 text-xs font-mono text-center focus:outline-hidden"
-                      dir="ltr"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#341648] mb-1">شماره شبا یا کارت بانکی</label>
-                <input
-                  type="text"
-                  value={staffBankCard}
-                  onChange={(e) => setStaffBankCard(e.target.value)}
-                  placeholder="مثال: IR450170000000123456789012 یا ۱۶ رقم کارت"
-                  className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono focus:outline-hidden"
-                  dir="ltr"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
+              <div className="flex items-center justify-end gap-2 pt-3 mt-3 border-t border-gray-100 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsStaffModalOpen(false)}
@@ -1230,7 +2246,7 @@ export const StaffScreen: React.FC = () => {
                   type="submit"
                   className="px-5 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs shadow-md active:scale-95"
                 >
-                  {editingStaff ? 'ذخیره تغییرات' : 'ثبت معلم'}
+                  {editingStaff ? 'ذخیره تغییرات پرونده' : 'ثبت پرسنل جدید'}
                 </button>
               </div>
             </form>
@@ -1255,7 +2271,7 @@ export const StaffScreen: React.FC = () => {
 
             {workLogError && (
               <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-semibold">
-                ⚠️ {workLogError}
+                {workLogError}
               </div>
             )}
 
@@ -1264,12 +2280,33 @@ export const StaffScreen: React.FC = () => {
                 <label className="block text-xs font-bold text-[#341648] mb-1">انتخاب معلم یا پرسنل</label>
                 <select
                   value={workLogStaffId}
-                  onChange={(e) => setWorkLogStaffId(Number(e.target.value))}
+                  onChange={(e) => {
+                    const nextId = Number(e.target.value);
+                    setWorkLogStaffId(nextId);
+                    const nextStaff = staffMembers.find((s) => s.id === nextId);
+                    const nextChoices = getTargetSchoolChoicesForStaff(nextStaff);
+                    setWorkLogSchoolId(nextChoices[0]?.id || nextStaff?.school_id || 1);
+                  }}
                   className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-bold text-[#302735]"
                 >
                   {filteredStaff.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name} ({s.role_title} - {s.school_name})
+                      {s.name} ({s.role_title})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#341648] mb-1">ثبت کارکرد برای مدرسه</label>
+                <select
+                  value={workLogSchoolId}
+                  onChange={(e) => setWorkLogSchoolId(Number(e.target.value))}
+                  className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-bold text-[#302735]"
+                >
+                  {workLogSchoolChoices.map((sc) => (
+                    <option key={sc.id} value={sc.id}>
+                      {sc.name}
                     </option>
                   ))}
                 </select>
@@ -1277,9 +2314,7 @@ export const StaffScreen: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-[#341648] mb-1">
-                    ساعات کارکرد موظف / عادی
-                  </label>
+                  <label className="block text-xs font-bold text-[#341648] mb-1">ساعات کارکرد عادی</label>
                   <input
                     type="number"
                     value={workLogHours}
@@ -1291,9 +2326,7 @@ export const StaffScreen: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#341648] mb-1">
-                    ساعات اضافه‌کار (با ضریب ۱.۴)
-                  </label>
+                  <label className="block text-xs font-bold text-[#341648] mb-1">ساعات اضافه‌کار (۱.۴)</label>
                   <input
                     type="number"
                     value={workLogOvertime}
@@ -1307,9 +2340,7 @@ export const StaffScreen: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-[#341648] mb-1">
-                    تعداد جلسات (برای مربیان جلسه‌ای)
-                  </label>
+                  <label className="block text-xs font-bold text-[#341648] mb-1">تعداد جلسات</label>
                   <input
                     type="number"
                     value={workLogSessions}
@@ -1321,9 +2352,7 @@ export const StaffScreen: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#341648] mb-1">
-                    کسر کار یا غیبت (ساعت)
-                  </label>
+                  <label className="block text-xs font-bold text-[#341648] mb-1">کسر کار یا غیبت (ساعت)</label>
                   <input
                     type="number"
                     value={workLogAbsent}
@@ -1336,12 +2365,12 @@ export const StaffScreen: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#341648] mb-1">توضیحات و گزارش کارکرد</label>
+                <label className="block text-xs font-bold text-[#341648] mb-1">توضیحات</label>
                 <input
                   type="text"
                   value={workLogNotes}
                   onChange={(e) => setWorkLogNotes(e.target.value)}
-                  placeholder="مثال: برگزاری کلاس‌های حفظ تخصصی..."
+                  placeholder="توضیحات کارکرد..."
                   className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs focus:outline-hidden"
                 />
               </div>
@@ -1366,7 +2395,7 @@ export const StaffScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Payment Modal (Salary & Insurance with Mandatory Compressed Receipt Upload) */}
+      {/* Payment Modal (Salary & Insurance) */}
       {isPaymentModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl border border-[#e5dde8] max-h-[92vh] overflow-y-auto">
@@ -1385,23 +2414,22 @@ export const StaffScreen: React.FC = () => {
 
             {paymentError && (
               <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-semibold">
-                ⚠️ {paymentError}
+                {paymentError}
               </div>
             )}
 
             <form onSubmit={handleSavePayment} className="space-y-3.5">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-[#341648] mb-1">نوع پرداخت</label>
                   <select
                     value={payType}
                     onChange={(e) => {
-                      const t = e.target.value as any;
+                      const t = e.target.value as 'salary' | 'insurance' | 'bonus';
                       setPayType(t);
-                      // update notes
                       const st = staffMembers.find((s) => s.id === payStaffId);
                       if (t === 'salary') {
-                        setPayNotes(`واریز حقوق ${payMonth} به حساب ${st?.bank_card_or_sheba || 'بانکی'}`);
+                        setPayNotes(`واریز حقوق ${payMonth} به حساب ${st?.bank_card_or_sheba || st?.bank_account_number || 'بانکی'}`);
                       } else {
                         setPayNotes(`پرداخت حق بیمه تامین اجتماعی دوره ${payMonth} شعبه شهرضا`);
                       }
@@ -1420,6 +2448,9 @@ export const StaffScreen: React.FC = () => {
                     onChange={(e) => {
                       const id = Number(e.target.value);
                       setPayStaffId(id);
+                      const nextStaff = staffMembers.find((s) => s.id === id);
+                      const nextChoices = getTargetSchoolChoicesForStaff(nextStaff);
+                      setPaySchoolId(nextChoices[0]?.id || nextStaff?.school_id || 1);
                       const calc = calculateStaffPayroll(id, payMonth);
                       if (payType === 'salary') {
                         setPayGrossAmount(calc.grossAmount.toLocaleString('en-US'));
@@ -1431,11 +2462,26 @@ export const StaffScreen: React.FC = () => {
                   >
                     {filteredStaff.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.name} - {s.school_name}
+                        {s.name}
                       </option>
                     ))}
                   </select>
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#341648] mb-1">پرداخت از محل مدرسه</label>
+                <select
+                  value={paySchoolId}
+                  onChange={(e) => setPaySchoolId(Number(e.target.value))}
+                  className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-bold text-[#302735]"
+                >
+                  {paySchoolChoices.map((sc) => (
+                    <option key={sc.id} value={sc.id}>
+                      {sc.name}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1516,7 +2562,7 @@ export const StaffScreen: React.FC = () => {
                   <label className="block text-xs font-bold text-[#341648] mb-1">منبع پرداخت</label>
                   <select
                     value={paySource}
-                    onChange={(e) => setPaySource(e.target.value as any)}
+                    onChange={(e) => setPaySource(e.target.value as 'bank' | 'own')}
                     className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-bold text-[#302735]"
                   >
                     <option value="bank">حساب بانکی مدرسه القرآن</option>
@@ -1536,7 +2582,6 @@ export const StaffScreen: React.FC = () => {
                 </div>
               </div>
 
-              {/* Receipt Image Upload (MANDATORY with compression) */}
               <ReceiptImageUploader
                 value={payAttachment}
                 onChange={setPayAttachment}
@@ -1598,9 +2643,7 @@ export const StaffScreen: React.FC = () => {
               </div>
             </div>
 
-            {/* Printable Slip Container */}
             <div className="p-6 bg-white border-2 border-purple-900/40 rounded-2xl space-y-5 print:border-none print:p-0">
-              {/* Slip Header */}
               <div className="text-center pb-4 border-b-2 border-dashed border-gray-300 space-y-1">
                 <div className="text-xs font-bold text-gray-500">بسم الله الرحمن الرحیم</div>
                 <h3 className="text-xl font-black font-neyrizi text-purple-950">
@@ -1611,7 +2654,6 @@ export const StaffScreen: React.FC = () => {
                 </h4>
               </div>
 
-              {/* Personal Info Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-gray-50 p-3.5 rounded-xl text-xs border border-gray-200">
                 <div>
                   <span className="text-gray-400">نام و نام خانوادگی:</span>
@@ -1623,7 +2665,9 @@ export const StaffScreen: React.FC = () => {
                 </div>
                 <div>
                   <span className="text-gray-400">مدرسه / مرکز:</span>
-                  <div className="font-bold text-gray-900 mt-0.5">{printSlipData.staff.school_name}</div>
+                  <div className="font-bold text-gray-900 mt-0.5">
+                    {getStaffSchoolNames(printSlipData.staff, schools).join('، ')}
+                  </div>
                 </div>
                 <div>
                   <span className="text-gray-400">کد ملی:</span>
@@ -1631,7 +2675,6 @@ export const StaffScreen: React.FC = () => {
                 </div>
               </div>
 
-              {/* Earnings & Deductions Table */}
               <div className="border border-gray-200 rounded-xl overflow-hidden text-xs">
                 <table className="w-full divide-y divide-gray-200 text-right">
                   <thead className="bg-purple-50 text-purple-950 font-bold">
@@ -1698,7 +2741,6 @@ export const StaffScreen: React.FC = () => {
                 </table>
               </div>
 
-              {/* Payment Status & Signatures */}
               <div className="pt-3 border-t border-gray-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 text-xs">
                 <div>
                   <span className="text-gray-400">وضعیت پرداخت:</span>{' '}
@@ -1745,7 +2787,7 @@ export const StaffScreen: React.FC = () => {
         isOpen={isExcelModalOpen}
         onClose={() => setIsExcelModalOpen(false)}
         schools={schools}
-        defaultSchoolId={selectedSchoolId !== 0 ? selectedSchoolId : schools[0]?.id || 1}
+        defaultSchoolId={selectedSchoolId !== 0 ? selectedSchoolId : accessibleSchools[0]?.id || schools[0]?.id || 1}
         onImport={handleImportStaff}
         accentColor={accentColor}
       />
@@ -1755,6 +2797,7 @@ export const StaffScreen: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
           <div className="max-w-md w-full relative">
             <button
+              type="button"
               onClick={() => setShowSignatureModal(false)}
               className="absolute -top-3 -right-3 z-10 p-2 rounded-full bg-white text-gray-700 shadow-lg border border-gray-200 hover:bg-gray-100"
             >
@@ -1772,6 +2815,12 @@ export const StaffScreen: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Full Zoomable Photo Viewer */}
+      <AttachmentViewer
+        attachment={viewingPhoto}
+        onClose={() => setViewingPhoto(null)}
+      />
     </div>
   );
 };

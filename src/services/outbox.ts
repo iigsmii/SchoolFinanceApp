@@ -191,7 +191,7 @@ const isLockError = (r?: { error?: string; message?: string }) => /قفل|lock/i
 /** Bank matches/annotations are tiny and can number in the hundreds: they are sent in batches. */
 const BATCHABLE = new Set(['bank_match', 'bank_annotation']);
 const BATCH_SIZE = 100;
-const FINANCIAL_BATCHABLE = new Set(['tuition_add', 'tuition_update', 'tuition_delete', 'expense_add', 'expense_update', 'expense_delete', 'finance_transaction', 'transaction_delete', 'transaction_delete_request', 'transaction_delete_review', 'transaction_update', 'transaction_review', 'sms_log_add']);
+const FINANCIAL_BATCHABLE = new Set(['tuition_add', 'tuition_update', 'tuition_delete', 'expense_add', 'expense_update', 'expense_delete', 'finance_transaction', 'transaction_delete', 'transaction_delete_request', 'transaction_delete_review', 'transaction_update', 'transaction_review', 'sms_log_add', 'staff_add', 'staff_update', 'staff_delete']);
 const FINANCIAL_BATCH_SIZE = 100;
 let batchUnsupported = false; // old backend without the bank_batch action
 let financialBatchUnsupported = false; // old backend without the outbox_batch action
@@ -298,7 +298,7 @@ export async function drainOutbox(
         continue;
       }
 
-      const canFin = (e: OutboxEntry) => !financialBatchUnsupported && !skipFinancialBatch && FINANCIAL_BATCHABLE.has(e.action);
+      const canFin = (e: OutboxEntry) => !financialBatchUnsupported && !skipFinancialBatch && FINANCIAL_BATCHABLE.has(e.action) && !e.payload?.base64;
       const canBank = (e: OutboxEntry) => !batchUnsupported && BATCHABLE.has(e.action);
 
       if (canFin(entry) || canBank(entry)) {
