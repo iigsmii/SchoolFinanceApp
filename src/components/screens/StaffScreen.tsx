@@ -645,7 +645,8 @@ export const StaffScreen: React.FC = () => {
         : choices[0]?.id || st?.school_id || 1;
     setWorkLogStaffId(chosenId);
     setWorkLogSchoolId(defaultSc);
-    setWorkLogHours('');
+    const weeklyHours = Number.parseFloat(latinDigits(st?.weekly_hours || '').replace(/[^0-9.]/g, '')) || 0;
+    setWorkLogHours(String(weeklyHours * 4));
     setWorkLogOvertime('');
     setWorkLogSessions('');
     setWorkLogAbsent('');
@@ -691,6 +692,86 @@ export const StaffScreen: React.FC = () => {
     });
 
     setIsWorkLogModalOpen(false);
+  };
+
+
+  const buildBulkWorkLogDrafts = (schoolId: number): Record<number, BulkWorkLogDraft> => {
+    const rows: Record<number, BulkWorkLogDraft> = {};
+    filteredStaff.filter((person) =>
+      person.is_all_schools || getStaffSchoolIds(person).includes(schoolId) || Number(person.school_id) === schoolId
+    ).forEach((person) => {
+      const existing = staffWorkLogs.find((log) =>
+        log.staff_id === person.id && Number(log.school_id) === schoolId && log.month_name === selectedMonth
+      );
+      const weekly = Number.parseFloat(latinDigits(person.weekly_hours || '').replace(/[^0-9.]/g, '')) || 0;
+      rows[person.id] = {
+        enabled: true,
+        hours: String(existing?.work_hours ?? weekly * 4),
+        overtime: String(existing?.overtime_hours ?? 0),
+        sessions: String(existing?.sessions_count ?? 0),
+        absent: String(existing?.absent_hours ?? 0),
+        paidLeave: String(existing?.leave_paid_hours ?? 0),
+        unpaidLeave: String(existing?.leave_unpaid_hours ?? 0),
+        notes: existing?.notes || '',
+      };
+    });
+    return rows;
+  };
+
+  const handleOpenBulkWorkLog = () => {
+    const defaultSchool = selectedSchoolId !== 0
+      ? selectedSchoolId
+      : accessibleSchools[0]?.id || managerSchoolIds[0] || schools[0]?.id || 1;
+    setBulkWorkLogSchoolId(defaultSchool);
+    setBulkWorkLogDrafts(buildBulkWorkLogDrafts(defaultSchool));
+    setBulkWorkLogError('');
+    setIsBulkWorkLogModalOpen(true);
+  };
+
+  const handleSaveBulkWorkLogs = (e: React.FormEvent) => {
+    e.preventDefault();
+    setBulkWorkLogError('');
+    const selectedRows = Object.entries(bulkWorkLogDrafts).filter(([, draft]) => draft.enabled);
+    if (!selectedRows.length) {
+      setBulkWorkLogError('حداقل یک نفر را برای ثبت کارکرد انتخاب کنید.');
+      return;
+    }
+    const toNumber = (value: string) => Number(latinDigits(value).replace(/[^0-9.]/g, '')) || 0;
+    const invalid = selectedRows.find(([, draft]) => {
+      const hours = toNumber(draft.hours);
+      const absent = toNumber(draft.absent);
+      const unpaid = toNumber(draft.unpaidLeave);
+      const values = [hours, toNumber(draft.overtime), toNumber(draft.sessions), absent,
+        toNumber(draft.paidLeave), unpaid];
+      return values.some((value) => !Number.isFinite(value) || value < 0) || absent + unpaid > hours;
+    });
+    if (invalid) {
+      setBulkWorkLogError('مقادیر نامعتبر است؛ مجموع غیبت و مرخصی بدون حقوق نباید از ساعات ماه بیشتر باشد.');
+      return;
+    }
+    const school = schools.find((item) => item.id === bulkWorkLogSchoolId);
+    selectedRows.forEach(([staffId, draft]) => {
+      const person = staffMembers.find((item) => item.id === Number(staffId));
+      if (!person) return;
+      addStaffWorkLog({
+        staff_id: person.id,
+        staff_name: person.name,
+        school_id: bulkWorkLogSchoolId,
+        school_name: school?.name || person.school_name,
+        month_name: selectedMonth,
+        work_hours: toNumber(draft.hours),
+        overtime_hours: toNumber(draft.overtime),
+        sessions_count: toNumber(draft.sessions),
+        absent_hours: toNumber(draft.absent),
+        leave_paid_hours: toNumber(draft.paidLeave),
+        leave_unpaid_hours: toNumber(draft.unpaidLeave),
+        notes: draft.notes.trim(),
+        recorded_by: currentUser?.name || 'مدیر مدرسه',
+        date: todayJalali(),
+      });
+    });
+    setIsBulkWorkLogModalOpen(false);
+    setNotice({ type: 'success', text: 'کارکرد ' + selectedRows.length + ' نفر برای ' + selectedMonth + ' ثبت و برای همگام‌سازی آماده شد.' });
   };
 
   // Open Payment Modal
@@ -1232,14 +1313,18 @@ export const StaffScreen: React.FC = () => {
                   ثبت ساعات کارکرد عادی، اضافه‌کار، جلسات تدریس قرآن و غیبت
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => handleOpenWorkLog()}
-                className="px-4 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs"
-              >
-                <PlusCircle className="w-4 h-4" />
-                <span>ثبت کارکرد جدید</span>
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={handleOpenBulkWorkLog}
+                  className="px-4 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>تأیید کارکرد ماهانه همه پرسنل</span>
+                </button>
+                <button type="button" onClick={() => handleOpenWorkLog()}
+                  className="px-3 py-2.5 rounded-xl border border-purple-200 text-purple-800 font-bold text-xs flex items-center gap-1.5">
+                  <PlusCircle className="w-4 h-4" />
+                  <span>ثبت تکی</span>
+                </button>
+              </div>
             </div>
 
             <div className="bg-white rounded-3xl border border-[#e5dde8] shadow-xs overflow-hidden">
@@ -2284,6 +2369,77 @@ export const StaffScreen: React.FC = () => {
                 >
                   {editingStaff ? 'ذخیره تغییرات پرونده' : 'ثبت پرسنل جدید'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+
+      {/* Bulk Monthly Work Log Modal */}
+      {isBulkWorkLogModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
+          <div className="bg-white rounded-3xl max-w-5xl w-full p-4 sm:p-6 space-y-4 shadow-2xl border border-[#e5dde8] max-h-[94vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3 gap-3">
+              <div>
+                <h4 className="text-base font-bold text-[#341648]">تأیید گروهی کارکرد ماه {selectedMonth}</h4>
+                <p className="text-[11px] text-gray-500 mt-1">ساعات پایه هر نفر از ساعت هفتگی × ۴ محاسبه شده؛ فقط اطلاعات لازم را بررسی و اصلاح کنید.</p>
+              </div>
+              <button type="button" onClick={() => setIsBulkWorkLogModalOpen(false)} className="text-gray-400 text-lg font-bold">✕</button>
+            </div>
+            {bulkWorkLogError && <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-semibold">{bulkWorkLogError}</div>}
+            <form onSubmit={handleSaveBulkWorkLogs} className="space-y-4">
+              <div className="max-w-sm">
+                <label className="block text-xs font-bold text-[#341648] mb-1">مدرسه محل کارکرد</label>
+                <select value={bulkWorkLogSchoolId} onChange={(e) => {
+                  const id = Number(e.target.value);
+                  setBulkWorkLogSchoolId(id);
+                  setBulkWorkLogDrafts(buildBulkWorkLogDrafts(id));
+                }} className="w-full px-3 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-bold">
+                  {accessibleSchools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}
+                </select>
+              </div>
+              <div className="space-y-2">
+                {Object.keys(bulkWorkLogDrafts).length === 0 ? (
+                  <div className="p-8 text-center text-sm text-gray-500">برای این مدرسه پرسنل فعالی پیدا نشد.</div>
+                ) : Object.entries(bulkWorkLogDrafts).map(([id, draft]) => {
+                  const person = staffMembers.find((item) => item.id === Number(id));
+                  if (!person) return null;
+                  const fields = [
+                    ['hours', 'ساعات ماه (هفتگی × ۴)'],
+                    ['overtime', 'اضافه‌کار'],
+                    ['sessions', 'تعداد جلسات'],
+                    ['absent', 'غیبت / کسرکار'],
+                    ['paidLeave', 'مرخصی با حقوق'],
+                    ['unpaidLeave', 'مرخصی بدون حقوق'],
+                  ] as const;
+                  return (
+                    <div key={id} className="rounded-2xl border border-[#e8e0eb] p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="flex items-center gap-2 text-xs font-bold text-[#341648]">
+                          <input type="checkbox" checked={draft.enabled} onChange={(e) => setBulkWorkLogDrafts((prev) => ({ ...prev, [Number(id)]: { ...prev[Number(id)], enabled: e.target.checked } }))} />
+                          {person.name}
+                        </label>
+                        <span className="text-[10px] text-gray-500">{person.role_title}</span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                        {fields.map(([key, label]) => (
+                          <div key={key}>
+                            <label className="block text-[10px] font-semibold text-gray-600 mb-1">{label}</label>
+                            <input type="number" min="0" step="0.5" inputMode="decimal" value={draft[key]}
+                              onChange={(e) => setBulkWorkLogDrafts((prev) => ({ ...prev, [Number(id)]: { ...prev[Number(id)], [key]: e.target.value } }))}
+                              disabled={!draft.enabled}
+                              className="w-full px-2 py-2 bg-[#fdfcfd] rounded-lg border border-[#e5dde8] text-xs font-mono text-left disabled:opacity-50" dir="ltr" />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap justify-end gap-2 border-t border-gray-100 pt-3">
+                <button type="button" onClick={() => setIsBulkWorkLogModalOpen(false)} className="px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-600">انصراف</button>
+                <button type="submit" className="px-5 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs shadow-md">تأیید و ثبت کارکرد انتخاب‌شده‌ها</button>
               </div>
             </form>
           </div>
