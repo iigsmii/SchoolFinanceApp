@@ -4506,10 +4506,30 @@ function rotateAdminPassword(){
 function assertNoPendingDelete_(r){
   if(String(r.review_status||'')==='delete_pending')throw new Error('برای این سند درخواست حذف در انتظار بررسی است؛ تا تعیین تکلیف قابل ویرایش نیست.');
 }
+function hasLiveBankMatch_(name,r){
+  const ledgerRows=(name==='Transactions')
+    ? [{obj:r}]
+    : rows_('Transactions').filter(x=>String(x.obj.source_id)===String(r.id)&&(name==='Expenses'?String(x.obj.kind)==='expense':['payment','debt'].indexOf(String(x.obj.kind))>=0));
+  const ledgerIds={};
+  ledgerRows.forEach(x=>{if(x.obj&&x.obj.id!==undefined&&String(x.obj.id)!=='')ledgerIds[String(x.obj.id)]=true;});
+  const txBankIds={};
+  const expBankId=String(r.bank_transaction_id||'').trim();
+  if(expBankId)txBankIds[expBankId]=true;
+  ledgerRows.forEach(x=>{const bid=String(x.obj&&x.obj.bank_transaction_id||'').trim();if(bid)txBankIds[bid]=true;});
+  return rows_('Bank').some(b=>{
+    if(!truthy_(b.obj.matched)) return false;
+    const mtx=String(b.obj.matched_transaction_id||'').trim();
+    if(mtx) return !!ledgerIds[mtx];
+    return !!txBankIds[String(b.obj.id)];
+  });
+}
 function assertEditableForEdit_(name,r){
-  if(String(r.reconciled)==='true')throw new Error('این سند با صورتحساب بانک تطبیق شده و قابل ویرایش نیست؛ ابتدا تطبیق بانکی آن را لغو کنید.');
-  if(name!=='Transactions'&&rows_('Transactions').some(x=>String(x.obj.source_id)===String(r.id)&&(name==='Expenses'?x.obj.kind==='expense':['payment','debt'].indexOf(x.obj.kind)>=0)&&String(x.obj.reconciled)==='true'))
+  const ledgerReconciled=(name!=='Transactions'&&rows_('Transactions').some(x=>String(x.obj.source_id)===String(r.id)&&(name==='Expenses'?String(x.obj.kind)==='expense':['payment','debt'].indexOf(String(x.obj.kind))>=0)&&truthy_(x.obj.reconciled)));
+  if(!truthy_(r.reconciled)&&!ledgerReconciled) return;
+  if(hasLiveBankMatch_(name,r)){
+    if(truthy_(r.reconciled)) throw new Error('این سند با صورتحساب بانک تطبیق شده و قابل ویرایش نیست؛ ابتدا تطبیق بانکی آن را لغو کنید.');
     throw new Error('تراکنش مرتبط با صورتحساب بانک تطبیق شده است؛ ابتدا تطبیق بانکی آن را لغو کنید.');
+  }
 }
 /** After an edit: back to «در انتظار تأیید» on the source row and its ledger mirror rows. */
 function requeueSource_(table,srcRow,sourceId,ledgerKinds){
@@ -4523,8 +4543,9 @@ function assertNotChequePayment_(tuitionId){
     throw new Error('این پرداخت از روی یک چک ساخته شده است؛ مشخصات را از صفحه‌ی چک‌ها ویرایش کنید.');
 }
 function assertEditable_(name,r){
-  if(String(r.approved)==='true'||String(r.reconciled)==='true')throw new Error('سند تأیید یا تطبیق‌شده قابل ویرایش/حذف نیست؛ ابتدا فرایند اصلاح حسابداری انجام شود.');
-  if(name!=='Transactions'&&rows_('Transactions').some(x=>String(x.obj.source_id)===String(r.id)&&(name==='Expenses'?x.obj.kind==='expense':['payment','debt'].indexOf(x.obj.kind)>=0)&&(String(x.obj.approved)==='true'||String(x.obj.reconciled)==='true')))
+  const recLocked=(truthy_(r.reconciled)||(name!=='Transactions'&&rows_('Transactions').some(x=>String(x.obj.source_id)===String(r.id)&&(name==='Expenses'?String(x.obj.kind)==='expense':['payment','debt'].indexOf(String(x.obj.kind))>=0)&&truthy_(x.obj.reconciled))))&&hasLiveBankMatch_(name,r);
+  if(truthy_(r.approved)||recLocked)throw new Error('سند تأیید یا تطبیق‌شده قابل ویرایش/حذف نیست؛ ابتدا فرایند اصلاح حسابداری انجام شود.');
+  if(name!=='Transactions'&&rows_('Transactions').some(x=>String(x.obj.source_id)===String(r.id)&&(name==='Expenses'?String(x.obj.kind)==='expense':['payment','debt'].indexOf(String(x.obj.kind))>=0)&&truthy_(x.obj.approved)))
     throw new Error('تراکنش مرتبط تأیید یا تطبیق شده است.');
 }
 function appendByHeaders_(name,values){

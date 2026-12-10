@@ -32,6 +32,12 @@ export const FailedSyncDialog: React.FC<Props> = ({ item, onClose }) => {
           <span>{item.error || 'ثبت در گوگل‌شیت انجام نشد.'}</span>
         </div>
 
+        {/تطبیق\s*شده/.test(item.error || '') && /_(delete|update|delete_request)/.test(item.action) && (
+          <div className="rounded-xl bg-amber-50 border border-amber-200 text-amber-900 p-3 text-xs leading-6">
+            این مورد پیش‌تر با بانک تطبیق خورده و روی گوگل‌شیت قفل شده بود. اگر دیگر نیازی به این عملیات ندارید «حذف از صف» را بزنید؛ برای حذف یا ویرایش سندِ تطبیق‌یافته، از صفحهٔ «تراکنش‌ها» اقدام کنید تا ابتدا تطبیق بانکی آن لغو شود.
+          </div>
+        )}
+
         {info.records.length === 0 && (
           <p className="text-xs text-gray-500">رکورد مربوطه روی این دستگاه دیگر پیدا نشد (ممکن است حذف یا با نسخهٔ سرور جایگزین شده باشد).</p>
         )}

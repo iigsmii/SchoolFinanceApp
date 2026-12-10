@@ -789,7 +789,7 @@ export const parseExcelWorkbook = (
       const amount = Number(String(row[4] || 0).replace(/[^\d.-]/g, '')) || 0;
       const schoolId = Number(row[2]) || 1;
       const desc = String(row[5] || row[3] || 'هزینه مدرسه');
-      const isFee = desc.includes('کارمزد') || desc.includes('پایا') || desc.includes('ساتنا');
+      const isFee = isBankFeeText(desc);
       const dateVal = dateFromExcelSerial(row[1]) || todayGregorian();
       const rawApproved = row[11];
       const isApproved = rawApproved === true || String(rawApproved).toLowerCase() === 'true';
@@ -861,6 +861,7 @@ export const parseExcelWorkbook = (
 
   return {
     success: true,
+    failedParts: ['bank', 'bankAccounts', 'smsLogs', 'staffWorkLogs', 'payroll', 'messages'],
     students,
     schools,
     transactions,
@@ -921,7 +922,7 @@ export const fetchSyncStamp = async (webAppUrl: string = DEFAULT_WEBAPP_URL): Pr
 export const loadDataFromAppsScript = async (
   webAppUrl: string = DEFAULT_WEBAPP_URL,
   /** only: فقط همین جدول‌ها دریافت شوند (برای تازه‌سازی سریع یک صفحه)؛ بقیه «دریافت‌نشده» حساب می‌شوند و روی گوشی دست‌نخورده می‌مانند. */
-  options: { only?: string[] } = {}
+  options: { only?: string[]; onProgress?: (done: number, total: number, label: string) => void } = {}
 ): Promise<SheetLoadResult & { staff: StaffMember[] }> => {
   const cleanUrl = webAppUrl.trim().replace(/\/+$/, '');
   const diagnostics: string[] = [];
@@ -1088,9 +1089,15 @@ export const loadDataFromAppsScript = async (
   if (!rawData) {
     // Fallback / partial refresh (`only`): keep concurrency conservative to avoid starving mobile bandwidth or GAS.
     const queue = PARTS.filter((p) => (!p.seniorOnly || isSeniorRole) && (!onlySet || onlySet.has(p.key))).sort((a, b) => Number(!!b.core) - Number(!!a.core) || Number(a.key === 'bank') - Number(b.key === 'bank'));
+    const totalParts = queue.length;
+    let doneParts = 0;
     const outcomes: PartOutcome[] = [];
     const worker = async () => {
-      for (let part = queue.shift(); part; part = queue.shift()) outcomes.push(await fetchPart(part));
+      for (let part = queue.shift(); part; part = queue.shift()) {
+        outcomes.push(await fetchPart(part));
+        doneParts += 1;
+        options.onProgress?.(doneParts, totalParts, part.label);
+      }
     };
     await Promise.all(Array.from({ length: Math.min(2, Math.max(1, queue.length)) }, worker));
     const authFail = outcomes.find((o) => o.auth);
@@ -1180,9 +1187,11 @@ export const loadDataFromAppsScript = async (
     const k = String(l.kind || '');
     const group = k === 'expense' ? 'e' : k === 'payment' || k === 'debt' ? 't' : '';
     if (group) {
-      ledgerReconciled.set(`${group}:${l.source_id}`, truthy(l.reconciled));
+      const key = `${group}:${l.source_id}`;
+      const isRec = truthy(l.reconciled);
+      ledgerReconciled.set(key, ledgerReconciled.get(key) === true || isRec);
       const bid = Number(l.bank_transaction_id || 0);
-      if (bid > 0) ledgerBankId.set(`${group}:${l.source_id}`, bid);
+      if (bid > 0 && (isRec || !ledgerBankId.has(key))) ledgerBankId.set(key, bid);
       ledgerToAppId.set(String(l.id), group === 'e' ? 100000 + Number(l.source_id) : Number(l.source_id));
     }
   });

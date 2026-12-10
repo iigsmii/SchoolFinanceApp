@@ -247,6 +247,7 @@ interface AppContextType {
   }) => Transaction | undefined;
   addBulkDebt: (data: { student_ids: number[]; amount: number; date: string; description: string; school_id: number }) => number;
   deleteTransaction: (id: number) => void;
+  unlinkAndDeleteTransaction: (id: number, bankId?: number) => void;
   updateTransaction: (id: number, data: Partial<Transaction>) => void;
   approveTransaction: (id: number) => Promise<boolean>;
   rejectTransaction: (id: number, reason?: string) => Promise<boolean>;
@@ -571,7 +572,7 @@ const ACTION_LABELS: Record<string, string> = {
   transaction_review: 'تأیید/رد تراکنش', transaction_delete_request: 'درخواست حذف سند', transaction_delete_review: 'بررسی درخواست حذف', cheque_return: 'عودت چک', finance_transaction: 'ثبت واریزی', cheque_add: 'ثبت چک', cheque_update: 'ویرایش چک', cheque_delete: 'حذف چک', cheque_review: 'بررسی چک',
   staff_add: 'ثبت پرسنل', staff_update: 'ویرایش پرسنل', staff_delete: 'حذف پرسنل', staff_worklog_add: 'ثبت کارکرد', staff_worklog_delete: 'حذف کارکرد',
   payroll_add: 'ثبت پرداخت حقوق', payroll_delete: 'حذف پرداخت حقوق', bank_account_add: 'تعریف حساب بانکی', bank_account_update: 'ویرایش حساب بانکی', bank_account_delete: 'حذف حساب بانکی',
-  bank_upload: 'ورود صورتحساب بانک', bank_reconcile: 'تطبیق بانکی', bank_annotation: 'تخصیص تراکنش بانکی', bank_match: 'تطبیق دستی بانک',
+  bank_upload: 'ورود صورتحساب بانک', bank_reconcile: 'تطبیق بانکی', bank_annotation: 'تخصیص تراکنش بانکی', bank_match: 'تطبیق دستی بانک', bank_unmatch: 'لغو تطبیق بانکی',
   manager_add: 'ثبت مدیر', manager_update: 'ویرایش مدیر', manager_delete: 'حذف مدیر', school_add: 'ثبت مدرسه', school_update: 'ویرایش مدرسه', school_delete: 'حذف مدرسه',
   category_add: 'ثبت سرفصل هزینه', category_update: 'ویرایش سرفصل هزینه', message_add: 'ارسال پیام', message_delete: 'حذف پیام',
   sms_log_add: 'ثبت سابقه پیامک', sms_logs_clear: 'پاک‌سازی سابقه پیامک‌ها',
@@ -1073,7 +1074,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       if (k.startsWith(`${table}:`)) out.set(k.slice(table.length + 1), { deleted: v.deleted });
     });
     for (const e of outboxSnapshot()) {
-      if (!e.entity || e.entity.id == null || e.entity.type.indexOf(':') < 0) continue; // plain adds are kept by temp id
+      if (e.failed || !e.entity || e.entity.id == null || e.entity.type.indexOf(':') < 0) continue; // failed entries must not hide server records; plain adds are kept by temp id
       if (tableOf(e.entity.type) !== table) continue;
       out.set(String(e.entity.id), { deleted: /_delete$/.test(e.action) });
     }
@@ -1083,8 +1084,10 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const at = wholeTableJournal.current.get(table);
     if (at && Date.now() - at < LOCAL_GRACE_MS) return true;
     return outboxSnapshot().some((e) =>
-      (e.action === 'bank_reconcile' && (table === 'bank_txs' || table === 'transactions'))
-      || (e.action === 'sms_logs_clear' && (table === 'sms_logs' || table === 'announcement_sms_logs'))
+      !e.failed && (
+        (e.action === 'bank_reconcile' && (table === 'bank_txs' || table === 'transactions'))
+        || (e.action === 'sms_logs_clear' && (table === 'sms_logs' || table === 'announcement_sms_logs'))
+      )
     );
   };
 
@@ -1463,6 +1466,29 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         if (!res.success) return false;
         const apply = { ...res, failedParts: [...(res.failedParts || []), 'schools', 'transactions', 'tuition', 'expenses', 'cheques'] };
         applyRemoteData(apply, { light: true });
+        if (Array.isArray(res.bankTransactions) && res.bankTransactions.length) {
+          const matchedBankByTxId = new Map<number, number>();
+          const matchedBankIds = new Set<number>();
+          res.bankTransactions.forEach((b) => {
+            if (b.reconciled && b.matched_transaction_id) matchedBankByTxId.set(Number(b.matched_transaction_id), Number(b.id));
+            if (b.reconciled) matchedBankIds.add(Number(b.id));
+          });
+          if (matchedBankByTxId.size || matchedBankIds.size) {
+            setTransactions((prev) => {
+              let changed = false;
+              const next = prev.map((t) => {
+                const bid = matchedBankByTxId.get(Number(t.id)) ||
+                  (!t.reconciled && t.bank_transaction_id && matchedBankIds.has(Number(t.bank_transaction_id)) ? Number(t.bank_transaction_id) : undefined);
+                if (bid && (!t.reconciled || Number(t.bank_transaction_id || 0) !== bid)) {
+                  changed = true;
+                  return { ...t, reconciled: true, bank_transaction_id: bid };
+                }
+                return t;
+              });
+              return changed ? next : prev;
+            });
+          }
+        }
         bankRefreshAt.current = Date.now();
         return !res.failedParts?.includes('bank');
       } catch {
@@ -1576,19 +1602,31 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       setSyncStageText('دریافت آخرین اطلاعات از سرور Google Sheets...');
       setSyncProgress(65);
       const stampPromise = fetchSyncStamp(DEFAULT_WEBAPP_URL);
-      const gasResult = await loadDataFromAppsScript(DEFAULT_WEBAPP_URL);
+      const gasResult = await loadDataFromAppsScript(DEFAULT_WEBAPP_URL, {
+        onProgress: (done, total, label) => {
+          onHeartbeat?.();
+          const pct = total > 0 ? Math.min(88, 65 + Math.round((done / total) * 23)) : 75;
+          setSyncProgress(pct);
+          setSyncStageText(`دریافت ${label} (${done.toLocaleString('fa-IR')} از ${total.toLocaleString('fa-IR')})...`);
+        },
+      });
       if (gasResult && gasResult.success) {
         if (!gasResult.partialError) { lastStamp.current = await stampPromise; lastFullSyncAt.current = Date.now(); } else { lastStamp.current = null; }
         setSyncProgress(90);
         setSyncStageText('بروزرسانی داده‌ها و ثبت در حافظه...');
-        if (drain && drain.sent > 0) {
-          const stillPendingBankBulk = outboxSnapshot().some(
-            (e) => !e.failed && (e.action === 'bank_reconcile' || e.action === 'bank_upload')
-          );
-          if (!stillPendingBankBulk) {
-            wholeTableJournal.current.delete('bank_txs');
-            wholeTableJournal.current.delete('transactions');
-          }
+        const stillPendingBankBulk = outboxSnapshot().some(
+          (e) => !e.failed && (e.action === 'bank_reconcile' || e.action === 'bank_upload')
+        );
+        if (!stillPendingBankBulk) {
+          wholeTableJournal.current.delete('bank_txs');
+          wholeTableJournal.current.delete('transactions');
+        }
+        const stillPendingSmsClear = outboxSnapshot().some(
+          (e) => !e.failed && e.action === 'sms_logs_clear'
+        );
+        if (!stillPendingSmsClear) {
+          wholeTableJournal.current.delete('sms_logs');
+          wholeTableJournal.current.delete('announcement_sms_logs');
         }
         applyRemoteData(gasResult);
         const mapRemoteLogs = (rows: any[]): ActivityLog[] => rows.map((row: any) => ({
@@ -1664,6 +1702,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         if (result.success) {
           setSyncProgress(95);
           setSyncStageText('تکمیل همگام‌سازی پشتیبان...');
+          if (!outboxSnapshot().some((e) => !e.failed && (e.action === 'bank_reconcile' || e.action === 'bank_upload'))) {
+            wholeTableJournal.current.delete('transactions');
+          }
           applyRemoteData(result);
           logActivity('همگام‌سازی اکسل گوگل شیت', `دریافت ${result.students.length} دانش‌آموز`);
           setSyncProgress(100);
@@ -2083,6 +2124,52 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       }
       const action = route.base === 'tuition' ? 'tuition_delete' : route.base === 'expense' ? 'expense_delete' : 'transaction_delete';
       queue(action, { id: txServerId(id) }, { type: 'tx:edit', id });
+    })();
+  };
+
+  const unlinkAndDeleteTransaction = (id: number, bankId?: number) => {
+    const isSeniorUser = currentUser?.role === 'senior' || currentUser?.role === 'admin';
+    if (!isSeniorUser) return;
+    const tx = transactions.find((t) => t.id === id);
+    if (!tx) return;
+    const matchedBank = bankTransactions.find(
+      (item) =>
+        (bankId && Number(item.id) === Number(bankId)) ||
+        (item.reconciled && Number(item.matched_transaction_id || 0) === Number(id))
+    );
+    const resolvedBankId = Number(bankId || matchedBank?.id || tx.bank_transaction_id || 0);
+    if (resolvedBankId > 0) {
+      setBankTransactions((prev) =>
+        prev.map((item) =>
+          Number(item.id) === resolvedBankId
+            ? { ...item, reconciled: false, matched_transaction_id: undefined }
+            : item
+        )
+      );
+      logActivity('لغو تطبیق بانکی', `لغو ارتباط ردیف بانکی شناسه ${resolvedBankId} پیش از حذف سند ${id}`, 'bank_transaction', resolvedBankId);
+    }
+    setTransactions((prev) =>
+      prev
+        .map((item) =>
+          resolvedBankId > 0 && Number(item.bank_transaction_id) === resolvedBankId
+            ? { ...item, reconciled: false, bank_transaction_id: undefined }
+            : item
+        )
+        .filter((item) => item.id !== id)
+    );
+    logActivity('حذف تراکنش', `حذف تراکنش مالی شناسه ${id}`, 'transaction', id);
+    const route = txRoute(id, tx.kind);
+    void (async () => {
+      if (resolvedBankId > 0 && !isTempId(resolvedBankId)) {
+        await queue('bank_unmatch', { id: resolvedBankId }, { type: 'bank:unmatch', id: resolvedBankId });
+      }
+      if (route.pending) {
+        const baseType = route.base === 'expense' ? 'expense' : route.base === 'ledger' ? 'petty_income' : 'tuition';
+        await cancelQueued(id, [baseType], 'tx');
+        return;
+      }
+      const action = route.base === 'tuition' ? 'tuition_delete' : route.base === 'expense' ? 'expense_delete' : 'transaction_delete';
+      await queue(action, { id: txServerId(id) }, { type: 'tx:edit', id });
     })();
   };
 
@@ -3875,6 +3962,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         clearImportedBankTransactions,
         updateBankTransaction,
         unlinkBankMatch,
+        unlinkAndDeleteTransaction,
         addManager,
         updateManager,
         deleteManager,

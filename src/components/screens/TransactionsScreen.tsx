@@ -50,6 +50,7 @@ export const TransactionsScreen: React.FC = () => {
     transactions,
     bankTransactions,
     unlinkBankMatch,
+    unlinkAndDeleteTransaction,
     currentUser,
     deleteTransaction,
     updateTransaction,
@@ -94,6 +95,7 @@ export const TransactionsScreen: React.FC = () => {
   useBackClose(!!rejectModalTx, () => setRejectModalTx(null));
   const [rejectionReasonInput, setRejectionReasonInput] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   // مدیر ارشد می‌تواند همه مدارس یا یک مدرسه مشخص را ببیند؛ سایر کاربران همیشه فقط مدرسه خودشان را می‌بینند.
   const scopedTxs = useMemo(() => {
@@ -304,7 +306,7 @@ export const TransactionsScreen: React.FC = () => {
     ].join('\\n');
     if (!window.confirm(message)) return;
     duplicateIds.forEach((id) => deleteTransaction(id));
-    window.alert(`درخواست حذف ${duplicateIds.length.toLocaleString('fa-IR')} سند تکراری ثبت شد. حذف نهایی پس از همگام‌سازی با سرور انجام می‌شود.`);
+    setActionNotice(`درخواست حذف ${duplicateIds.length.toLocaleString('fa-IR')} سند تکراری ثبت شد. حذف نهایی پس از همگام‌سازی با سرور انجام می‌شود.`);
   };
 
   const exportDuplicateExpenseReport = () => {
@@ -422,6 +424,17 @@ export const TransactionsScreen: React.FC = () => {
       <Header title="دفتر کل و کاردکس تراکنش‌ها" />
 
       <main className="max-w-4xl mx-auto px-4 py-6 space-y-5 w-full min-w-0">
+        {actionNotice && (
+          <div className="flex items-start justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950 shadow-xs">
+            <div className="flex items-start gap-2">
+              <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>{actionNotice}</span>
+            </div>
+            <button type="button" onClick={() => setActionNotice(null)} className="text-amber-700 hover:text-amber-950 shrink-0" aria-label="بستن">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {/* Status Filters Bar */}
         <div className="bg-white rounded-3xl p-4 border border-[#e5dde8] shadow-xs space-y-3">
           <div className="flex items-center justify-between pb-2 border-b border-gray-100">
@@ -826,7 +839,7 @@ export const TransactionsScreen: React.FC = () => {
                           );
                         }
                         return ed.reason ? (
-                          <button type="button" onClick={() => window.alert(ed.reason)} className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-50" title={ed.reason}>
+                          <button type="button" onClick={() => setActionNotice(ed.reason!)} className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-50" title={ed.reason}>
                             <Lock className="w-4 h-4" />
                           </button>
                         ) : null;
@@ -903,21 +916,57 @@ export const TransactionsScreen: React.FC = () => {
                         }
                         return null;
                       })()}
-                      {status !== 'delete_pending' && (
-                        <button
-                          onClick={() => {
-                            const needsRequest = isApproved && !isSenior;
-                            const msg = needsRequest
-                              ? 'این سند تأیید شده است. درخواست حذف برای بررسی مدیر ارشد ارسال شود؟'
-                              : 'آیا از حذف این تراکنش مطمئن هستید؟';
-                            if (window.confirm(msg)) deleteTransaction(t.id);
-                          }}
-                          className="p-1.5 text-gray-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors"
-                          title={isApproved && !isSenior ? 'درخواست حذف' : 'حذف تراکنش'}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
+                      {status !== 'delete_pending' && (() => {
+                        const matchedBank = resolveLinkedReconciledBank(t);
+                        const effectivelyRec = Boolean(t.reconciled || matchedBank);
+                        const linkedBankId = Number(
+                          matchedBank?.id ||
+                          (effectivelyRec ? t.bank_transaction_id : 0) ||
+                          0
+                        );
+                        const lockBlockedForNonSenior = effectivelyRec && !isSenior;
+                        return (
+                          <button
+                            onClick={() => {
+                              if (lockBlockedForNonSenior) {
+                                setActionNotice('این سند با صورتحساب بانک تطبیق شده است؛ برای حذف ابتدا باید مدیر ارشد تطبیق بانکی را لغو کند.');
+                                return;
+                              }
+                              if (effectivelyRec && isSenior) {
+                                if (linkedBankId > 0) {
+                                  if (window.confirm('این سند با صورتحساب بانک تطبیق شده است. ابتدا تطبیق بانکی آن لغو و سپس سند حذف شود؟')) {
+                                    unlinkAndDeleteTransaction(t.id, linkedBankId);
+                                  }
+                                } else if (window.confirm('آیا از حذف این سند مطمئن هستید؟')) {
+                                  deleteTransaction(t.id);
+                                }
+                                return;
+                              }
+                              const needsRequest = isApproved && !isSenior;
+                              const msg = needsRequest
+                                ? 'این سند تأیید شده است. درخواست حذف برای بررسی مدیر ارشد ارسال شود؟'
+                                : 'آیا از حذف این تراکنش مطمئن هستید؟';
+                              if (window.confirm(msg)) deleteTransaction(t.id);
+                            }}
+                            className={`p-1.5 rounded-lg transition-colors ${
+                              lockBlockedForNonSenior
+                                ? 'text-gray-300 hover:bg-gray-100 cursor-not-allowed'
+                                : 'text-gray-400 hover:text-rose-600 hover:bg-rose-50'
+                            }`}
+                            title={
+                              lockBlockedForNonSenior
+                                ? 'با بانک تطبیق شده؛ برای حذف ابتدا تطبیق باید لغو شود'
+                                : effectivelyRec && isSenior
+                                ? 'لغو تطبیق بانکی و حذف سند'
+                                : isApproved && !isSenior
+                                ? 'درخواست حذف'
+                                : 'حذف تراکنش'
+                            }
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>

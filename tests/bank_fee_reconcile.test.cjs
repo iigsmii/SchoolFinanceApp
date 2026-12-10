@@ -497,4 +497,46 @@ assert.equal(String(run("findRow_('Bank',203).obj.matched")), 'true');
 assert.equal(String(run("findRow_('Transactions',63).obj.reconciled")), 'true');
 assert.equal(String(run("findRow_('Expenses',63).obj.reconciled")), 'true');
 
+// Regression tests: deletion behavior for matched, unmatched-after-bank_unmatch, orphaned reconciled, and duplicate expenses
+// 1) Genuinely live-matched Expense #63 MUST still fail expense_delete until bank_unmatch runs
+assert.throws(
+  () => run(`expenseDelete_({token: ${JSON.stringify(senior)}, id: 63})`),
+  /تطبیق شده/,
+  'Deleting a live bank-matched expense without unmatching first must throw',
+);
+const unmatch63 = post({ action: 'bank_unmatch', token: senior, id: 203 });
+assert.equal(unmatch63.success, true);
+const del63AfterUnmatch = post({ action: 'expense_delete', token: senior, id: 63 });
+assert.equal(del63AfterUnmatch.success, true, 'Deleting expense AFTER bank_unmatch must succeed');
+
+// 2) Expense with orphaned reconciled=TRUE and NO live matching Bank row must delete cleanly
+store.Expenses.appendRow(rowOf('Expenses', {
+  id: 764, date: '2026-12-08', school_id: '1', category: 'کارمزد بانک', amount: 15000,
+  description: 'کارمزد با وضعیت معیوب', tracking_code: 'ORPH-1', created_by: 1,
+  reconciled: 'TRUE', approved: true, payment_source: 'bank', category_id: '10', bank_transaction_id: 88888,
+}));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 764, date: '2026-12-08', school_id: '1', kind: 'expense', amount: 15000,
+  description: 'کارمزد با وضعیت معیوب', tracking_code: 'ORPH-1', created_by: 1,
+  reconciled: 'TRUE', approved: true, source_id: 764, payment_source: 'bank', bank_transaction_id: 88888,
+}));
+const delOrphan = post({ action: 'expense_delete', token: senior, id: 764 });
+assert.equal(delOrphan.success, true, 'Orphaned reconciled expense without live Bank match must delete cleanly');
+
+// 3) Duplicate expense sharing bank_transaction_id with a Bank row matched to ANOTHER expense deletes without unlinking the owner
+store.Expenses.appendRow(rowOf('Expenses', {
+  id: 765, date: '2026-12-07', school_id: '1', category: 'کارمزد بانک', amount: 12000,
+  description: 'تکراری با پرچم اضافه', tracking_code: 'کارمزد بانکی', created_by: 1,
+  reconciled: true, approved: true, payment_source: 'bank', category_id: '10', bank_transaction_id: dupBankId,
+}));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 765, date: '2026-12-07', school_id: '1', kind: 'expense', amount: 12000,
+  description: 'تکراری با پرچم اضافه', tracking_code: 'کارمزد بانکی', created_by: 1,
+  reconciled: true, approved: true, source_id: 765, payment_source: 'bank', bank_transaction_id: dupBankId,
+}));
+const delDup65 = post({ action: 'expense_delete', token: senior, id: 765 });
+assert.equal(delDup65.success, true, 'Deleting duplicate sharing another tx bank_transaction_id must succeed');
+assert.equal(String(run(`findRow_('Bank', ${dupBankId}).obj.matched`)).toLowerCase(), 'true', 'Primary matched Bank row must stay matched');
+
 console.log('bank_fee_reconcile.test.cjs: ALL ASSERTIONS PASSED');
+
