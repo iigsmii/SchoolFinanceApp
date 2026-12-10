@@ -1,7 +1,59 @@
 import { ClaimSettlement, Transaction } from '../types';
 
+export const normalizeSourceText = (val?: string): string =>
+  String(val ?? '')
+    .replace(/[يى]/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[\u200c\u200f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
 /** هزینه‌ای که مدیر از جیب خودش پرداخت کرده (چه تسویه‌نشده، چه تسویه‌شده) — پولش مستقیم از بانک مدرسه خارج نشده است. */
-export const isOwnPocketSource = (source?: string) => source === 'own' || source === 'own_settled';
+export const isOwnPocketSource = (source?: string): boolean => {
+  const n = normalizeSourceText(source);
+  if (!n) return false;
+  return (
+    n === 'own' ||
+    n === 'own_settled' ||
+    n === 'personal' ||
+    n.includes('از حساب خودم') ||
+    n.includes('حساب شخصی') ||
+    n.includes('از حساب مدیر') ||
+    n.includes('حساب مدیر')
+  );
+};
+
+/** هزینه شخصی مدیر که هنوز تسویه نشده است */
+export const isUnsettledOwnPocketSource = (source?: string): boolean => {
+  const n = normalizeSourceText(source);
+  if (!n) return false;
+  if (n === 'own_settled' || n.includes('تسویه شده')) return false;
+  return n === 'own' || n === 'personal' || n.includes('از حساب خودم') || n.includes('حساب شخصی');
+};
+
+const NON_BANK_EXACT = new Set([
+  'پول نقد',
+  'نقدی',
+  'نقد',
+  'تخفیف / بورسیه',
+  'تخفیف',
+  'بورسیه',
+  'cash',
+  'personal',
+  'own',
+  'own_settled',
+  'discount',
+]);
+
+/** روش‌ها/منابع پرداختی که از مسیر بانک انجام نمی‌شوند و نباید وارد صف تطبیق بانکی شوند */
+export const isNonBankPaymentSource = (source?: string): boolean => {
+  const n = normalizeSourceText(source);
+  if (!n) return false;
+  if (NON_BANK_EXACT.has(n)) return true;
+  return isOwnPocketSource(n);
+};
 
 /**
  * آیا این تراکنش روی موجودی حساب بانک اصلی اثر ندارد؟
@@ -32,7 +84,9 @@ export function splitSettlementBySchool(st: ClaimSettlement, transactions: Trans
   });
   const rest = (Number(st.amount) || 0) - known;
   if (perSchool.size === 0 && rest > 0 && st.school_id !== undefined && st.school_id !== '') {
-    perSchool.set(Number(st.school_id), rest);
+    const firstSchool = Number(String(st.school_id).split(',')[0].trim());
+    if (Number.isFinite(firstSchool) && firstSchool > 0) perSchool.set(firstSchool, rest);
   }
   return perSchool;
 }
+

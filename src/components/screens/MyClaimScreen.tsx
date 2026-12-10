@@ -7,6 +7,7 @@ import { postToAppsScript } from '../../services/googleSheets';
 import { useClaimSettlements } from '../../hooks/useClaimSettlements';
 import { ClaimSettlement } from '../../types';
 import { formatRial, jalaliFromGregorian, jalaliToIso, todayJalali, latinDigits } from '../../utils/jalali';
+import { isUnsettledOwnPocketSource } from '../../utils/claims';
 import { Wallet, CheckCircle, Clock, Users, ChevronDown, ChevronUp, X, Banknote, History } from 'lucide-react';
 
 // شناسه‌ی هزینه در سرور = شناسه‌ی تراکنش سمت برنامه منهای ۱۰۰٬۰۰۰
@@ -35,7 +36,7 @@ export const MyClaimScreen: React.FC = () => {
   const claimTxs = useMemo(
     () =>
       transactions.filter((t) => {
-        if (t.kind !== 'هزینه' || t.payment_source !== 'own') return false;
+        if (t.kind !== 'هزینه' || !isUnsettledOwnPocketSource(t.payment_source || t.payment_method)) return false;
         if (!isSenior && String(t.registered_by) !== String(currentUser?.id)) return false;
         return true;
       }),
@@ -215,10 +216,10 @@ export const MyClaimScreen: React.FC = () => {
         </div>
 
         <div className="bg-white rounded-3xl p-5 border border-[#e5dde8] shadow-xs text-xs text-gray-600 leading-relaxed">
-          💡 هر هزینه‌ای که هنگام ثبت با منبع «از حساب خودم» انتخاب شود و به تأیید مدیر ارشد برسد، در این فهرست به‌عنوان طلب مدیر نمایش داده می‌شود.
+          💡 هزینه‌های ثبت‌شده از حساب شخصی مدیر مستقیم در هزینه‌ها و طلب مدیر ثبت می‌شوند و وارد صف تطبیق بانکی نمی‌گردند.
           {isSenior
-            ? ' با زدن «تسویه حساب» پرداخت به مدیر را با شماره پیگیری ثبت کنید؛ هزینه‌های تسویه‌شده از فهرست طلب خارج می‌شوند.'
-            : ' پس از پرداخت توسط مدیر ارشد، هزینه‌ها از این فهرست خارج و در سابقه تسویه‌ها ثبت می‌شوند.'}
+            ? ' با زدن «تسویه حساب»، سند پرداخت بانکی به مدیر ایجاد می‌شود تا فقط همین تسویه با صورتحساب بانک تطبیق بخورد.'
+            : ' پس از پرداخت توسط مدیر ارشد، هزینه‌ها از این فهرست خارج و سند تسویه برای تطبیق با بانک ثبت می‌شود.'}
         </div>
 
         {/* Per-manager claims */}

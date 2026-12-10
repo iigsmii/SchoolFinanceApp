@@ -28,17 +28,21 @@ import {
   Unlink,
 } from 'lucide-react';
 import { Transaction, BankTransaction } from '../../types';
+import { isBankEligibleTransaction } from '../../utils/bankReconcile';
 import { AttachmentImg } from '../AttachmentImg';
 import { AttachmentViewer } from '../AttachmentViewer';
 
-const NON_BANK_SOURCES = new Set(['پول نقد', 'نقدی', 'تخفیف / بورسیه', 'cash', 'personal', 'own']);
-const isBankEligibleTx = (t: Transaction): boolean => {
-  if (!['شهریه', 'هزینه', 'دریافت متفرقه'].includes(String(t.kind || ''))) return false;
-  const st = t.review_status || 'approved';
-  if (st === 'rejected' || st === 'delete_pending') return false;
-  const pm = String(t.payment_method || '').trim().toLowerCase();
-  const ps = String(t.payment_source || '').trim().toLowerCase();
-  return !NON_BANK_SOURCES.has(pm) && !NON_BANK_SOURCES.has(ps);
+const formatPaymentMethodLabel = (method?: string, source?: string): string => {
+  const raw = String(method || source || '').trim();
+  const norm = raw.toLowerCase();
+  if (norm === 'bank') return 'حساب بانکی مدرسه';
+  if (norm === 'petty_cash') return 'کارت تن‌خواه';
+  if (norm === 'own') return 'حساب شخصی مدیر (طلب)';
+  if (norm === 'own_settled') return 'حساب شخصی مدیر (تسویه شده)';
+  if (norm === 'personal') return 'حساب شخصی';
+  if (norm === 'cash') return 'پول نقد';
+  if (raw === 'حساب مدرسه') return 'حساب بانکی مدرسه';
+  return raw;
 };
 
 export const TransactionsScreen: React.FC = () => {
@@ -138,6 +142,8 @@ export const TransactionsScreen: React.FC = () => {
   const isEffectivelyReconciled = (t: Transaction): boolean =>
     Boolean(t.reconciled || resolveLinkedReconciledBank(t));
 
+  const isBankEligibleTx = (t: Transaction): boolean => isBankEligibleTransaction(t, cheques);
+
   const counts = useMemo(() => {
     let pending = 0;
     let approved = 0;
@@ -151,13 +157,13 @@ export const TransactionsScreen: React.FC = () => {
       else if (st === 'approved') approved++;
       else if (st === 'rejected') rejected++;
       else if (st === 'delete_pending') deletePending++;
-      if (isBankEligibleTx(t)) {
+      if (isBankEligibleTransaction(t, cheques)) {
         if (isEffectivelyReconciled(t)) bankReconciled++;
         else bankPending++;
       }
     });
     return { pending, approved, rejected, deletePending, bankReconciled, bankPending, total: scopedTxs.length };
-  }, [scopedTxs, bankById, reconciledBankByTxId]);
+  }, [scopedTxs, cheques, bankById, reconciledBankByTxId]);
 
   const linkedAccounts = useMemo(() => {
     return Array.from(
@@ -623,6 +629,7 @@ export const TransactionsScreen: React.FC = () => {
             visibleTransactions.map((t) => {
               const isDebt = t.kind === 'شهریه_بدهی';
               const isExpense = t.kind === 'هزینه';
+              const isSettlement = t.kind === 'تسویه_مدیر';
               const isOtherReceipt = t.kind === 'دریافت متفرقه';
               const status = t.review_status || 'approved';
               const isApproved = status === 'approved';
@@ -655,6 +662,8 @@ export const TransactionsScreen: React.FC = () => {
                               ? 'bg-rose-100 text-rose-800'
                               : isExpense
                               ? 'bg-purple-100 text-purple-800'
+                              : isSettlement
+                              ? 'bg-indigo-100 text-indigo-800'
                               : isOtherReceipt
                               ? 'bg-blue-100 text-blue-800'
                               : 'bg-emerald-100 text-emerald-800'
@@ -664,6 +673,8 @@ export const TransactionsScreen: React.FC = () => {
                             ? 'بدهی شهریه'
                             : isExpense
                             ? 'هزینه جاری'
+                            : isSettlement
+                            ? 'تسویه طلب مدیر'
                             : isOtherReceipt
                             ? 'واریزی تن‌خواه'
                             : 'دریافت شهریه'}
@@ -714,7 +725,7 @@ export const TransactionsScreen: React.FC = () => {
                     <div className="text-xs text-gray-500 flex flex-wrap gap-x-4 gap-y-1 pt-0.5">
                       <span>تاریخ: {jalaliFromGregorian(t.date)}</span>
                       <span>مدرسه: {t.school_name || 'مدرسه'}</span>
-                      {t.payment_method && <span>روش پرداخت: {t.payment_method}</span>}
+                      {(t.payment_method || t.payment_source) && <span>روش پرداخت: {formatPaymentMethodLabel(t.payment_method, t.payment_source)}</span>}
                       {t.tracking_code && (
                         <span>
                           پیگیری: <span className="font-mono font-bold text-gray-700">{t.tracking_code}</span>
@@ -795,7 +806,7 @@ export const TransactionsScreen: React.FC = () => {
                   <div className="flex items-center justify-between w-full pt-2 border-t border-gray-100 flex-wrap gap-2">
                     <div
                       className={`text-base font-black font-mono ${
-                        isDebt || isExpense ? 'text-gray-900' : 'text-emerald-700'
+                        isDebt || isExpense || isSettlement ? 'text-gray-900' : 'text-emerald-700'
                       }`}
                     >
                       {formatRial(t.amount)} ریال

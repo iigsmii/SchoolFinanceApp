@@ -152,7 +152,7 @@ export const BankAccountsScreen: React.FC = () => {
       if (isOutsideMainBank(tx)) return;
 
       const isDeposit = tx.kind === 'شهریه' || tx.kind === 'دریافت متفرقه';
-      const isWithdrawal = tx.kind === 'هزینه';
+      const isWithdrawal = tx.kind === 'هزینه' || tx.kind === 'تسویه_مدیر';
 
       if (!isDeposit && !isWithdrawal) return;
 
@@ -163,21 +163,31 @@ export const BankAccountsScreen: React.FC = () => {
         date: tx.date,
         jalali_date: tx.jalali_date || jalaliFromGregorian(tx.date),
         direction: isDeposit ? 'deposit' : 'withdrawal',
-        title: tx.description || tx.comment || (isDeposit ? 'دریافت شهریه' : 'پرداخت هزینه'),
-        party_name: tx.student_name || tx.expense_category_name || 'طرف‌حساب',
+        title: tx.description || tx.comment || (isDeposit ? 'دریافت شهریه' : tx.kind === 'تسویه_مدیر' ? 'تسویه حساب با مدیر' : 'پرداخت هزینه'),
+        party_name: tx.student_name || tx.expense_category_name || (tx.kind === 'تسویه_مدیر' ? 'تسویه طلب مدیر' : 'طرف‌حساب'),
         tracking_code: tx.tracking_code || '',
         pos_terminal: tx.pos_terminal_number || matchedAccount?.pos_terminal_number,
         amount: isDeposit ? (tx.credit || tx.amount) : (tx.debit || tx.amount),
         school_id: tx.school_id,
         school_name: tx.school_name || 'مدرسه',
         bank_account_name: matchedAccount?.name || 'حساب بانکی',
-        source_kind: isDeposit ? 'واریز شهریه' : 'هزینه جاری',
+        source_kind: isDeposit ? 'واریز شهریه' : tx.kind === 'تسویه_مدیر' ? 'تسویه طلب مدیر' : 'هزینه جاری',
         matched_id: tx.bank_transaction_id,
       });
     });
 
-    // Source 1b: پرداخت تسویه‌ی طلب مدیران = برداشت واقعی از حساب بانک مدرسه
+    // Source 1b: پرداخت تسویه‌ی طلب مدیران (برای تسویه‌هایی که هنوز ردیف «تسویه_مدیر» آن‌ها تطبیق بانکی نخورده تا دوباره شمرده نشوند)
+    const reconciledSettlementTxs = transactions.filter((t) => t.kind === 'تسویه_مدیر' && t.reconciled);
     claimSettlements.forEach((st) => {
+      const alreadyInReconciledTxs = reconciledSettlementTxs.some(
+        (t) =>
+          (t.source_id !== undefined && String(t.source_id) === String(st.id)) ||
+          (String(t.tracking_code || '').trim() !== '' &&
+            String(t.tracking_code || '').trim() === String(st.tracking_code || '').trim() &&
+            Number(t.amount) === Number(st.amount) &&
+            String(t.date || '').slice(0, 10) === String(st.date || '').slice(0, 10))
+      );
+      if (alreadyInReconciledTxs) return;
       splitSettlementBySchool(st, transactions).forEach((amount, schoolId) => {
         if (amount <= 0) return;
         if (activeAccount && schoolId !== activeAccount.school_id) return;

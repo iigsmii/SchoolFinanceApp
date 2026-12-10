@@ -16,6 +16,7 @@ import {
   AnnouncementSmsLog,
 } from '../types';
 import { buildParsianCode } from '../utils/parsian';
+import { isBankFeeText } from '../utils/bankReconcile';
 import { jalaliFromGregorian, todayGregorian } from '../utils/jalali';
 import { parseSchoolIdList } from '../utils/staffHelpers';
 import * as XLSX from 'xlsx';
@@ -1243,7 +1244,10 @@ export const loadDataFromAppsScript = async (
     const scId = Number(e.school_id) || 1;
     // Sheet cells can contain numbers/booleans as well as text. Normalize before string checks.
     const desc = String(e.description ?? 'هزینه مدرسه');
-    const isFee = desc.includes('کارمزد') || desc.includes('پایا') || desc.includes('ساتنا');
+    const isFee =
+      String(e.category_id || '') === '10' ||
+      String(e.category || '').includes('کارمزد') ||
+      isBankFeeText(desc);
     const reviewStatus = reviewOf(e, isFee);
     const imgUrl = e.image_url || e.attachment_url || e.attachment || '';
 
@@ -1275,35 +1279,37 @@ export const loadDataFromAppsScript = async (
     });
   });
 
-  // Ledger-only documents (petty-cash deposits, cash / cheque vouchers) have no Tuition/Expenses row.
+  // Ledger-only documents (petty-cash deposits, cash / cheque vouchers, manager claim settlements) have no Tuition/Expenses row.
   rawLedger.forEach((l: any) => {
     const k = String(l.kind || '');
-    if (!['cash_receipt', 'cash_payment', 'cheque_receipt', 'cheque_payment'].includes(k)) return;
+    const isClaimSettlement = k === 'claim_settlement';
+    if (!isClaimSettlement && !['cash_receipt', 'cash_payment', 'cheque_receipt', 'cheque_payment'].includes(k)) return;
     const amountNum = num(l.amount);
     const dateStr = dateFromExcelSerial(l.date) || todayGregorian();
     const scId = Number(l.school_id) || 1;
-    const incoming = k.endsWith('receipt');
+    const incoming = !isClaimSettlement && k.endsWith('receipt');
     const petty = !!l.petty_cash_card;
     transactions.push({
       id: 200000000 + Number(l.id),
       date: dateStr,
       jalali_date: dateStr ? jalaliFromGregorian(dateStr) : '',
-      description: l.description || '',
-      kind: incoming ? 'دریافت متفرقه' : 'هزینه',
+      description: l.description || (isClaimSettlement ? 'تسویه حساب با مدیر' : ''),
+      kind: isClaimSettlement ? 'تسویه_مدیر' : incoming ? 'دریافت متفرقه' : 'هزینه',
       amount: amountNum,
       debit: incoming ? 0 : amountNum,
       credit: incoming ? amountNum : 0,
       school_id: scId,
       school_name: schoolMap.get(scId),
       tracking_code: l.tracking_code || '',
-      payment_method: petty ? 'کارت تن‌خواه' : String(l.payment_source || ''),
-      payment_source: petty ? 'petty_cash' : undefined,
+      payment_method: isClaimSettlement ? 'حواله بانکی (تسویه مدیر)' : petty ? 'کارت تن‌خواه' : String(l.payment_source || ''),
+      payment_source: isClaimSettlement ? 'bank' : petty ? 'petty_cash' : (String(l.payment_source || '') || undefined),
       petty_cash_card: l.petty_cash_card || undefined,
       linked_account_name: l.linked_account_name || undefined,
+      source_id: l.source_id !== '' && l.source_id !== undefined ? Number(l.source_id) : undefined,
       bank_transaction_id: l.bank_transaction_id !== '' && l.bank_transaction_id !== undefined ? Number(l.bank_transaction_id) : undefined,
       registered_by: l.created_by,
       reconciled: truthy(l.reconciled),
-      review_status: reviewOf(l, false),
+      review_status: isClaimSettlement ? 'approved' : reviewOf(l, false),
       rejection_reason: l.rejection_reason || undefined,
     });
   });

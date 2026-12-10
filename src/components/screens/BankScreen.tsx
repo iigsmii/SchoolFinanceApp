@@ -45,6 +45,8 @@ import {
   buildAccountReport,
   buildTerminalRegistry,
   classifyStream,
+  isBankEligibleTransaction,
+  isOutgoingKind,
   MAX_BANK_FEE_AMOUNT,
   normalizeCard,
   normalizeTerminal,
@@ -55,7 +57,6 @@ import {
 } from '../../utils/bankReconcile';
 import { parseBankExcel, sameAccountNumber, type BankExcelKind } from '../../utils/bankExcel';
 import { BankTodoPanel } from '../bank/BankTodoPanel';
-import { isUncollectedChequeTx } from '../../utils/cheques';
 import { setNavHint } from '../../utils/alerts';
 
 // POS terminals must be explicitly registered by the senior manager.
@@ -359,8 +360,8 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         const pool = reconciledByAmount.get(Number(row.amount || 0)) || [];
         const candidates = pool.filter((t) => {
           if (owner.schoolId && Number(t.school_id) !== owner.schoolId) return false;
-          if (row.direction === 'withdrawal' && t.kind !== 'هزینه') return false;
-          if ((row.direction === 'deposit' || row.direction === 'pos_sale') && t.kind === 'هزینه') return false;
+          if (row.direction === 'withdrawal' && !isOutgoingKind(t.kind)) return false;
+          if ((row.direction === 'deposit' || row.direction === 'pos_sale') && isOutgoingKind(t.kind)) return false;
           return bankMatchesTxCode(row, t.tracking_code);
         });
         if (candidates.length === 1) matchedTx = candidates[0];
@@ -1030,8 +1031,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     return transactions
       .filter((t) => {
         if (t.reconciled) return false;
-        // چک تا وقتی مدیر ارشد «وصول» را تأیید نکرده با بانک تطبیق داده نمی‌شود.
-        if (isUncollectedChequeTx(t, cheques)) return false;
+        if (!isBankEligibleTransaction(t, cheques)) return false;
         if (resolveSchoolId && t.school_id !== resolveSchoolId) return false;
         return Number(t.amount) === Number(resolveRow.amount);
       })
@@ -1049,7 +1049,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     if (!resolveRow || !resolveSchoolId) return [];
     return transactions.filter((t) => {
       if (t.reconciled || Number(t.school_id) === Number(resolveSchoolId)) return false;
-      if (isUncollectedChequeTx(t, cheques)) return false;
+      if (!isBankEligibleTransaction(t, cheques)) return false;
       return Number(t.amount) === Number(resolveRow.amount);
     }).slice(0, 10);
   }, [transactions, cheques, resolveRow, resolveSchoolId]);

@@ -56,7 +56,7 @@ export interface Transaction {
   student_id?: number;
   student_name?: string;
   student_grade?: string;
-  kind: 'شهریه' | 'شهریه_بدهی' | 'هزینه' | 'دریافت متفرقه' | 'تخفیف_شهریه';
+  kind: 'شهریه' | 'شهریه_بدهی' | 'هزینه' | 'دریافت متفرقه' | 'تخفیف_شهریه' | 'تسویه_مدیر';
   amount: number;
   debit: number;
   credit: number;
@@ -442,4 +442,7 @@ export interface ClaimSettlement {
   tracking_code?: string;
   expense_ids: string[]; // شناسه‌ی هزینه‌ها در سرور
   note?: string;
+  transaction_id?: number;
+  bank_transaction_id?: number;
+  reconciled?: boolean;
 }

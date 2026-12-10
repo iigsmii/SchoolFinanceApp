@@ -1,4 +1,5 @@
 import type { BankAccount, BankTransaction, Cheque, School, Transaction } from '../types';
+import { isNonBankPaymentSource } from './claims';
 import { isUncollectedChequeTx } from './cheques';
 import { jalaliToIso } from './jalali';
 
@@ -122,13 +123,15 @@ export const normalizeBankText = (val: unknown): string =>
     .trim()
     .toLowerCase();
 
+const FEE_PREFIX_RE = /^(?:برداشت\s*(?:بابت\s*)?)?(?:کارمزد|ابونمان|آبونمان|ابونمه|آبونمه|هزینه\s*(?:پیامک|خدمات\s*بانکی)|commission\b|bank\s*fee\b|service\s*charge\b)/;
+
 const isTransferOrAchNormalized = (norm: string): boolean => {
   if (!norm) return false;
   const mentionsAch = /(?:^|[^a-z])(?:ach|ahc|swift)(?:[a-z0-9]*)(?:$|[^a-z])/i.test(norm);
   const hasCompoundFee = /و\s*کارمزد/.test(norm);
-  const startsWithFee = /^(?:کارمزد|ابونمان|آبونمان|ابونمه|آبونمه|هزینه\s*(?:پیامک|خدمات\s*بانکی)|commission\b|bank\s*fee\b|service\s*charge\b)/.test(norm);
+  const startsWithFee = FEE_PREFIX_RE.test(norm);
   if (hasCompoundFee) return true;
-  if (mentionsAch && !/^کارمزد(?:\s|$)/.test(norm)) return true;
+  if (mentionsAch && !startsWithFee) return true;
   if (startsWithFee) return false;
   return /^(?:حواله|انتقال|واریز|برداشت|پایا|ساتنا|پل|شبا|خرید|پرداخت\s*قبض|چک|اقساط|تسهیلات)/i.test(norm) ||
     /(?:انتقال\s*وجه|کارت\s*به\s*کارت|واریز\s*از|برداشت\s*از|\bwire\s*transfer\b|\btransfer\b)/i.test(norm);
@@ -137,8 +140,7 @@ const isTransferOrAchNormalized = (norm: string): boolean => {
 export const isBankFeeText = (description: unknown, assignedPurpose?: unknown): boolean => {
   const descNorm = normalizeBankText(description);
   if (isTransferOrAchNormalized(descNorm)) return false;
-  const startsWithFee = /^(?:کارمزد|ابونمان|آبونمان|ابونمه|آبونمه|هزینه\s*(?:پیامک|خدمات\s*بانکی)|commission\b|bank\s*fee\b|service\s*charge\b)/.test(descNorm);
-  if (startsWithFee) return true;
+  if (FEE_PREFIX_RE.test(descNorm)) return true;
   if (/(?:کارمزد|ابونمان|آبونمان|ابونمه|آبونمه|پیامک|sms\s*fee|service\s*charge|commission|\bfee\b)/i.test(descNorm)) return true;
   const purposeNorm = normalizeBankText(assignedPurpose);
   return purposeNorm.includes('کارمزد');
@@ -150,10 +152,11 @@ export const isBankFeeRow = (
   const amount = Number(row.amount || 0);
   if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_BANK_FEE_AMOUNT) return false;
   if (row.direction === 'deposit' || row.direction === 'pos_sale') return false;
-  if (normalizeTerminal(row.terminal_number)) return false;
+  const explicitFeeText = isBankFeeText(row.description, row.assigned_purpose);
+  if (normalizeTerminal(row.terminal_number) && (row.direction !== 'withdrawal' || !explicitFeeText)) return false;
   const descNorm = normalizeBankText(row.description);
   if (isTransferOrAchNormalized(descNorm)) return false;
-  if (isBankFeeText(row.description, row.assigned_purpose)) return true;
+  if (explicitFeeText) return true;
   const feeAmt = Number(row.fee_amount || 0);
   return Number.isFinite(feeAmt) && feeAmt > 0 && feeAmt <= MAX_BANK_FEE_AMOUNT;
 };
@@ -168,8 +171,9 @@ export const isFeeExpenseTx = (
 };
 
 export function classifyStream(row: BankTransaction, registry: TerminalRegistry, cards: PettyCardRule[], account: BankAccount | null): BankStream {
-  if (row.direction === 'pos_sale' || normalizeTerminal(row.terminal_number)) return 'pos';
+  if (row.direction === 'pos_sale') return 'pos';
   if (isBankFeeRow(row)) return 'fees';
+  if (normalizeTerminal(row.terminal_number)) return 'pos';
   if (findPettyCard(row, cards, account)) return 'petty';
   return 'other';
 }
@@ -228,7 +232,32 @@ export interface AutoMatch {
 /** Date window for a code match: the manager may record the payment a few days off the bank date. */
 export const CODE_MATCH_DAYS = 5;
 export const WIDE_CODE_MATCH_DAYS = 45;
-const MATCHABLE_KINDS = new Set(['شهریه', 'هزینه', 'دریافت متفرقه']);
+export const MATCHABLE_KINDS = new Set(['شهریه', 'هزینه', 'دریافت متفرقه', 'تسویه_مدیر']);
+export const isOutgoingKind = (kind?: string): boolean => kind === 'هزینه' || kind === 'تسویه_مدیر';
+
+export const txSchoolIds = (t: Pick<Transaction, 'kind' | 'school_id' | 'linked_account_name'>): number[] => {
+  const ids = new Set<number>();
+  if (Number(t.school_id) > 0) ids.add(Number(t.school_id));
+  if (t.kind === 'تسویه_مدیر' && /^\s*\d+(\s*,\s*\d+)*\s*$/.test(String(t.linked_account_name || ''))) {
+    String(t.linked_account_name || '')
+      .split(',')
+      .map((x) => Number(x.trim()))
+      .filter((n) => Number.isFinite(n) && n > 0)
+      .forEach((n) => ids.add(n));
+  }
+  return Array.from(ids);
+};
+
+export const isBankEligibleTransaction = (
+  t: Pick<Transaction, 'kind' | 'review_status' | 'payment_source' | 'payment_method' | 'tracking_code'>,
+  cheques: Cheque[] = [],
+): boolean => {
+  if (!MATCHABLE_KINDS.has(String(t.kind || ''))) return false;
+  if (t.review_status === 'rejected' || t.review_status === 'delete_pending') return false;
+  if (isNonBankPaymentSource(t.payment_source) || isNonBankPaymentSource(t.payment_method)) return false;
+  if (cheques.length && isUncollectedChequeTx(t as Transaction, cheques)) return false;
+  return true;
+};
 
 const normalizeIsoDay = (v: unknown): string => {
   const s = toLatinDigits(v).trim().replace(/\s+\d{1,2}:\d{1,2}.*$/, '').trim();
@@ -349,16 +378,15 @@ export function autoMatchBankRows(
 
   const eligible = transactions.filter((t) =>
     !t.reconciled &&
-    MATCHABLE_KINDS.has(t.kind) &&
-    t.review_status !== 'rejected' &&
-    t.review_status !== 'delete_pending' &&
     Number(t.amount) > 0 &&
-    !isUncollectedChequeTx(t, cheques));
+    isBankEligibleTransaction(t, cheques));
 
   const compatible = (b: BankTransaction, t: Transaction) => {
     if (!b.direction || b.direction === 'unknown') return true;
-    return b.direction === 'withdrawal' ? t.kind === 'هزینه' : t.kind !== 'هزینه';
+    return b.direction === 'withdrawal' ? isOutgoingKind(t.kind) : !isOutgoingKind(t.kind);
   };
+  const txMatchesAllowedSchools = (t: Transaction, allowed: number[]) =>
+    !allowed.length || txSchoolIds(t).some((sid) => allowed.includes(sid));
 
   const out: AutoMatch[] = [];
   const reconciledTxIds = new Set<number>(transactions.filter((t) => t.reconciled).map((t) => Number(t.id)));
@@ -383,7 +411,7 @@ export function autoMatchBankRows(
       const linkedToBank = Number(t.bank_transaction_id || 0) === Number(b.id) || Number(b.matched_transaction_id || 0) === Number(t.id);
       if (!linkedToBank) return false;
       if (feeRow && isFeeExpenseTx(t)) return true;
-      return !owner.candidateSchoolIds.length || owner.candidateSchoolIds.includes(Number(t.school_id));
+      return txMatchesAllowedSchools(t, owner.candidateSchoolIds);
     });
     if (explicitHit) {
       take(
@@ -407,7 +435,7 @@ export function autoMatchBankRows(
       !used.has(t.id) &&
       Number(t.amount) === Number(b.amount) &&
       compatible(b, t) &&
-      (!owner.candidateSchoolIds.length || owner.candidateSchoolIds.includes(Number(t.school_id))) &&
+      txMatchesAllowedSchools(t, owner.candidateSchoolIds) &&
       safeDayDiff(b.date, t.date) <= CODE_MATCH_DAYS &&
       bankMatchesTxCode(b, t.tracking_code));
     if (hits.length === 1) { take(b, hits[0], 'reference', bankSchool); done.add(b.id); }
@@ -422,7 +450,7 @@ export function autoMatchBankRows(
     const bankSchool = owner.schoolId;
     const hits = eligible.filter((t) => {
       if (used.has(t.id) || Number(t.amount) !== Number(b.amount) || !compatible(b, t)) return false;
-      if (owner.candidateSchoolIds.length && !owner.candidateSchoolIds.includes(Number(t.school_id))) return false;
+      if (!txMatchesAllowedSchools(t, owner.candidateSchoolIds)) return false;
       if (safeDayDiff(b.date, t.date) > WIDE_CODE_MATCH_DAYS) return false;
       const txCodes = extractBankCodes(t.tracking_code).filter((c) => c.length >= 4);
       return txCodes.length > 0 && codes.some((bc) => txCodes.some((tc) => sameBankCode(bc, tc)));
@@ -454,7 +482,7 @@ export function autoMatchBankRows(
     const schoolIds = terminal ? ownerOfRow(b, ctx.registry, ctx.cards, ctx.account).candidateSchoolIds : [];
     if (!schoolIds.length) return;
     const hits = eligible.filter((t) => {
-      if (used.has(t.id) || t.kind === 'هزینه' || !schoolIds.includes(Number(t.school_id))) return false;
+      if (used.has(t.id) || isOutgoingKind(t.kind) || !txMatchesAllowedSchools(t, schoolIds)) return false;
       if (Number(t.amount) !== Number(b.amount)) return false;
       const viaPos = normalizeTerminal(t.pos_terminal_number) === terminal || /کارت\s*خوان|پوز|pos/i.test(String(t.payment_method || t.payment_source || ''));
       return viaPos && safeDayDiff(b.date, t.date) <= 3;
@@ -463,39 +491,46 @@ export function autoMatchBankRows(
   });
 
   // Tier 4 — Standalone bank fee (<= 500,000 Rials): match existing fee expenses even without tracking codes,
-  // or pair identical same-day fees within a single compatible school 1-to-1.
-  open.forEach((b) => {
-    if (done.has(b.id) || !isBankFeeRow(b)) return;
-    const owner = ownerOfRow(b, ctx.registry, ctx.cards, ctx.account);
-    const knownSchoolId = owner.schoolId || Number(b.school_id || 0) || Number(ctx.account?.school_id || 0);
-
+  // first within ±5 days and then cleanly falling back to ±45 days when unambiguous.
+  const pickFeeCandidate = (b: BankTransaction, knownSchoolId: number, candidateSchoolIds: number[], maxDays: number): Transaction | null => {
     const candidates = eligible
       .filter((t) => {
         if (used.has(t.id) || !isFeeExpenseTx(t)) return false;
         if (Number(t.amount) !== Number(b.amount)) return false;
         if (knownSchoolId && Number(t.school_id) !== knownSchoolId) return false;
-        if (!knownSchoolId && owner.candidateSchoolIds.length && !owner.candidateSchoolIds.includes(Number(t.school_id))) return false;
-        return safeDayDiff(b.date, t.date) <= CODE_MATCH_DAYS;
+        if (!knownSchoolId && candidateSchoolIds.length && !candidateSchoolIds.includes(Number(t.school_id))) return false;
+        return safeDayDiff(b.date, t.date) <= maxDays;
       })
       .sort((a, c) => safeDayDiff(b.date, a.date) - safeDayDiff(b.date, c.date) || Number(a.id) - Number(c.id));
 
-    if (!candidates.length) return;
+    if (!candidates.length) return null;
     const minDiff = safeDayDiff(b.date, candidates[0].date);
     const nearest = candidates.filter((t) => safeDayDiff(b.date, t.date) === minDiff);
     const distinctSchools = new Set(nearest.map((t) => Number(t.school_id)));
     if (nearest.length === 1 || distinctSchools.size === 1) {
-      take(b, nearest[0], 'bank_fee', knownSchoolId || Number(nearest[0].school_id) || 0);
-      done.add(b.id);
-      return;
+      return nearest[0];
     }
     const rowDescNorm = normalizeBankText(b.description);
     if (rowDescNorm.length >= 5) {
       const descHits = nearest.filter((t) => normalizeBankText(t.description).includes(rowDescNorm));
       const descSchools = new Set(descHits.map((t) => Number(t.school_id)));
       if (descHits.length === 1 || (descHits.length > 1 && descSchools.size === 1)) {
-        take(b, descHits[0], 'bank_fee', knownSchoolId || Number(descHits[0].school_id) || 0);
-        done.add(b.id);
+        return descHits[0];
       }
+    }
+    return null;
+  };
+
+  open.forEach((b) => {
+    if (done.has(b.id) || !isBankFeeRow(b)) return;
+    const owner = ownerOfRow(b, ctx.registry, ctx.cards, ctx.account);
+    const knownSchoolId = owner.schoolId || Number(b.school_id || 0) || Number(ctx.account?.school_id || 0);
+    const hit =
+      pickFeeCandidate(b, knownSchoolId, owner.candidateSchoolIds, CODE_MATCH_DAYS) ||
+      pickFeeCandidate(b, knownSchoolId, owner.candidateSchoolIds, WIDE_CODE_MATCH_DAYS);
+    if (hit) {
+      take(b, hit, 'bank_fee', knownSchoolId || Number(hit.school_id) || 0);
+      done.add(b.id);
     }
   });
 

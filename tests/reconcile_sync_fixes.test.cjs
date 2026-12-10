@@ -151,6 +151,49 @@ try {
     [[201, 21], [202, 22]],
   );
 
+  // Personal-pocket / non-bank expenses MUST be excluded from bank reconciliation; manager settlements (تسویه_مدیر) MUST match
+  const { isBankEligibleTransaction, txSchoolIds } = require(path.join(outDir, 'utils/bankReconcile.js'));
+  for (const src of ['own', 'own_settled', 'personal', 'حساب شخصی', 'از حساب خودم', 'از حساب مدیر', 'نقدی', 'پول نقد', 'تخفیف / بورسیه']) {
+    assert.equal(
+      isBankEligibleTransaction(tx(900, { kind: 'هزینه', payment_source: src }), []),
+      false,
+      `Source "${src}" must NOT be bank-eligible`,
+    );
+  }
+  const settlementTx = tx(901, {
+    kind: 'تسویه_مدیر',
+    school_id: 1,
+    linked_account_name: '1,2',
+    payment_source: 'bank',
+    tracking_code: 'SET-7788',
+    amount: 9500000,
+    date: '2026-12-05',
+  });
+  assert.equal(isBankEligibleTransaction(settlementTx, []), true);
+  assert.deepEqual(txSchoolIds(settlementTx), [1, 2]);
+  const personalBlockedTx = tx(902, {
+    kind: 'هزینه',
+    school_id: 2,
+    payment_source: 'own',
+    tracking_code: 'OWN-5566',
+    amount: 1200000,
+    date: '2026-12-05',
+  });
+  const claimMatches = autoMatchBankRows(
+    [
+      bank(210, { date: '2026-12-05', school_id: 2, direction: 'withdrawal', tracking_code: 'OWN-5566', amount: 1200000 }),
+      bank(211, { date: '2026-12-05', school_id: 2, direction: 'withdrawal', tracking_code: 'SET-7788', amount: 9500000 }),
+    ],
+    [personalBlockedTx, settlementTx],
+    [],
+    { registry, cards: [], account: null },
+  );
+  assert.deepEqual(
+    claimMatches.map((m) => [m.bankId, m.txId]),
+    [[211, 901]],
+    'Personal-pocket expenses must be ignored while multi-school manager settlements match',
+  );
+
   // Client Excel parsing: generic Excel with reference & voucher & .0 suffixes
   const makeXlsxBuffer = (aoa) => {
     const wb = XLSX.utils.book_new();
@@ -423,5 +466,107 @@ assert.equal(String(b6After.matched), 'true', 'Student composite card-to-card mu
 assert.equal(String(tx6After.reconciled), 'true');
 assert.equal(String(b7After.matched), 'true', 'Student POS payment must reconcile via Tier 3 registered terminal');
 assert.equal(String(tx7After.reconciled), 'true');
+
+// Regression tests:
+// 1) Personal-pocket expenses ('own', 'own_settled', 'حساب شخصی') MUST NOT reconcile with bank rows & dirty flags are stripped
+// 2) Manager settlement (claimSettle_ + pre-existing ClaimSettlements backfill) enters bank reconciliation as 'claim_settlement'
+store.Expenses.appendRow(rowOf('Expenses', {
+  id: 801, date: '2026-12-05', school_id: '2', category: 'لوازم مصرفی', amount: 1200000,
+  description: 'خرید با پول شخصی مدیر', tracking_code: 'OWN-7711', created_by: 2,
+  reconciled: true, approved: true, payment_source: 'own', bank_transaction_id: '',
+}));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 801, date: '2026-12-05', school_id: '2', kind: 'expense', amount: 1200000,
+  description: 'خرید با پول شخصی مدیر', tracking_code: 'OWN-7711', created_by: 2,
+  reconciled: true, approved: true, source_id: 801, payment_source: 'own', bank_transaction_id: '',
+}));
+store.Bank.appendRow(rowOf('Bank', {
+  id: 8, date: '2026-12-05', school_id: '2', amount: 1200000,
+  description: 'برداشت پایا', tracking_code: 'OWN-7711',
+  bank_account: '6037', created_at: '2026-12-05 10:00:00', matched_transaction_id: '', matched: false, approved: true,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: 8, direction: 'withdrawal' }));
+
+// Manager settles Expense 801 (+ an additional expense 802 in school 1) via claimSettle_ -> creates claim_settlement ledger row
+store.Expenses.appendRow(rowOf('Expenses', {
+  id: 802, date: '2026-12-05', school_id: '1', category: 'پذیرایی', amount: 800000,
+  description: 'خرید شخصی مدرسه ۱', tracking_code: 'OWN-7712', created_by: 2,
+  reconciled: false, approved: true, payment_source: 'own', bank_transaction_id: '',
+}));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 802, date: '2026-12-05', school_id: '1', kind: 'expense', amount: 800000,
+  description: 'خرید شخصی مدرسه ۱', tracking_code: 'OWN-7712', created_by: 2,
+  reconciled: false, approved: true, source_id: 802, payment_source: 'own', bank_transaction_id: '',
+}));
+const settleRes = post({
+  action: 'claim_settle',
+  token: senior,
+  manager_id: 2,
+  manager_name: 'Manager',
+  amount: 2000000,
+  date: '2026-12-06',
+  tracking_code: 'SET-889900',
+  expense_ids: [801, 802],
+  description: 'تسویه حساب مدیر',
+});
+assert.equal(settleRes.success, true);
+assert.ok(Number(settleRes.transaction_id) > 0, 'claimSettle_ must create and return ledger transaction_id');
+const claimTxCreated = run(`findRow_('Transactions', ${Number(settleRes.transaction_id)}).obj`);
+assert.equal(claimTxCreated.kind, 'claim_settlement');
+assert.equal(claimTxCreated.payment_source, 'bank');
+assert.equal(String(claimTxCreated.linked_account_name), '1,2');
+assert.equal(String(claimTxCreated.reconciled), 'false');
+
+// Bank withdrawal for the settlement (tagged school_id='2', matching multi-school '1,2')
+store.Bank.appendRow(rowOf('Bank', {
+  id: 9, date: '2026-12-06', school_id: '2', amount: 2000000,
+  description: 'انتقال پایا تسویه مدیر', tracking_code: 'SET-889900',
+  bank_account: '6037', created_at: '2026-12-06 10:00:00', matched_transaction_id: '', matched: false, approved: true,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: 9, direction: 'withdrawal' }));
+
+// Historical ClaimSettlement row without ledger row -> backfilled by bank_reconcile & available for manual bank_match
+store.ClaimSettlements.appendRow(rowOf('ClaimSettlements', {
+  id: 99, date: '2026-12-07', school_id: '1', manager_id: 2, manager_name: 'Manager',
+  amount: 3500000, tracking_code: 'SET-HIST', expense_ids: '[]', settled_by: 1,
+  settled_at: '2026-12-07 09:00:00', description: 'تسویه قدیمی',
+}));
+store.Bank.appendRow(rowOf('Bank', {
+  id: 10, date: '2026-12-07', school_id: '1', amount: 3500000,
+  description: 'حواله تسویه', tracking_code: 'BANK-ONLY-CODE',
+  bank_account: '6037', created_at: '2026-12-07 10:00:00', matched_transaction_id: '', matched: false, approved: true,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: 10, direction: 'withdrawal' }));
+
+const recClaimRes = post({ action: 'bank_reconcile', token: senior });
+assert.equal(recClaimRes.success, true);
+
+// Expense 801 / 802 (own_settled) must NEVER match Bank #8 and dirty reconciled flag is cleared
+assert.equal(String(run("findRow_('Bank',8).obj.matched")), 'false', 'Bank row must NOT match personal-pocket expense');
+assert.equal(String(run("findRow_('Transactions',801).obj.reconciled")), 'false', 'Dirty reconciled flag on own expense must be cleared');
+assert.equal(String(run("findRow_('Expenses',801).obj.reconciled")), 'false');
+
+// Settlement #settleRes.transaction_id MUST reconcile with Bank #9 across multi-school '1,2'
+assert.equal(String(run("findRow_('Bank',9).obj.matched")), 'true', 'Manager settlement must reconcile with Bank withdrawal');
+assert.equal(String(run(`findRow_('Transactions', ${Number(settleRes.transaction_id)}).obj.reconciled`)), 'true');
+
+// Historical settlement #99 must have backfilled claim_settlement ledger row & support manual bank_match + bank_unmatch
+const histTx = run("rows_('Transactions')").find((r) => String(r.obj.kind) === 'claim_settlement' && String(r.obj.source_id) === '99');
+assert.ok(histTx, 'ensureClaimSettlementLedgerRows_ must backfill historical ClaimSettlements row');
+const matchHist = post({
+  action: 'bank_match',
+  token: senior,
+  id: 10,
+  transaction_id: histTx.obj.id,
+  source_type: 'ledger',
+});
+assert.equal(matchHist.success, true, 'Manual bank_match on ledger claim_settlement must succeed');
+assert.equal(String(run("findRow_('Bank',10).obj.matched")), 'true');
+assert.equal(String(run(`findRow_('Transactions', ${histTx.obj.id}).obj.reconciled`)), 'true');
+
+const unmatchHist = post({ action: 'bank_unmatch', token: senior, id: 10 });
+assert.equal(unmatchHist.success, true);
+assert.equal(String(run("findRow_('Bank',10).obj.matched")), 'false');
+assert.equal(String(run(`findRow_('Transactions', ${histTx.obj.id}).obj.reconciled`)), 'false');
 
 console.log('reconcile_sync_fixes.test.cjs: ALL ASSERTIONS PASSED');

@@ -499,8 +499,8 @@ export const ExpensesScreen: React.FC = () => {
     if (bankFeeCat) setFormCategoryId(bankFeeCat.id);
     setFormAmount('7,200');
     setFormJalaliDate(todayJalali());
-    setFormTracking('FEE-' + Math.floor(100000 + Math.random() * 900000));
-    setFormSource('petty_cash');
+    setFormTracking('کارمزد بانکی');
+    setFormSource('bank');
     setSelectedPettyCard('');
     setFormComment('کارمزد انتقال وجه بانکی (پایا)');
     setFormAttachment('bank_fee_auto_receipt');
@@ -1186,8 +1186,8 @@ export const ExpensesScreen: React.FC = () => {
                     className="w-full px-4 py-3 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-sm font-bold text-[#302735] focus:outline-hidden"
                   >
                     <option value="petty_cash">کارت تن‌خواه</option>
-                    <option value="own">از حساب خودم</option>
-                    {formSource === 'bank' && <option value="bank">حساب بانکی مدرسه (قدیمی)</option>}
+                    <option value="own">از حساب خودم (شخصی)</option>
+                    <option value="bank">حساب بانکی مدرسه (کارمزد / برداشت مستقیم)</option>
                   </select>
 
                   {formSource === 'petty_cash' &&
@@ -1218,7 +1218,7 @@ export const ExpensesScreen: React.FC = () => {
                     ))}
                   {formSource === 'own' && (
                     <div className="mt-1.5 p-2 bg-rose-50 rounded-lg border border-rose-200 text-[11px] font-bold text-rose-800">
-                      این مبلغ به‌عنوان طلب مدیر از مدرسه ثبت می‌شود تا مدیر ارشد تسویه کند.
+                      این مبلغ مستقیم در هزینه‌ها و طلب مدیر ثبت می‌شود و وارد صف تطبیق بانکی نمی‌شود؛ تنها سند تسویه حساب با بانک تطبیق می‌خورد.
                     </div>
                   )}
                 </div>

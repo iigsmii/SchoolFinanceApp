@@ -178,6 +178,26 @@ try {
     recovered.map((m) => [m.bankId, m.txId, m.tier]),
     [[22, 100501, 'bank_fee']],
   );
+
+  // Withdrawal explicit fee rows with "برداشت کارمزد..." or terminal_number (SHAPARAK) MUST be classified as fees
+  const feeWithdrawalPrefix = { id: 23, date: '2026-12-06', school_id: 0, amount: 7200, description: 'برداشت کارمزد حواله پایا', tracking_code: '', bank_account: '010001', direction: 'withdrawal', reconciled: false };
+  const feeShaparakWithTerm = { id: 24, date: '2026-12-06', school_id: 0, amount: 30000, description: 'کارمزد وارده پایا-شاپرک · (SHAPARAK)', tracking_code: '', bank_account: '010001', direction: 'withdrawal', terminal_number: '123456', reconciled: false };
+  assert.equal(isBankFeeRow(feeWithdrawalPrefix), true);
+  assert.equal(classifyStream(feeWithdrawalPrefix, registry, [], accSchool1), 'fees');
+  assert.equal(isBankFeeRow(feeShaparakWithTerm), true);
+  assert.equal(classifyStream(feeShaparakWithTerm, registry, [], accSchool1), 'fees');
+
+  // Tier 4 wide window (6..45 days) matches unambiguous bank fee when recorded late
+  const lateFeeMatches = autoMatchBankRows(
+    [{ id: 25, date: '2026-12-20', school_id: 0, amount: 45000, description: 'آبونمان خدمات پیامک', tracking_code: '', bank_account: '010001', direction: 'withdrawal', reconciled: false }],
+    [tx(100502, { date: '2026-11-18', school_id: 1, amount: 45000, description: 'آبونمان پیامک ماهانه', tracking_code: 'کارمزد بانکی' })],
+    [],
+    { registry, cards: [], account: accSchool1 },
+  );
+  assert.deepEqual(
+    lateFeeMatches.map((m) => [m.bankId, m.txId, m.tier]),
+    [[25, 100502, 'bank_fee']],
+  );
 } finally {
   fs.rmSync(outDir, { recursive: true, force: true });
 }
@@ -431,5 +451,50 @@ const unmatchMissing = post({ action: 'bank_unmatch', token: senior, id: 9999 })
 assert.equal(unmatchMissing.success, true);
 assert.equal(String(run("findRow_('Transactions',62).obj.bank_transaction_id || ''")), '');
 assert.equal(String(run("findRow_('Expenses',62).obj.bank_transaction_id || ''")), '');
+
+// Regression test: GAS auto-registers withdrawal SHAPARAK fee (with terminal_number) + "برداشت کارمزد..."
+// AND matches category-10 Expenses (whose description omits "کارمزد") across shared account legacy school_id & <=45d gap
+store.BankAccounts.appendRow(rowOf('BankAccounts', { id: 2, name: 'حساب مشترک', bank_name: 'صادرات', account_number: '010099', school_id: 0, is_active: true }));
+store.Bank.appendRow(rowOf('Bank', {
+  id: 201, date: '2026-12-08', school_id: '0', amount: 30000,
+  description: 'کارمزد وارده پایا-شاپرک · (SHAPARAK)', tracking_code: '',
+  bank_account: '010001', created_at: '2026-12-08', matched_transaction_id: '', matched: false, approved: true,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: 201, direction: 'withdrawal', terminal_number: '123456' }));
+store.Bank.appendRow(rowOf('Bank', {
+  id: 202, date: '2026-12-08', school_id: '0', amount: 7200,
+  description: 'برداشت کارمزد حواله پایا', tracking_code: '',
+  bank_account: '010001', created_at: '2026-12-08', matched_transaction_id: '', matched: false, approved: true,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: 202, direction: 'withdrawal' }));
+
+// Existing category-10 expense in School 2 (20 days earlier) with description omitting "کارمزد" vs Bank row carrying legacy school_id='1'
+store.Bank.appendRow(rowOf('Bank', {
+  id: 203, date: '2026-12-20', school_id: '1', amount: 45000,
+  description: 'آبونمان خدمات پیامک', tracking_code: '',
+  bank_account: '010099', created_at: '2026-12-20', matched_transaction_id: '', matched: false, approved: true,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: 203, direction: 'withdrawal', fee_amount: 45000 }));
+store.Expenses.appendRow(rowOf('Expenses', {
+  id: 63, date: '2026-11-30', school_id: '2', category: 'کارمزد بانک', amount: 45000,
+  description: 'هزینه سرویس دوره', tracking_code: 'ندارد', created_by: 1, reconciled: false, approved: true,
+  payment_source: 'bank', category_id: '10',
+}));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 63, date: '2026-11-30', school_id: '2', kind: 'expense', amount: 45000,
+  description: 'هزینه سرویس دوره', tracking_code: 'ندارد', created_by: 1, reconciled: false, approved: true,
+  source_id: 63, payment_source: 'bank',
+}));
+
+const expBeforeFeeReg = store.Expenses.getLastRow() - 1;
+const recFeeV2Res = post({ action: 'bank_reconcile', token: senior });
+assert.equal(recFeeV2Res.success, true);
+assert.equal(recFeeV2Res.fees_registered, 2, 'Only the 2 genuinely new fees (201, 202) should auto-register; 203 matches existing Expense #63');
+assert.equal(store.Expenses.getLastRow() - 1, expBeforeFeeReg + 2);
+assert.equal(String(run("findRow_('Bank',201).obj.matched")), 'true');
+assert.equal(String(run("findRow_('Bank',202).obj.matched")), 'true');
+assert.equal(String(run("findRow_('Bank',203).obj.matched")), 'true');
+assert.equal(String(run("findRow_('Transactions',63).obj.reconciled")), 'true');
+assert.equal(String(run("findRow_('Expenses',63).obj.reconciled")), 'true');
 
 console.log('bank_fee_reconcile.test.cjs: ALL ASSERTIONS PASSED');
