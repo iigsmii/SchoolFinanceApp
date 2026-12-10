@@ -27,7 +27,7 @@ import {
   Landmark,
   Unlink,
 } from 'lucide-react';
-import { Transaction } from '../../types';
+import { Transaction, BankTransaction } from '../../types';
 import { AttachmentImg } from '../AttachmentImg';
 import { AttachmentViewer } from '../AttachmentViewer';
 
@@ -101,6 +101,43 @@ export const TransactionsScreen: React.FC = () => {
       : transactions;
   }, [transactions, isSenior, currentUser?.school_id, selectedSchool]);
 
+  const { bankById, reconciledBankByTxId } = useMemo(() => {
+    const byId = new Map<number, BankTransaction>();
+    const byTx = new Map<number, BankTransaction>();
+    bankTransactions.forEach((b) => {
+      const id = Number(b.id || 0);
+      if (id > 0) byId.set(id, b);
+      if (b.reconciled) {
+        const mtx = Number(b.matched_transaction_id || 0);
+        if (mtx !== 0 && !byTx.has(mtx)) byTx.set(mtx, b);
+      }
+    });
+    return { bankById: byId, reconciledBankByTxId: byTx };
+  }, [bankTransactions]);
+
+  const resolveLinkedReconciledBank = (t: Transaction): BankTransaction | undefined => {
+    const direct = reconciledBankByTxId.get(Number(t.id));
+    if (direct) return direct;
+    const bid = Number(t.bank_transaction_id || 0);
+    if (bid > 0) {
+      const b = bankById.get(bid);
+      if (
+        b &&
+        b.reconciled &&
+        (
+          !b.matched_transaction_id ||
+          Number(b.matched_transaction_id) === Number(t.id)
+        )
+      ) {
+        return b;
+      }
+    }
+    return undefined;
+  };
+
+  const isEffectivelyReconciled = (t: Transaction): boolean =>
+    Boolean(t.reconciled || resolveLinkedReconciledBank(t));
+
   const counts = useMemo(() => {
     let pending = 0;
     let approved = 0;
@@ -115,12 +152,12 @@ export const TransactionsScreen: React.FC = () => {
       else if (st === 'rejected') rejected++;
       else if (st === 'delete_pending') deletePending++;
       if (isBankEligibleTx(t)) {
-        if (t.reconciled) bankReconciled++;
+        if (isEffectivelyReconciled(t)) bankReconciled++;
         else bankPending++;
       }
     });
     return { pending, approved, rejected, deletePending, bankReconciled, bankPending, total: scopedTxs.length };
-  }, [scopedTxs]);
+  }, [scopedTxs, bankById, reconciledBankByTxId]);
 
   const linkedAccounts = useMemo(() => {
     return Array.from(
@@ -137,10 +174,11 @@ export const TransactionsScreen: React.FC = () => {
       if (filterKind === 'expense' && t.kind !== 'هزینه') return false;
 
       const st = t.review_status || 'approved';
+      const effectiveRec = isEffectivelyReconciled(t);
       if (filterStatus === 'bank_reconciled') {
-        if (!(isBankEligibleTx(t) && Boolean(t.reconciled))) return false;
+        if (!(isBankEligibleTx(t) && effectiveRec)) return false;
       } else if (filterStatus === 'bank_pending') {
-        if (!(isBankEligibleTx(t) && !t.reconciled)) return false;
+        if (!(isBankEligibleTx(t) && !effectiveRec)) return false;
       } else if (filterStatus !== 'all' && st !== filterStatus) {
         return false;
       }
@@ -170,7 +208,7 @@ export const TransactionsScreen: React.FC = () => {
       const byDate = String(b.date || '').localeCompare(String(a.date || ''));
       return byDate !== 0 ? byDate : Number(b.id) - Number(a.id);
     });
-  }, [scopedTxs, filterAccount, filterKind, filterStatus, deferredQuery, focusTransactionId]);
+  }, [scopedTxs, filterAccount, filterKind, filterStatus, deferredQuery, focusTransactionId, bankById, reconciledBankByTxId]);
 
   useEffect(() => {
     if (!focusTransactionId) return;
@@ -313,7 +351,7 @@ export const TransactionsScreen: React.FC = () => {
     const mine = isSenior || String(t.registered_by ?? '') === String(currentUser?.id ?? '');
     if (!mine) return { ok: false };
     if ((t.review_status || 'approved') === 'delete_pending') return { ok: false, reason: 'درخواست حذف این سند در انتظار تصمیم مدیر ارشد است.' };
-    if (t.reconciled) return { ok: false, reason: 'با صورتحساب بانک تطبیق شده؛ برای ویرایش ابتدا تطبیق بانکی را لغو کنید.' };
+    if (isEffectivelyReconciled(t)) return { ok: false, reason: 'با صورتحساب بانک تطبیق شده؛ برای ویرایش ابتدا تطبیق بانکی را لغو کنید.' };
     if (t.kind === 'شهریه' && cheques.some((c) => Number(c.tuition_id) === Number(t.id) && c.status !== 'returned' && c.status !== 'bounced'))
       return { ok: false, reason: 'این پرداخت از روی چک ثبت شده؛ آن را از صفحه‌ی چک‌ها ویرایش کنید.' };
     return { ok: true };
@@ -638,7 +676,7 @@ export const TransactionsScreen: React.FC = () => {
                       {/* Approval & Bank Reconciliation Status Badges */}
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {isBankEligibleTx(t) && (
-                          t.reconciled ? (
+                          isEffectivelyReconciled(t) ? (
                             <span className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-bold bg-teal-50 text-teal-800 border border-teal-200 shadow-2xs">
                               <Landmark className="w-3 h-3 text-teal-700" />
                               تطبیق یافته با بانک
@@ -814,20 +852,45 @@ export const TransactionsScreen: React.FC = () => {
                       )}
 
                       {isSenior && (() => {
-                        const linkedBankId = Number(t.bank_transaction_id || bankTransactions.find((b) => Number(b.matched_transaction_id) === Number(t.id))?.id || 0);
-                        return linkedBankId > 0 && (t.reconciled || t.bank_transaction_id) ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (window.confirm('تطبیق بانکی این سند لغو شود؟ پس از لغو می‌توانید سند را حذف یا ویرایش کنید.')) unlinkBankMatch(linkedBankId);
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
-                            title="لغو تطبیق بانکی"
-                          >
-                            <Unlink className="w-3.5 h-3.5" />
-                            لغو تطبیق
-                          </button>
-                        ) : null;
+                        const matchedBank = resolveLinkedReconciledBank(t);
+                        const effectivelyRec = Boolean(t.reconciled || matchedBank);
+                        const linkedBankId = Number(
+                          matchedBank?.id ||
+                          (effectivelyRec ? t.bank_transaction_id : 0) ||
+                          0
+                        );
+                        if (effectivelyRec && linkedBankId > 0) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (window.confirm('تطبیق بانکی این سند لغو شود؟ پس از لغو می‌توانید سند را حذف یا ویرایش کنید.')) unlinkBankMatch(linkedBankId);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
+                              title="لغو تطبیق بانکی"
+                            >
+                              <Unlink className="w-3.5 h-3.5" />
+                              لغو تطبیق
+                            </button>
+                          );
+                        }
+                        const orphanBankId = !effectivelyRec ? Number(t.bank_transaction_id || 0) : 0;
+                        if (orphanBankId > 0) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (window.confirm('اتصال ناقص این سند به ردیف بانکی قطع شود؟')) unlinkBankMatch(orphanBankId);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                              title="قطع اتصال ناقص بانکی"
+                            >
+                              <Unlink className="w-3.5 h-3.5" />
+                              قطع اتصال ناقص
+                            </button>
+                          );
+                        }
+                        return null;
                       })()}
                       {status !== 'delete_pending' && (
                         <button

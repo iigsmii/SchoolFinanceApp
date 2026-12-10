@@ -1172,13 +1172,18 @@ export const loadDataFromAppsScript = async (
   const rawLedger: any[] = Array.isArray(rawData.transactions) ? rawData.transactions : [];
   // Bank reconciliation is stored on the ledger rows; mirror it onto tuition / expense items.
   const ledgerReconciled = new Map<string, boolean>();
+  const ledgerBankId = new Map<string, number>();
   // Bank rows reference ledger ids; the app identifies transactions by their source row id.
   const ledgerToAppId = new Map<string, number>();
   rawLedger.forEach((l: any) => {
     const k = String(l.kind || '');
     const group = k === 'expense' ? 'e' : k === 'payment' || k === 'debt' ? 't' : '';
-    if (group) ledgerReconciled.set(`${group}:${l.source_id}`, truthy(l.reconciled));
-    if (group) ledgerToAppId.set(String(l.id), group === 'e' ? 100000 + Number(l.source_id) : Number(l.source_id));
+    if (group) {
+      ledgerReconciled.set(`${group}:${l.source_id}`, truthy(l.reconciled));
+      const bid = Number(l.bank_transaction_id || 0);
+      if (bid > 0) ledgerBankId.set(`${group}:${l.source_id}`, bid);
+      ledgerToAppId.set(String(l.id), group === 'e' ? 100000 + Number(l.source_id) : Number(l.source_id));
+    }
   });
   const reviewOf = (row: any, forceApproved: boolean): 'approved' | 'rejected' | 'pending' | 'delete_pending' => {
     if (forceApproved) return 'approved';
@@ -1200,6 +1205,7 @@ export const loadDataFromAppsScript = async (
     const reviewStatus = reviewOf(t, isDebt || isDiscount);
     const imgUrl = t.image_url || t.attachment_url || t.attachment || '';
     const tid = Number(t.id) || 200 + idx;
+    const explicitBankId = Number(t.bank_transaction_id || ledgerBankId.get(`t:${t.id}`) || 0) || undefined;
 
     transactions.push({
       id: tid,
@@ -1222,6 +1228,7 @@ export const loadDataFromAppsScript = async (
       installment_index: t.installment_index !== '' && t.installment_index !== undefined ? Number(t.installment_index) : undefined,
       total_installments: t.total_installments !== '' && t.total_installments !== undefined ? Number(t.total_installments) : undefined,
       pos_terminal_number: t.pos_terminal_number || undefined,
+      bank_transaction_id: isDebt ? undefined : explicitBankId,
       registered_by: t.created_by,
       reconciled: truthy(t.reconciled) || ledgerReconciled.get(`t:${t.id}`) === true,
       review_status: reviewStatus,
@@ -1259,7 +1266,7 @@ export const loadDataFromAppsScript = async (
       payment_source: e.payment_source || 'حساب مدرسه',
       petty_cash_card: e.petty_cash_card || undefined,
       linked_account_name: e.linked_account_name || undefined,
-      bank_transaction_id: e.bank_transaction_id !== '' && e.bank_transaction_id !== undefined ? Number(e.bank_transaction_id) : undefined,
+      bank_transaction_id: (Number(e.bank_transaction_id || ledgerBankId.get(`e:${e.id}`) || 0) || undefined),
       registered_by: e.created_by,
       reconciled: truthy(e.reconciled) || ledgerReconciled.get(`e:${e.id}`) === true,
       review_status: reviewStatus,
@@ -1383,7 +1390,7 @@ export const loadDataFromAppsScript = async (
         txById.set(t.id, t);
         if (t.bank_transaction_id) txByBankId.set(Number(t.bank_transaction_id), t);
       });
-      return rawBank.map((b: any, idx: number) => {
+      const mapped = rawBank.map((b: any, idx: number) => {
         const bid = Number(b.id) || idx + 1;
         const matchedTxId = b.matched_transaction_id
           ? (ledgerToAppId.get(String(b.matched_transaction_id)) ?? (Number(b.matched_app_transaction_id) || (200000000 + Number(b.matched_transaction_id))))
@@ -1403,13 +1410,18 @@ export const loadDataFromAppsScript = async (
             assignedPurpose = linkedTx.description;
           }
         }
+        const isMatched = truthy(b.matched) || truthy(b.reconciled);
+        if (isMatched && linkedTx && Number(linkedTx.amount) === (Number(String(b.amount || 0).replace(/[^\d.-]/g, '')) || 0)) {
+          linkedTx.reconciled = true;
+          if (!linkedTx.bank_transaction_id) linkedTx.bank_transaction_id = bid;
+        }
         return {
           id: bid, date: dateFromExcelSerial(b.date) || todayGregorian(),
           school_id: bSchoolId, school_name: bSchoolId ? schoolMap.get(bSchoolId) : undefined,
           amount: Number(String(b.amount || 0).replace(/[^\d.-]/g, '')) || 0,
           tracking_code: String(b.tracking_code || ''), bank_account: String(b.bank_account || ''),
-          description: String(b.description || ''), reconciled: b.matched === true || String(b.matched) === 'true' || b.reconciled === true,
-          matched_transaction_id: matchedTxId ?? linkedTx?.id,
+          description: String(b.description || ''), reconciled: isMatched,
+          matched_transaction_id: matchedTxId ?? (isMatched ? linkedTx?.id : undefined),
           direction: (b.direction || 'unknown') as BankTransaction['direction'],
           balance: b.balance !== '' && b.balance !== undefined && b.balance !== null ? Number(b.balance) : undefined,
           card_number: b.card_number || undefined,
@@ -1427,6 +1439,18 @@ export const loadDataFromAppsScript = async (
           assigned_purpose: assignedPurpose || undefined,
         };
       });
+      // Strip orphaned duplicate bank_transaction_id from unreconciled transactions when that bank row is already confirmed matched to another transaction.
+      const bankById = new Map<number, BankTransaction>();
+      mapped.forEach((b: BankTransaction) => bankById.set(Number(b.id), b));
+      transactions.forEach((t) => {
+        if (!t.reconciled && t.bank_transaction_id) {
+          const b = bankById.get(Number(t.bank_transaction_id));
+          if (b && b.reconciled && b.matched_transaction_id && Number(b.matched_transaction_id) !== Number(t.id)) {
+            t.bank_transaction_id = undefined;
+          }
+        }
+      });
+      return mapped;
     })(),
     messages: (Array.isArray(rawData.messages) ? rawData.messages : []).map((m: any) => ({
       id: String(m.id), message: String(m.message || ''), created_at: String(m.created_at || ''), author_name: String(m.author_name || ''),

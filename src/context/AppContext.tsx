@@ -39,7 +39,7 @@ import {
 } from '../data/initialData';
 import { buildParsianCode, setSchoolRegistry } from '../utils/parsian';
 import { isUncollectedChequeTx } from '../utils/cheques';
-import { bankMatchesTxCode, isBankFeeRow, isFeeExpenseTx, normalizeBankText, safeDayDiff, type AutoMatch } from '../utils/bankReconcile';
+import { bankMatchesTxCode, buildTerminalRegistry, extractBankCodes, isBankFeeRow, isFeeExpenseTx, normalizeBankText, normalizeTerminal, ownerOfRow, safeDayDiff, type AutoMatch } from '../utils/bankReconcile';
 import { jalaliFromGregorian, todayGregorian, todayJalali, latinDigits } from '../utils/jalali';
 import {
   computeStaffPayroll,
@@ -2440,13 +2440,23 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     txList: Transaction[],
     chequeList: Cheque[],
     userList: User[],
+    schoolList: School[] = schools,
+    accountList: BankAccount[] = bankAccounts,
   ) => {
     let matchedCount = 0;
+    let stateChanged = false;
     const updatedBank = bankList.map((b) => ({ ...b }));
     const updatedTxs = txList.map((t) => ({ ...t }));
     const bankById = new Map<number, BankTransaction>();
     const txById = new Map<number, Transaction>();
     const usedTxIds = new Set<number>();
+    const terminalReg = buildTerminalRegistry([], schoolList, []);
+
+    const accountForBankRow = (bt: BankTransaction): BankAccount | null =>
+      accountList.find((a) =>
+        (bt.bank_account && (bt.bank_account === a.account_number || bt.bank_account === a.name || bt.bank_account === String(a.id))) ||
+        (bt.account_suffix && String(a.account_number || '').replace(/\D/g, '').endsWith(String(bt.account_suffix).replace(/\D/g, '')))
+      ) || null;
 
     updatedBank.forEach((b) => bankById.set(Number(b.id), b));
     updatedTxs.forEach((t) => {
@@ -2471,6 +2481,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       matchedTx.bank_transaction_id = bt.id;
       usedTxIds.add(Number(matchedTx.id));
       matchedCount++;
+      stateChanged = true;
     };
 
     // Step A: Repair one-sided desynced links where Bank row is already reconciled
@@ -2483,12 +2494,20 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       }
     });
 
-    // Step A2: Repair ledger tx pointing to an already-reconciled bank row
+    // Step A2: Repair ledger tx pointing to an already-reconciled bank row (or strip orphaned duplicate link)
     updatedTxs.forEach((t) => {
       if (t.reconciled || !t.bank_transaction_id) return;
       const bt = bankById.get(Number(t.bank_transaction_id));
-      if (bt && bt.reconciled) {
+      if (!bt || !bt.reconciled) return;
+      const btMatchedId = Number(bt.matched_transaction_id || 0);
+      if (!btMatchedId || btMatchedId === Number(t.id)) {
         applyMatch(bt, t);
+      } else {
+        const ownerTx = txById.get(btMatchedId);
+        if (ownerTx && ownerTx.reconciled && Number(ownerTx.id) !== Number(t.id)) {
+          t.bank_transaction_id = undefined;
+          stateChanged = true;
+        }
       }
     });
 
@@ -2516,9 +2535,12 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       if (explicitTx) applyMatch(bt, explicitTx);
     });
 
-    // Step C: Standard auto-matching tiers (Code 5d/45d, Petty Card, Fee Tier 4)
+    // Step C: Standard auto-matching tiers (Code 5d/45d, Petty Card, POS Terminal, Fee Tier 4)
     updatedBank.forEach((bt) => {
       if (bt.reconciled) return;
+      const acc = accountForBankRow(bt);
+      const owner = ownerOfRow(bt, terminalReg, [], acc);
+      const terminal = normalizeTerminal(bt.terminal_number);
       const bankCard = latinDigits(String(bt.source_card_number || bt.card_number || bt.bank_account || '')).replace(/\D/g, '');
       const cardManager = bankCard.length >= 4
         ? userList.find((u) => {
@@ -2527,15 +2549,32 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
               (bankCard.endsWith(managerCard) || managerCard.endsWith(bankCard));
           })
         : undefined;
-      const codeHits = updatedTxs.filter((t) => {
+      const dedicatedAccountSchool = Number(acc?.school_id || 0);
+      const strictSchools = owner.candidateSchoolIds.length
+        ? owner.candidateSchoolIds
+        : dedicatedAccountSchool > 0
+          ? [dedicatedAccountSchool]
+          : (bt.school_id && (terminal || cardManager) ? [Number(bt.school_id)] : []);
+
+      const codeHitsAll = updatedTxs.filter((t) => {
         if (t.reconciled || usedTxIds.has(Number(t.id)) || Number(t.amount) !== Number(bt.amount)) return false;
         if (t.review_status === 'rejected' || t.review_status === 'delete_pending') return false;
         if (isUncollectedChequeTx(t, chequeList)) return false;
         if (!compatible(bt, t)) return false;
-        if (bt.school_id && Number(t.school_id) !== Number(bt.school_id)) return false;
+        if (strictSchools.length && !strictSchools.includes(Number(t.school_id))) return false;
         return bankMatchesTxCode(bt, t.tracking_code);
       });
-      // Prefer unique exact-code match (within ±45 days or closest date), then petty-cash card + amount fallback.
+      const codeHits = bt.school_id && !strictSchools.length
+        ? (() => {
+            const sameSchool = codeHitsAll.filter((t) => Number(t.school_id) === Number(bt.school_id));
+            if (sameSchool.length > 0) return sameSchool;
+            // Allow cross-school exact strong code match when deposit row sits on a shared account without terminal/petty-card ownership
+            const hasStrongCode = codeHitsAll.length === 1 && extractBankCodes(codeHitsAll[0].tracking_code).some((c) => c.length >= 6);
+            return hasStrongCode ? codeHitsAll : [];
+          })()
+        : codeHitsAll;
+
+      // Prefer unique exact-code match (within ±45 days or closest date), then petty-cash card + amount, then POS terminal.
       let matchedTx = codeHits.length === 1 && safeDayDiff(bt.date, codeHits[0].date) <= 45 ? codeHits[0] : undefined;
       if (!matchedTx && codeHits.length > 1) {
         const near = codeHits.filter((t) => safeDayDiff(bt.date, t.date) <= 5);
@@ -2557,6 +2596,18 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           return safeDayDiff(bt.date, t.date) <= 5;
         });
         if (pettyHits.length === 1) matchedTx = pettyHits[0];
+      }
+      if (!matchedTx && terminal && owner.candidateSchoolIds.length) {
+        const posHits = updatedTxs.filter((t) => {
+          if (t.reconciled || usedTxIds.has(Number(t.id)) || t.kind === 'هزینه') return false;
+          if (t.review_status === 'rejected' || t.review_status === 'delete_pending') return false;
+          if (isUncollectedChequeTx(t, chequeList)) return false;
+          if (!owner.candidateSchoolIds.includes(Number(t.school_id))) return false;
+          if (Number(t.amount) !== Number(bt.amount)) return false;
+          const viaPos = normalizeTerminal(t.pos_terminal_number) === terminal || /کارت\s*خوان|پوز|pos/i.test(String(t.payment_method || ''));
+          return viaPos && safeDayDiff(bt.date, t.date) <= 3;
+        });
+        if (posHits.length === 1) matchedTx = posHits[0];
       }
       if (!matchedTx && isBankFeeRow(bt)) {
         const feeCands = updatedTxs
@@ -2589,7 +2640,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       if (matchedTx) applyMatch(bt, matchedTx);
     });
 
-    return { matchedCount, updatedBank, updatedTxs };
+    return { matchedCount, stateChanged, updatedBank, updatedTxs };
   };
 
   const lastAutoReconcileSigRef = useRef<string>('');
@@ -2598,14 +2649,16 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   useEffect(() => {
     if (!currentUser || (currentUser.role !== 'senior' && currentUser.role !== 'admin')) return;
     const timer = setTimeout(() => {
-      const { matchedCount, updatedBank, updatedTxs } = computeReconciledState(
+      const { matchedCount, stateChanged, updatedBank, updatedTxs } = computeReconciledState(
         bankTransactions,
         transactions,
         cheques,
         users,
+        schools,
+        bankAccounts,
       );
 
-      if (matchedCount > 0) {
+      if (stateChanged) {
         setBankTransactions(updatedBank);
         setTransactions(updatedTxs);
       }
@@ -2664,14 +2717,16 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   }, [currentUser?.id, currentUser?.role, bankTransactions, transactions, cheques, bankAccounts, schools, users]);
 
   const reconcileBank = (opts?: { feeSchoolId?: number; silent?: boolean }) => {
-    const { matchedCount, updatedBank, updatedTxs } = computeReconciledState(
+    const { matchedCount, stateChanged, updatedBank, updatedTxs } = computeReconciledState(
       bankTransactions,
       transactions,
       cheques,
       users,
+      schools,
+      bankAccounts,
     );
 
-    if (matchedCount > 0) {
+    if (stateChanged) {
       setBankTransactions(updatedBank);
       setTransactions(updatedTxs);
     }
@@ -2822,16 +2877,16 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
   const unlinkBankMatch = (bankId: number) => {
     if (!(currentUser?.role === 'senior' || currentUser?.role === 'admin')) return;
+    if (!bankId) return;
     const bankRow = bankTransactions.find((item) => Number(item.id) === Number(bankId));
-    if (!bankRow) return;
 
-    // Clear every local ledger reference to this bank row, including stale duplicate links.
+    // Clear every local ledger reference to this bank row, even when the bank row is absent locally.
     setBankTransactions((prev) => prev.map((item) => Number(item.id) === Number(bankId)
       ? { ...item, reconciled: false, matched_transaction_id: undefined }
       : item));
     setTransactions((prev) => prev.map((item) =>
       Number(item.bank_transaction_id) === Number(bankId) ||
-      Number(item.id) === Number(bankRow.matched_transaction_id)
+      (bankRow?.matched_transaction_id !== undefined && Number(item.id) === Number(bankRow.matched_transaction_id))
         ? { ...item, reconciled: false, bank_transaction_id: undefined }
         : item
     ));

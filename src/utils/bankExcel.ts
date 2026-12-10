@@ -86,7 +86,50 @@ const toTime = (val: unknown): string => {
   return '';
 };
 
-const codeText = (val: unknown) => toLatinDigits(val).replace(/\s+/g, ' ').trim().replace(/\.0+$/, '');
+const expandScientificDigits = (raw: string): string => {
+  const m = raw.trim().match(/^(\d+)(?:\.(\d+))?[eE]\+?(\d+)$/);
+  if (!m) return raw;
+  const intPart = m[1];
+  const fracPart = m[2] || '';
+  const exp = Number(m[3]);
+  if (!Number.isFinite(exp) || exp < 0 || exp > 40) return raw;
+  const combined = intPart + fracPart;
+  const shift = exp - fracPart.length;
+  return shift >= 0 ? combined + '0'.repeat(shift) : raw;
+};
+
+const codeText = (val: unknown) => {
+  const s = expandScientificDigits(toLatinDigits(val).replace(/\s+/g, ' ').trim());
+  return s.replace(/\.0+$/, '');
+};
+
+/**
+ * Extract matrix preserving cell display text (`cell.w`) for numeric identifier cells that are formatted
+ * as plain integers/zero-padded codes (prevents leading-zero stripping and >15 digit precision loss).
+ */
+function sheetToMatrixWithDisplay(ws: XLSX.WorkSheet): unknown[][] {
+  const matrix = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+  const ref = ws['!ref'];
+  if (!ref) return matrix;
+  const range = XLSX.utils.decode_range(ref);
+  for (let r = range.s.r; r <= range.e.r; r++) {
+    const row = matrix[r - range.s.r];
+    if (!row) continue;
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const cell = ws[XLSX.utils.encode_cell({ r, c })];
+      if (!cell || cell.t !== 'n' || typeof cell.w !== 'string') continue;
+      const w = toLatinDigits(cell.w).trim();
+      // Prefer plain digit display text without commas/decimals/scientific E+ (e.g. '009876543210' or 18-digit trace)
+      if (/^\d{4,}$/.test(w) && !/[eE+]/.test(w)) {
+        const cur = row[c - range.s.c];
+        if (typeof cur === 'number' || (typeof cur === 'string' && cur !== w)) {
+          row[c - range.s.c] = w;
+        }
+      }
+    }
+  }
+  return matrix;
+}
 
 /** Header cells and the account number printed above the table. */
 function locateTable(matrix: unknown[][]): { headerIdx: number; headers: string[]; fileAccount: string } | null {
@@ -133,7 +176,7 @@ export function parseBankExcel(data: ArrayBuffer, kind: BankExcelKind, account: 
   let table: ReturnType<typeof locateTable> = null;
   let matrix: unknown[][] = [];
   for (const sheetName of wb.SheetNames) {
-    matrix = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sheetName], { header: 1, defval: '' });
+    matrix = sheetToMatrixWithDisplay(wb.Sheets[sheetName]);
     table = locateTable(matrix);
     if (table) break;
   }

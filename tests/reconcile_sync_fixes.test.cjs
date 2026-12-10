@@ -117,6 +117,40 @@ try {
     [[101, 1], [103, 3], [102, 2]],
   );
 
+  // Ali Yazdani scenario: 21-digit composite mobile-bank code, description-embedded trace (card excluded), Jalali vs ISO dates
+  assert.equal(sameBankCode('687524', '140509120603276875242'), true);
+  assert.equal(sameBankCode('060327687524', '140509120603276875242'), true);
+  assert.equal(
+    bankMatchesTxCode(
+      { tracking_code: '', description: 'انتقال کارت به کارت 6037998123456789 پیگیری 774455', source_card_number: '6037998123456789' },
+      '774455',
+    ),
+    true,
+  );
+  assert.equal(
+    bankMatchesTxCode(
+      { tracking_code: '', description: 'انتقال کارت 6037998123456789 به حساب', source_card_number: '6037998123456789' },
+      '6037998123456789',
+    ),
+    false,
+  );
+  const yazdaniMatches = autoMatchBankRows(
+    [
+      bank(201, { date: '2026-12-03', tracking_code: '', description: 'انتقال کارت · پیگیری ۶۸۷۵۲۴', amount: 40000000 }),
+      bank(202, { date: '2026-12-04', tracking_code: '', terminal_number: '123456', direction: 'pos_sale', amount: 15000000 }),
+    ],
+    [
+      tx(21, { date: '1405/09/12', tracking_code: '140509120603276875242', amount: 40000000, payment_source: 'کارت به کارت' }),
+      tx(22, { date: '2026-12-04', tracking_code: 'ندارد', amount: 15000000, payment_source: 'کارت خوان' }),
+    ],
+    [],
+    { registry, cards: [], account: null },
+  );
+  assert.deepEqual(
+    yazdaniMatches.map((m) => [m.bankId, m.txId]),
+    [[201, 21], [202, 22]],
+  );
+
   // Client Excel parsing: generic Excel with reference & voucher & .0 suffixes
   const makeXlsxBuffer = (aoa) => {
     const wb = XLSX.utils.book_new();
@@ -155,6 +189,20 @@ try {
   assert.equal(parsedPos.format, 'pos_shaparak');
   assert.equal(parsedPos.rows[0].tracking_code, '441122');
   assert.equal(parsedPos.rows[0].reference_number, '009911223344');
+
+  // Preserve formatted cell.w text (leading zeros via number format z) & >15-digit string codes & scientific notation
+  const dispWb = XLSX.utils.book_new();
+  const dispWs = XLSX.utils.aoa_to_sheet([
+    ['تاریخ', 'شرح', 'واریز', 'برداشت', 'شماره پیگیری', 'کد مرجع', 'شماره حواله'],
+    ['1405/09/12', 'کارت به کارت', 40000000, 0, '140509120603276875242', 9876543210, '1.40509e+15'],
+  ]);
+  dispWs['F2'].z = '000000000000';
+  XLSX.utils.book_append_sheet(dispWb, dispWs, 'Sheet1');
+  const dispBuf = XLSX.write(dispWb, { type: 'array', bookType: 'xlsx' });
+  const parsedDisp = parseBankExcel(dispBuf, 'statement', account);
+  assert.equal(parsedDisp.rows[0].tracking_code, '140509120603276875242');
+  assert.equal(parsedDisp.rows[0].reference_number, '009876543210');
+  assert.equal(parsedDisp.rows[0].pos_reference_code, '1405090000000000');
 } finally {
   fs.rmSync(outDir, { recursive: true, force: true });
 }
@@ -335,5 +383,45 @@ const syncRes = post({ action: 'sync', token: senior });
 assert.equal(syncRes.success, true);
 assert.ok(Array.isArray(syncRes.activityLogs) && syncRes.activityLogs.some((x) => x.description === 'ok'), 'syncPayload_ must include activityLogs for senior');
 assert.equal(syncRes.bankTransactions.find((x) => Number(x.id) === 5).matched_app_transaction_id, 305);
+
+// Regression test: 21-digit composite student card-to-card payment in School 2 + Jalali date + description-embedded trace + Tier 3 POS
+store.Schools.appendRow([2, 'مهدالرضا', 'S2', true, '']);
+store.BankAccounts.appendRow(rowOf('BankAccounts', { id: 10, name: 'حساب مشترک مرکزی', bank_name: 'صادرات', account_number: '6037', school_id: 0, is_active: true }));
+run("sheet_('Settings').appendRow(['pos_terminal_2','998877'])");
+
+// Bank row 6 has legacy school_id='1' on shared account, ISO date '2026-12-03', description trace '687524'
+store.Bank.appendRow(rowOf('Bank', {
+  id: 6, date: '2026-12-03', school_id: '1', amount: 40000000,
+  description: 'کارت به کارت واریزی پیگیری 687524', tracking_code: '',
+  bank_account: '6037', created_at: '2026-12-03 10:00:00', matched_transaction_id: '', matched: false, approved: false,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: 6, direction: 'deposit' }));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 6, date: '1405/09/12', school_id: '2', kind: 'payment', amount: 40000000,
+  tracking_code: '140509120603276875242', created_by: 2, reconciled: false, approved: true, source_id: 306, payment_source: 'کارت به کارت',
+}));
+
+// Bank row 7 has registered POS terminal 998877 (School 2), tx has no matching tracking code -> Tier 3 POS
+store.Bank.appendRow(rowOf('Bank', {
+  id: 7, date: '2026-12-04', school_id: '', amount: 18500000,
+  description: 'تسویه پایانه فروش', tracking_code: 'POS-888',
+  bank_account: '6037', created_at: '2026-12-04 10:00:00', matched_transaction_id: '', matched: false, approved: false,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: 7, direction: 'pos_sale', terminal_number: '998877' }));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 7, date: '1405/09/13', school_id: '2', kind: 'payment', amount: 18500000,
+  tracking_code: 'POS-TX', created_by: 2, reconciled: false, approved: true, source_id: 307, payment_source: 'کارت خوان',
+}));
+
+const recStudentRes = post({ action: 'bank_reconcile', token: senior });
+assert.equal(recStudentRes.success, true);
+const b6After = run("findRow_('Bank',6).obj");
+const tx6After = run("findRow_('Transactions',6).obj");
+const b7After = run("findRow_('Bank',7).obj");
+const tx7After = run("findRow_('Transactions',7).obj");
+assert.equal(String(b6After.matched), 'true', 'Student composite card-to-card must match across shared legacy bank tag & Jalali date');
+assert.equal(String(tx6After.reconciled), 'true');
+assert.equal(String(b7After.matched), 'true', 'Student POS payment must reconcile via Tier 3 registered terminal');
+assert.equal(String(tx7After.reconciled), 'true');
 
 console.log('reconcile_sync_fixes.test.cjs: ALL ASSERTIONS PASSED');

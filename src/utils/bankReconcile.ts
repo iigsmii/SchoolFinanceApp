@@ -1,5 +1,6 @@
 import type { BankAccount, BankTransaction, Cheque, School, Transaction } from '../types';
 import { isUncollectedChequeTx } from './cheques';
+import { jalaliToIso } from './jalali';
 
 /**
  * Pure bank-reconciliation logic (no React, no storage).
@@ -229,17 +230,37 @@ export const CODE_MATCH_DAYS = 5;
 export const WIDE_CODE_MATCH_DAYS = 45;
 const MATCHABLE_KINDS = new Set(['شهریه', 'هزینه', 'دریافت متفرقه']);
 
+const normalizeIsoDay = (v: unknown): string => {
+  const s = toLatinDigits(v).trim().replace(/\s+\d{1,2}:\d{1,2}.*$/, '').trim();
+  if (/^(13|14)\d{2}[\/\-.]\d{1,2}[\/\-.]\d{1,2}$/.test(s)) {
+    const m = s.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
+    if (m) {
+      try { return jalaliToIso(`${m[1]}/${m[2]}/${m[3]}`); } catch { return s; }
+    }
+  }
+  return s.replace(/\//g, '-').slice(0, 10);
+};
+
 export const safeDayDiff = (a: string, b: string): number => {
-  const x = new Date(String(a || '').slice(0, 10)).getTime();
-  const y = new Date(String(b || '').slice(0, 10)).getTime();
+  const x = new Date(normalizeIsoDay(a)).getTime();
+  const y = new Date(normalizeIsoDay(b)).getTime();
   if (!Number.isFinite(x) || !Number.isFinite(y)) return 0;
   return Math.abs((x - y) / 86400000);
 };
 
+const expandScientificDigits = (raw: string): string => {
+  const m = raw.trim().match(/^(\d+)(?:\.(\d+))?[eE]\+?(\d+)$/);
+  if (!m) return raw;
+  const exp = Number(m[3]);
+  if (!Number.isFinite(exp) || exp < 0 || exp > 40) return raw;
+  const combined = m[1] + (m[2] || '');
+  const shift = exp - (m[2] || '').length;
+  return shift >= 0 ? combined + '0'.repeat(shift) : raw;
+};
+
 /** Digits/letters only, trailing float `.0` removed, no leading zeros: managers type "83363" for "083363". */
 export const codeOf = (v: unknown): string =>
-  toLatinDigits(v)
-    .trim()
+  expandScientificDigits(toLatinDigits(v).trim())
     .replace(/\.0+$/, '')
     .replace(/[^0-9A-Za-z]/g, '')
     .replace(/^0+(?=.)/, '');
@@ -263,14 +284,22 @@ export const extractBankCodes = (v: unknown): string[] => {
 export const sameBankCode = (a: string, b: string): boolean => {
   if (!a || !b) return false;
   if (a === b) return true;
-  // Managers sometimes type only the trailing 6+ digits of a 12-digit RRN / reference number.
+  // Managers sometimes type only the trailing 6+ digits of a 12-digit RRN / reference number,
+  // or paste a 16-24 digit mobile-bank combined receipt trace containing the 6-12 digit trace inside.
   const minLen = Math.min(a.length, b.length);
   const maxLen = Math.max(a.length, b.length);
-  return minLen >= 6 && maxLen >= 8 && (a.endsWith(b) || b.endsWith(a));
+  if (minLen >= 6 && maxLen >= 8 && (a.endsWith(b) || b.endsWith(a))) return true;
+  return ((minLen >= 8 && maxLen >= 12) || (minLen >= 6 && maxLen >= 14)) &&
+    (a.includes(b) || b.includes(a));
 };
 
 export const bankRowCodes = (
-  b: Pick<BankTransaction, 'tracking_code' | 'reference_number' | 'pos_reference_code'>,
+  b: Pick<BankTransaction, 'tracking_code' | 'reference_number' | 'pos_reference_code'> & {
+    description?: unknown;
+    source_card_number?: unknown;
+    destination_card_number?: unknown;
+    card_number?: unknown;
+  },
 ): string[] => {
   const out: string[] = [];
   [b.tracking_code, b.reference_number, b.pos_reference_code].forEach((val) => {
@@ -278,11 +307,29 @@ export const bankRowCodes = (
       if (!out.includes(c)) out.push(c);
     });
   });
+  if (b.description) {
+    const cards = new Set(
+      [b.source_card_number, b.destination_card_number, b.card_number]
+        .map((c) => normalizeCard(c).replace(/^0+(?=.)/, ''))
+        .filter((c) => c.length >= 12),
+    );
+    const desc = toLatinDigits(b.description);
+    const matches = desc.match(/\d{6,24}/g) || [];
+    matches.forEach((raw) => {
+      const c = codeOf(raw);
+      if (c && c.length >= 6 && !cards.has(c) && !out.includes(c)) out.push(c);
+    });
+  }
   return out;
 };
 
 export const bankMatchesTxCode = (
-  b: Pick<BankTransaction, 'tracking_code' | 'reference_number' | 'pos_reference_code'>,
+  b: Pick<BankTransaction, 'tracking_code' | 'reference_number' | 'pos_reference_code'> & {
+    description?: unknown;
+    source_card_number?: unknown;
+    destination_card_number?: unknown;
+    card_number?: unknown;
+  },
   txTrackingCode: unknown,
 ): boolean => {
   const bankCodes = bankRowCodes(b);
@@ -409,7 +456,7 @@ export function autoMatchBankRows(
     const hits = eligible.filter((t) => {
       if (used.has(t.id) || t.kind === 'هزینه' || !schoolIds.includes(Number(t.school_id))) return false;
       if (Number(t.amount) !== Number(b.amount)) return false;
-      const viaPos = normalizeTerminal(t.pos_terminal_number) === terminal || /کارت\s*خوان|پوز|pos/i.test(String(t.payment_method || ''));
+      const viaPos = normalizeTerminal(t.pos_terminal_number) === terminal || /کارت\s*خوان|پوز|pos/i.test(String(t.payment_method || t.payment_source || ''));
       return viaPos && safeDayDiff(b.date, t.date) <= 3;
     });
     if (hits.length === 1) { take(b, hits[0], 'pos_terminal', schoolIds.length === 1 ? schoolIds[0] : 0); done.add(b.id); }

@@ -380,4 +380,56 @@ assert.equal(String(txAfter.reconciled), 'true', 'Transactions row must be recon
 assert.equal(String(txAfter.bank_transaction_id), String(preBankId), 'Transactions bank_transaction_id must be synced');
 assert.equal(String(expAfter.reconciled), 'true', 'Expenses row must be reconciled');
 
+// Regression test: duplicate Expenses sharing the same bank_transaction_id + uppercase 'TRUE' sheet booleans
+const dupBankId = 199;
+store.Bank.appendRow(rowOf('Bank', {
+  id: dupBankId, date: '2026-12-07', school_id: '1', amount: 12000,
+  description: 'کارمزد خدمات', tracking_code: '',
+  bank_account: '010001', created_at: '2026-12-07', matched_transaction_id: '60', matched: 'TRUE', approved: 'TRUE',
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: dupBankId, direction: 'withdrawal', fee_amount: 12000 }));
+store.Expenses.appendRow(rowOf('Expenses', {
+  id: 60, date: '2026-12-07', school_id: '1', category: 'کارمزد بانک', amount: 12000,
+  description: 'کارمزد خودکار', tracking_code: 'کارمزد بانکی', created_by: 1, reconciled: 'TRUE', approved: 'TRUE',
+  payment_source: 'bank', category_id: '10', bank_transaction_id: dupBankId,
+}));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 60, date: '2026-12-07', school_id: '1', kind: 'expense', amount: 12000,
+  description: 'کارمزد خودکار', tracking_code: 'کارمزد بانکی', created_by: 1, reconciled: 'TRUE', approved: 'TRUE',
+  source_id: 60, payment_source: 'bank', bank_transaction_id: dupBankId,
+}));
+store.Expenses.appendRow(rowOf('Expenses', {
+  id: 61, date: '2026-12-07', school_id: '1', category: 'کارمزد بانک', amount: 12000,
+  description: 'کارمزد تکراری', tracking_code: 'کارمزد بانکی', created_by: 1, reconciled: false, approved: true,
+  payment_source: 'bank', category_id: '10', bank_transaction_id: dupBankId,
+}));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 61, date: '2026-12-07', school_id: '1', kind: 'expense', amount: 12000,
+  description: 'کارمزد تکراری', tracking_code: 'کارمزد بانکی', created_by: 1, reconciled: false, approved: true,
+  source_id: 61, payment_source: 'bank', bank_transaction_id: dupBankId,
+}));
+post({ action: 'bank_reconcile', token: senior });
+const tx60After = run("findRow_('Transactions',60).obj");
+const tx61After = run("findRow_('Transactions',61).obj");
+const exp61After = run("findRow_('Expenses',61).obj");
+assert.equal(String(tx60After.bank_transaction_id), String(dupBankId));
+assert.equal(String(tx61After.bank_transaction_id || ''), '', 'Orphaned duplicate bank_transaction_id must be stripped from Transaction');
+assert.equal(String(exp61After.bank_transaction_id || ''), '', 'Orphaned duplicate bank_transaction_id must be stripped from Expense');
+
+// Regression test: bank_unmatch succeeds cleanly even if Bank row is missing and clears dangling links on Expenses/Transactions
+store.Expenses.appendRow(rowOf('Expenses', {
+  id: 62, date: '2026-12-07', school_id: '1', category: 'هزینه متفرقه', amount: 50000,
+  description: 'تست قطع اتصال', tracking_code: '999888', created_by: 1, reconciled: true, approved: true,
+  payment_source: 'bank', category_id: '1', bank_transaction_id: 9999,
+}));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 62, date: '2026-12-07', school_id: '1', kind: 'expense', amount: 50000,
+  description: 'تست قطع اتصال', tracking_code: '999888', created_by: 1, reconciled: true, approved: true,
+  source_id: 62, payment_source: 'bank', bank_transaction_id: 9999,
+}));
+const unmatchMissing = post({ action: 'bank_unmatch', token: senior, id: 9999 });
+assert.equal(unmatchMissing.success, true);
+assert.equal(String(run("findRow_('Transactions',62).obj.bank_transaction_id || ''")), '');
+assert.equal(String(run("findRow_('Expenses',62).obj.bank_transaction_id || ''")), '');
+
 console.log('bank_fee_reconcile.test.cjs: ALL ASSERTIONS PASSED');
