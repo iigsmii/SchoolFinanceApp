@@ -31,6 +31,7 @@ import { Transaction, BankTransaction } from '../../types';
 import { isBankEligibleTransaction } from '../../utils/bankReconcile';
 import { AttachmentImg } from '../AttachmentImg';
 import { AttachmentViewer } from '../AttachmentViewer';
+import { saveOrShareFile } from '../../utils/fileDownload';
 
 const formatPaymentMethodLabel = (method?: string, source?: string): string => {
   const raw = String(method || source || '').trim();
@@ -309,7 +310,7 @@ export const TransactionsScreen: React.FC = () => {
     setActionNotice(`درخواست حذف ${duplicateIds.length.toLocaleString('fa-IR')} سند تکراری ثبت شد. حذف نهایی پس از همگام‌سازی با سرور انجام می‌شود.`);
   };
 
-  const exportDuplicateExpenseReport = () => {
+  const exportDuplicateExpenseReport = async () => {
     const columns = [
       'شناسه سند', 'شناسه مدرسه', 'نام مدرسه', 'تاریخ', 'مبلغ ریال',
       'دسته هزینه', 'شرح', 'روش پرداخت', 'کد پیگیری', 'شناسه تراکنش بانکی',
@@ -327,16 +328,27 @@ export const TransactionsScreen: React.FC = () => {
       tx.linked_account_name || '', tx.reconciled ? 'تطبیق شده' : 'تطبیق نشده',
       tx.review_status || 'approved',
     ]);
-    const csv = '\uFEFF' + [columns, ...rows].map((row) => row.map(cell).join(',')).join('\r\n');
-    const url = window.URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `گزارش-هزینه‌های-مشکوک-به-تکرار-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    window.URL.revokeObjectURL(url);
-  };
+    const csv = '\\uFEFF' + [columns, ...rows].map((row) => row.map(cell).join(',')).join('\\r\\n');
+    const bytes = new TextEncoder().encode(csv);
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
+    }
+    const base64 = btoa(binary);
+    const date = new Date().toISOString().slice(0, 10);
+    try {
+      await saveOrShareFile({
+        fileName: `duplicate-expense-report-${date}.csv`,
+        base64,
+        mimeType: 'text/csv;charset=utf-8',
+        dialogTitle: 'ذخیره یا ارسال گزارش CSV',
+      });
+      setActionNotice('گزارش CSV آماده ذخیره یا اشتراک‌گذاری است.');
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'خطای ناشناخته';
+      setActionNotice(`دانلود گزارش CSV ناموفق بود: ${reason}`);
+    }
+  };;
 
   const transactionPageCount = Math.max(1, Math.ceil(filtered.length / TRANSACTION_PAGE_SIZE));
   const visibleTransactions = filtered.slice(
