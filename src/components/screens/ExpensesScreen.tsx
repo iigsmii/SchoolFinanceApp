@@ -34,6 +34,9 @@ import { ReceiptImageUploader } from '../ReceiptImageUploader';
 import { AttachmentViewer } from '../AttachmentViewer';
 import { postToAppsScript } from '../../services/googleSheets';
 import { takeNavHint } from '../../utils/alerts';
+import { paginate } from '../../utils/pagination';
+
+const EXPENSE_PAGE_SIZE = 50;
 
 const amountInTomanWords = (rawAmount: string): string => {
   const amount = Number(latinDigits(rawAmount).replace(/[^0-9]/g, ''));
@@ -396,6 +399,7 @@ export const ExpensesScreen: React.FC = () => {
   // View Mode: 'vouchers' (فهرست اسناد) | 'school_breakdown' (محاسبه به تفکیک مدارس و کد تفصیلی)
   const [activeView, setActiveView] = useState<'vouchers' | 'school_breakdown'>('vouchers');
   const [selectedSchoolFilter, setSelectedSchoolFilter] = useState<number | 'all'>('all');
+  const [expensePage, setExpensePage] = useState(0);
 
   const schoolExpenses = useMemo(() => {
     return transactions.filter((t) => {
@@ -424,32 +428,56 @@ export const ExpensesScreen: React.FC = () => {
       ? schools
       : schools.filter((s) => userSchoolIds.includes(Number(s.id)));
 
+    // Single pass over the expenses: group by school once instead of re-filtering the whole
+    // list for every school/category (was O(schools x categories x expenses)).
+    const txsBySchool = new Map<number, Transaction[]>();
+    for (const t of schoolExpenses) {
+      if (t.review_status === 'rejected') continue;
+      const key = Number(t.school_id);
+      const bucket = txsBySchool.get(key);
+      if (bucket) bucket.push(t);
+      else txsBySchool.set(key, [t]);
+    }
+    const catIndexesById = new Map<string, number[]>();
+    const catIndexesByName = new Map<string, number[]>();
+    categories.forEach((cat, idx) => {
+      const idKey = String(cat.id);
+      catIndexesById.set(idKey, [...(catIndexesById.get(idKey) || []), idx]);
+      catIndexesByName.set(cat.name, [...(catIndexesByName.get(cat.name) || []), idx]);
+    });
+
     return targetSchools.map((sc) => {
-      const scTxs = schoolExpenses.filter((t) => t.school_id === sc.id);
-      const activeTxs = scTxs.filter((t) => t.review_status !== 'rejected');
-      const totalAmount = activeTxs.reduce((sum, t) => sum + (t.amount || t.debit || 0), 0);
-      const approvedAmount = activeTxs
-        .filter((t) => (t.review_status || 'approved') === 'approved')
-        .reduce((sum, t) => sum + (t.amount || t.debit || 0), 0);
-      const pendingAmount = activeTxs
-        .filter((t) => t.review_status === 'pending')
-        .reduce((sum, t) => sum + (t.amount || t.debit || 0), 0);
+      const activeTxs = txsBySchool.get(Number(sc.id)) || [];
+      let totalAmount = 0;
+      let approvedAmount = 0;
+      let pendingAmount = 0;
+      const catSums = categories.map(() => ({ amount: 0, count: 0 }));
+      for (const t of activeTxs) {
+        const amt = t.amount || t.debit || 0;
+        totalAmount += amt;
+        const st = t.review_status || 'approved';
+        if (st === 'approved') approvedAmount += amt;
+        else if (st === 'pending') pendingAmount += amt;
+
+        // A transaction matches a category by id or by name (counted once per matching category).
+        const matched = new Set<number>([
+          ...(catIndexesById.get(String(t.expense_category_id)) || []),
+          ...(t.expense_category_name ? catIndexesByName.get(t.expense_category_name) || [] : []),
+        ]);
+        matched.forEach((idx) => {
+          catSums[idx].amount += amt;
+          catSums[idx].count += 1;
+        });
+      }
 
       // Separate breakdown of uniform categories for this specific school
       const categoryRows = categories
-        .map((cat) => {
-          const catTxs = activeTxs.filter(
-            (t) => String(t.expense_category_id) === String(cat.id) || t.expense_category_name === cat.name
-          );
-          const catSum = catTxs.reduce((sum, t) => sum + (t.amount || t.debit || 0), 0);
-          const percent = totalAmount > 0 ? Math.round((catSum / totalAmount) * 100) : 0;
-          return {
-            category: cat,
-            amount: catSum,
-            count: catTxs.length,
-            percent,
-          };
-        })
+        .map((cat, idx) => ({
+          category: cat,
+          amount: catSums[idx].amount,
+          count: catSums[idx].count,
+          percent: totalAmount > 0 ? Math.round((catSums[idx].amount / totalAmount) * 100) : 0,
+        }))
         .filter((r) => r.amount > 0 || r.category.active);
 
       return {
@@ -477,6 +505,30 @@ export const ExpensesScreen: React.FC = () => {
       return true;
     });
   }, [schoolExpenses, filterStatus, selectedSchoolFilter]);
+
+  const schoolsById = useMemo(() => {
+    const map = new Map<number, (typeof schools)[number]>();
+    for (const s of schools) map.set(s.id, s);
+    return map;
+  }, [schools]);
+
+  // Only the current page is rendered; totals/counts above keep using the full filtered set.
+  const expensePageData = useMemo(
+    () => paginate(filteredExpenses, expensePage, EXPENSE_PAGE_SIZE),
+    [filteredExpenses, expensePage]
+  );
+  const visibleExpenses = expensePageData.items;
+  const expensePageCount = expensePageData.pageCount;
+
+  // Back to the first page whenever the filters change.
+  useEffect(() => {
+    setExpensePage(0);
+  }, [filterStatus, selectedSchoolFilter]);
+
+  // Clamp when the list shrinks (delete / reject / sync) so we never sit on an empty page.
+  useEffect(() => {
+    if (expensePage !== expensePageData.page) setExpensePage(expensePageData.page);
+  }, [expensePage, expensePageData.page]);
 
   const openAddModal = () => {
     setEditingExpense(null);
@@ -916,6 +968,9 @@ export const ExpensesScreen: React.FC = () => {
             <div className="space-y-3">
               <div className="text-xs text-gray-500 font-semibold flex items-center justify-between">
                 <span>فهرست هزینه‌های ثبت‌شده ({filteredExpenses.length} مورد):</span>
+                {filteredExpenses.length > 0 && (
+                  <span>نمایش {(expensePageData.startIndex + 1).toLocaleString('fa-IR')} تا {expensePageData.endIndex.toLocaleString('fa-IR')} از {filteredExpenses.length.toLocaleString('fa-IR')} هزینه</span>
+                )}
               </div>
 
               {filteredExpenses.length === 0 ? (
@@ -923,7 +978,7 @@ export const ExpensesScreen: React.FC = () => {
                   هزینه‌ای با این وضعیت پیدا نشد.
                 </div>
               ) : (
-                filteredExpenses.map((t) => {
+                visibleExpenses.map((t) => {
                   const status = t.review_status || 'approved';
                   const isApproved = status === 'approved';
                   const isRejected = status === 'rejected';
@@ -935,7 +990,7 @@ export const ExpensesScreen: React.FC = () => {
                     ? 'border-rose-300 bg-rose-50/25'
                     : 'border-amber-300 bg-amber-50/20';
 
-                  const schoolObj = schools.find((s) => s.id === t.school_id);
+                  const schoolObj = schoolsById.get(t.school_id);
                   const tafsiliCode = t.tafsili_code || schoolObj?.tafsili_code || '—';
 
                   return (
@@ -1091,6 +1146,13 @@ export const ExpensesScreen: React.FC = () => {
                     </div>
                   );
                 })
+              )}
+              {filteredExpenses.length > EXPENSE_PAGE_SIZE && (
+                <div className="flex items-center justify-center gap-3 rounded-2xl border border-[#e5dde8] bg-white p-3">
+                  <button type="button" onClick={() => setExpensePage((page) => Math.max(0, page - 1))} disabled={expensePageData.page === 0} className="rounded-xl border border-[#e5dde8] px-4 py-2 text-xs font-bold text-[#341648] disabled:cursor-not-allowed disabled:opacity-40">صفحه قبل</button>
+                  <span className="text-xs font-semibold text-gray-600">صفحه {(expensePageData.page + 1).toLocaleString('fa-IR')} از {expensePageCount.toLocaleString('fa-IR')}</span>
+                  <button type="button" onClick={() => setExpensePage((page) => Math.min(expensePageCount - 1, page + 1))} disabled={expensePageData.page >= expensePageCount - 1} className="rounded-xl border border-[#e5dde8] px-4 py-2 text-xs font-bold text-[#341648] disabled:cursor-not-allowed disabled:opacity-40">صفحه بعد</button>
+                </div>
               )}
             </div>
           </div>
