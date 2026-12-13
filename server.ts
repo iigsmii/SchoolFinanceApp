@@ -1,5 +1,5 @@
 import express from 'express';
-import type { Request, Response } from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import https from 'node:https';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -212,9 +212,13 @@ async function startServer() {
 
   app.use(express.json({ limit: '16mb' }));
 
-  app.options('/api/*', (_req: Request, res: Response) => {
-    createCorsHeaders(res);
-    res.status(204).end();
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'OPTIONS') {
+      createCorsHeaders(res);
+      res.status(204).end();
+      return;
+    }
+    next();
   });
 
   app.get('/api/sync-sheet', (req: Request, res: Response) => {
@@ -343,7 +347,11 @@ async function startServer() {
   } else {
     const distDir = path.join(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req: Request, res: Response) => {
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (req.method !== 'GET') {
+        next();
+        return;
+      }
       const indexFile = path.join(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
         res.sendFile(indexFile);
