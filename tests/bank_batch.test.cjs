@@ -1,7 +1,10 @@
-/* Node-only, in-memory Apps Script mocks. Never connects to Google or live data. */
+/* Node-only, in-memory Apps Script mocks. Never connects to Google or live data.
+ * Replays a large bank_batch (bank_match + bank_annotation items) against the in-memory sheets and asserts the result.
+ * Self-contained: no environment variables are required. Optional knobs for benchmarking only:
+ *   GS=<path to .gs>  N=<bank rows>  CHUNK=<items per request>  OUT=<file to dump the sheets as JSON>  LABEL=<tag> */
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),crypto=require('crypto');
 const path=require('path');
-const source=fs.readFileSync(process.env.GS,'utf8');
+const source=fs.readFileSync(process.env.GS||path.join(__dirname,'..','SchoolFinanceApp_GoogleAppsScript_FINAL.gs'),'utf8');
 const store={},cache=new Map(),props=new Map();let uuid=0,held=false;
 class Sheet{
   constructor(name,headers){this.name=name;this.cells=[headers.slice()];}
@@ -58,7 +61,7 @@ const D='2026-10-15';
 for(let i=1;i<=N+1;i++){
   const amount=1000000+(i%40)*1000, trk=String(700000000+i), cheque=i===N+1;
   store.Bank.appendRow(rowOf('Bank',{id:i,date:D,school_id:i%3===0?'':'1',amount,description:'',tracking_code:trk,bank_account:'',created_at:'',matched_transaction_id:'',matched:false,approved:false}));
-  if(i%5===0)store.BankDetails.appendRow(rowOf('BankDetails',{bank_id:i,reference_number:'9000000000'+i}));
+  if(i%5===0)store.BankDetails.appendRow(rowOf('BankDetails',{bank_id:i,reference_number:'90000'+String(i).padStart(8,'0')}));
   store.Transactions.appendRow(rowOf('Transactions',{id:i,date:D,school_id:'1',kind:'payment',amount,tracking_code:trk,created_by:2,reconciled:false,approved:false,source_id:5000+i,payment_source:cheque?'چک':'کارت به کارت'}));
 }
 store.Cheques.appendRow(rowOf('Cheques',{id:1,date:D,student_id:1,school_id:'1',amount:1000000+((N+1)%40)*1000,sayad_id:'',tuition_id:5000+N+1,collection_status:'cleared'}));
@@ -66,7 +69,7 @@ for(let i=301;i<=310;i++)store.BankAnnotations.appendRow(rowOf('BankAnnotations'
 const items=[];
 for(let i=1;i<=N+1;i++){
   const amount=1000000+(i%40)*1000;
-  items.push({action:'bank_match',tracking_code:i%5===0?'9000000000'+i:String(700000000+i),amount,date:D,school_id:'1',source_type:'payment',source_id:5000+i});
+  items.push({action:'bank_match',tracking_code:i%5===0?'90000'+String(i).padStart(8,'0'):String(700000000+i),amount,date:D,school_id:'1',source_type:'payment',source_id:5000+i});
   if(i<=310)items.push({action:'bank_annotation',school_id:'1',date:D,amount:1000,tracking_code:'A'+i,student_id:1,student_name:'S'+i,purpose:'p'+i,direction:'in'});
   if(i<=20)items.push({action:'bank_annotation',school_id:'1',date:D,amount:1000,tracking_code:'A'+i,student_id:1,student_name:'again'+i,purpose:'q'+i,direction:'out'});
   if(i===7)items.push({action:'bank_match',tracking_code:String(700000007),amount:1000000+7000,date:D,school_id:'1',source_type:'payment',source_id:5007});
@@ -83,5 +86,35 @@ const mask=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(v)?'<
 const dump={};for(const n of ['Bank','Transactions','BankAnnotations','Cheques'])dump[n]=store[n].cells.slice(0,store[n].getLastRow()).map(r=>r.map(mask));
 const flat=results.flat();
 const summary={requests,ok:flat.filter(x=>x.success).length,failed:flat.filter(x=>!x.success&&!x.retry).map(x=>x.error),retry:flat.filter(x=>x.retry).length};
-require('fs').writeFileSync(process.env.OUT,JSON.stringify({summary,results,dump}));
-console.log(JSON.stringify({label:process.env.LABEL,N,CHUNK,ms,summary:{...summary,failed:[...new Set(summary.failed)]},calls}));
+if(process.env.OUT)fs.writeFileSync(process.env.OUT,JSON.stringify({summary,results,dump}));
+console.log(JSON.stringify({label:process.env.LABEL||'bank_batch',N,CHUNK,ms,summary:{...summary,failed:[...new Set(summary.failed)]},calls}));
+
+// ---- assertions (expectations below assume the default N/CHUNK shape of the fixture) ----
+const col=(table,name)=>dump[table][0].indexOf(name);
+// 1) Exactly the three deliberately bad items fail, each with its own business error; nothing is left to retry.
+assert.equal(summary.retry,0);
+assert.equal(summary.failed.length,3);
+assert.ok(summary.failed.some(m=>m.includes('در شیت «Bank» یافت نشد')),'unknown bank line (amount 1) must be rejected');
+assert.ok(summary.failed.some(m=>m.includes('دانش‌آموز انتخاب‌شده یافت نشد')),'annotation for an unknown student must be rejected');
+assert.ok(summary.failed.some(m=>m.includes('برابر نیست')),'amount mismatch must be rejected');
+assert.equal(flat.length,summary.ok+3);
+// 2) Every bank line is linked to the ledger row with the same id (including the cheque line, whose cheque is cleared) and nothing else.
+const bm=col('Bank','matched'),bl=col('Bank','matched_transaction_id');
+assert.equal(dump.Bank.length,N+2);
+for(let r=1;r<dump.Bank.length;r++){const row=dump.Bank[r];assert.equal(row[bm],true,'bank '+row[0]+' matched');assert.equal(String(row[bl]),String(row[0]),'bank '+row[0]+' linked to its own ledger row');}
+const tr=col('Transactions','reconciled'),tb=col('Transactions','bank_transaction_id');
+for(let r=1;r<dump.Transactions.length;r++){const row=dump.Transactions[r];assert.equal(row[tr],true,'tx '+row[0]+' reconciled');assert.equal(String(row[tb]),String(row[0]));}
+assert.equal(dump.Cheques[1][col('Cheques','bank_reconciled')],true);
+assert.equal(dump.Cheques[1][col('Cheques','bank_status')],'paid');
+// 3) Annotations are upserted by tracking code: 10 pre-existing rows + 300 new ones, and the 20 repeats update in place.
+assert.equal(dump.BankAnnotations.length,1+310);
+const at=col('BankAnnotations','tracking_code'),an=col('BankAnnotations','student_name'),ad=col('BankAnnotations','direction');
+const ann=code=>dump.BankAnnotations.slice(1).filter(r=>r[at]===code);
+assert.equal(ann('A1').length,1);assert.equal(ann('A1')[0][an],'again1');assert.equal(ann('A1')[0][ad],'out');
+assert.equal(ann('A305')[0][an],'S305');assert.equal(ann('A305')[0][ad],'in');
+// 4) Batched: sheet writes must stay bulk (no per-item appendRow/setValue), reads bounded. Generous guard against N+1 regressions.
+assert.ok(calls.appendRow<=100,'appendRow calls: '+calls.appendRow);
+assert.equal(calls.setValue,0);
+assert.ok(calls.setValues<=400,'setValues calls: '+calls.setValues);
+assert.ok(calls.getValues<=2000,'getValues calls: '+calls.getValues);
+console.log('bank_batch tests passed');
