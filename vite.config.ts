@@ -45,12 +45,35 @@ function googleSheetsDevProxy(): Plugin {
   };
 }
 
+function disableHmrClientSocket(): Plugin {
+  let hmrDisabled = false;
+  return {
+    name: 'disable-hmr-client-socket',
+    apply: 'serve',
+    configResolved(config) {
+      hmrDisabled = config.server.hmr === false;
+    },
+    transform(code, id) {
+      if (
+        hmrDisabled &&
+        id.replace(/\\/g, '/').endsWith('/vite/dist/client/client.mjs')
+      ) {
+        return code.replace(
+          'transport.connect(createHMRHandler(handleMessage));',
+          '/* HMR disabled */'
+        );
+      }
+    },
+  };
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
     googleSheetsDevProxy(),
+    disableHmrClientSocket(),
     VitePWA({
       registerType: 'prompt',
       includeAssets: ['apple-touch-icon.png', 'icon.svg', 'app-logo.jpg', 'pwa-192x192.png', 'pwa-512x512.png'],
@@ -128,5 +151,6 @@ export default defineConfig({
   server: {
     port: 3000,
     host: '0.0.0.0',
+    hmr: false,
   },
 });
