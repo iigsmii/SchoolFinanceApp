@@ -385,13 +385,64 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     transcriptAtStopRef.current = spokenText.trim();
     let capturedSpeech = '';
 
-    // Start Web Speech Recognition simultaneously for instant live Persian transcript
+    const capWindow = typeof window !== 'undefined' ? (window as any) : null;
+    const cap = capWindow?.Capacitor;
+    const nativeVoicePlugin = cap?.Plugins?.NativeVoice;
+    const isNativeCapacitor =
+      Boolean(cap?.isNativePlatform?.()) ||
+      (typeof window !== 'undefined' &&
+        ((window.location.protocol === 'https:' && window.location.hostname === 'localhost') ||
+          window.location.protocol === 'capacitor:'));
+
+    // 1. In Android APK, acquire runtime RECORD_AUDIO permission cleanly via Capacitor plugin
+    // BEFORE WebView ever creates a WebChromeClient PermissionRequest.
+    if (nativeVoicePlugin?.requestPermission) {
+      try {
+        const permRes = await nativeVoicePlugin.requestPermission();
+        if (!permRes?.granted) {
+          setAnalyzeError('دسترسی به میکروفون داده نشد؛ از تنظیمات گوشی مجوز میکروفون برنامه را فعال کنید.');
+          return;
+        }
+      } catch (permErr: any) {
+        setAnalyzeError(permErr?.message || 'بررسی مجوز میکروفون ناموفق بود.');
+        return;
+      }
+    }
+
+    // 2. Inside Android APK without a remote Gemini AI backend, Android's native RecognizerIntent
+    // converts Persian speech directly to text without needing a Web Speech API or server upload.
+    const hasRemoteAiServer = Boolean(String(import.meta.env.VITE_AI_API_URL || '').trim());
+    if (isNativeCapacitor && (!hasRemoteAiServer || (typeof navigator !== 'undefined' && navigator.onLine === false)) && nativeVoicePlugin?.listenPersian) {
+      try {
+        setIsRecording(true);
+        const nativeRes = await nativeVoicePlugin.listenPersian();
+        setIsRecording(false);
+        if (nativeRes?.cancelled) return;
+        const clean = normalizePersianCleanText(String(nativeRes?.text || ''));
+        if (clean) {
+          setSpokenText(clean);
+          await runAnalysis({ text: clean });
+        } else {
+          setAnalyzeError('صدایی تشخیص داده نشد؛ لطفاً دوباره صحبت کنید یا جمله را تایپ نمایید.');
+        }
+        return;
+      } catch (nativeErr: any) {
+        setIsRecording(false);
+        // If native speech recognition service isn't installed on this phone, fall through to browser capture / guidance.
+        if (nativeErr?.code !== 'SPEECH_UNAVAILABLE' && !String(nativeErr?.message || '').includes('سرویس تشخیص گفتار')) {
+          setAnalyzeError(nativeErr?.message || 'تشخیص گفتار اندروید انجام نشد؛ می‌توانید جمله را تایپ کنید.');
+          return;
+        }
+      }
+    }
+
     const SpeechRecClass =
       typeof window !== 'undefined'
         ? window.SpeechRecognition || window.webkitSpeechRecognition
         : null;
 
-    if (SpeechRecClass) {
+    const attachSpeechRecognition = () => {
+      if (!SpeechRecClass) return false;
       try {
         const rec = new SpeechRecClass();
         rec.lang = 'fa-IR';
@@ -414,12 +465,13 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
         };
         rec.start();
         recognitionRef.current = rec;
+        return true;
       } catch {
-        /* fallback purely to MediaRecorder audio */
+        return false;
       }
-    }
+    };
 
-    // Start MediaRecorder so Gemini AI hears direct Persian audio
+    // 3. Acquire MediaRecorder stream FIRST (never concurrently with SpeechRecognition to avoid double permission prompts)
     if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined') {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -467,9 +519,13 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
         timerRef.current = window.setInterval(() => {
           setRecordingSeconds((s) => s + 1);
         }, 1000);
+
+        // Sequentially attach live Web Speech captions now that audio permission is already settled
+        attachSpeechRecognition();
         return;
       } catch (micErr: any) {
-        if (!SpeechRecClass) {
+        const srStarted = attachSpeechRecognition();
+        if (!srStarted) {
           setAnalyzeError(
             micErr?.name === 'NotAllowedError'
               ? 'دسترسی به میکروفون داده نشد؛ از تنظیمات مرورگر/گوشی مجوز میکروفون را فعال کنید یا متن تراکنش را تایپ نمایید.'
@@ -479,6 +535,8 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
           return;
         }
       }
+    } else {
+      attachSpeechRecognition();
     }
 
     // SpeechRecognition-only fallback if MediaRecorder is unavailable
@@ -489,7 +547,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
         setRecordingSeconds((s) => s + 1);
       }, 1000);
     } else {
-      setAnalyzeError('ضبط صوت در این مرورگر پشتیبانی نمی‌شود؛ می‌توانید جمله تراکنش را در کادر زیر بنویسید.');
+      setAnalyzeError('ضبط صوت در این دستگاه پشتیبانی نمی‌شود؛ می‌توانید جمله تراکنش را در کادر زیر بنویسید.');
     }
   };
 
