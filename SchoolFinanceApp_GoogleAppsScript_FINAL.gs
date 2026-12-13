@@ -615,6 +615,15 @@ function schoolUpdate_(b){
 }
 function schoolDelete_(b){ auth_(b,['senior','admin']); const hit=findRow_('Schools',b.id); if(!hit) throw new Error('مدرسه یافت نشد.'); sheet_('Schools').getRange(hit.row,4).setValue(false); return {success:true}; }
 
+/** Staff change counter. Spreadsheet.getLastUpdated() is Drive's modified time and can lag by minutes, so
+ *  phones comparing only that stamp kept skipping the download of edited staff. Every staff write bumps this
+ *  counter and sync_stamp includes it, so all other devices see the change on their next check. */
+function bumpStaffRev_(){
+  try{ PropertiesService.getScriptProperties().setProperty('staff_rev',String(Date.now())+'.'+Math.floor(Math.random()*1000)); }catch(_){}
+}
+function staffRev_(){
+  try{ return String(PropertiesService.getScriptProperties().getProperty('staff_rev')||''); }catch(_){ return ''; }
+}
 function staffSchoolIds_(o){
   if(!o) return [];
   const raw=(o.school_ids!==undefined && String(o.school_ids).trim()!=='')?String(o.school_ids):String(o.school_id||'');
@@ -776,6 +785,7 @@ function staffAdd_(b){
     row.seniority_monthly_amount=0;
   }
   appendObj_('Staff',row);
+  bumpStaffRev_();
   return {success:true,id:id,image_url:(img&&img.url)||photoUrl||''};
 }
 function staffUpdate_(b){
@@ -809,7 +819,8 @@ function staffUpdate_(b){
     if(b[k]!==undefined) patch[k]=String(b[k]===null?'':b[k]).trim();
   });
   ['children_count','unmarried_daughters','under18_sons'].forEach(k=>{
-    if(b[k]!==undefined&&b[k]!=='') patch[k]=Number(b[k]||0);
+    if(b[k]===undefined) return;
+    patch[k]=(b[k]===''||b[k]===null)?'':Number(b[k]||0); // '' = the user emptied the field
   });
   if(b.hire_year!==undefined&&b.hire_year!=='') patch.hire_year=Number(b.hire_year);
   if(isSenior_(u)){
@@ -819,6 +830,7 @@ function staffUpdate_(b){
   }
   if(b.active!==undefined) patch.active=b.active!==false&&String(b.active)!=='false';
   patchRow_('Staff',hit.row,patch);
+  bumpStaffRev_();
   return {success:true,id:Number(r.id),image_url:newPhotoUrl,photo_url:newPhotoUrl};
 }
 function staffDelete_(b){
@@ -839,10 +851,12 @@ function staffDelete_(b){
         school_name:names.join('، '),
         updated_at:now_()
       });
+      bumpStaffRev_();
       return {success:true,detached:true};
     }
   }
   patchRow_('Staff',hit.row,{active:false,updated_at:now_()});
+  bumpStaffRev_();
   return {success:true,detached:false};
 }
 
@@ -3904,7 +3918,7 @@ function payrollDelete_(b){
 function syncStamp_(b){
   auth_(b);
   const ss=getActiveSs_();
-  return {success:true,stamp:ss?String(ss.getLastUpdated().getTime()):''};
+  return {success:true,stamp:ss?String(ss.getLastUpdated().getTime())+'|'+staffRev_():''};
 }
 /* ---------- BACKGROUND ALERTS (Android notifications while the app is closed) ----------
  * A phone registers once (with its normal login session) and gets a long-lived, read-only "alert token".

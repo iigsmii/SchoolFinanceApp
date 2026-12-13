@@ -328,3 +328,17 @@ export function computeStaffPayroll(
     netPayable,
   };
 }
+
+/** Server rows replace local rows with the same id; local-only rows stay (unsent adds). Local order is kept. */
+export function mergeServerWins<T extends { id: string | number }>(remote: T[], local: T[]): T[] {
+  const remoteById = new Map((remote || []).map((r) => [String(r.id), r] as const));
+  const out: T[] = [];
+  const used = new Set<string>();
+  for (const l of local || []) {
+    const id = String(l.id);
+    const r = remoteById.get(id);
+    if (r) { out.push(r); used.add(id); } else out.push(l);
+  }
+  for (const r of remote || []) if (!used.has(String(r.id))) out.push(r);
+  return out;
+}
