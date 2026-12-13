@@ -69,8 +69,11 @@ import com.getcapacitor.BridgeWebChromeClient;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SafeVoiceWebChromeClient extends BridgeWebChromeClient {
+    private final Bridge bridge;
+
     public SafeVoiceWebChromeClient(Bridge bridge) {
         super(bridge);
+        this.bridge = bridge;
     }
 
     @Override
@@ -87,10 +90,10 @@ public class SafeVoiceWebChromeClient extends BridgeWebChromeClient {
         }
 
         boolean hasAudio = !needsAudio || ContextCompat.checkSelfPermission(
-            getBridge().getContext(), Manifest.permission.RECORD_AUDIO
+            bridge.getContext(), Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED;
         boolean hasCamera = !needsVideo || ContextCompat.checkSelfPermission(
-            getBridge().getContext(), Manifest.permission.CAMERA
+            bridge.getContext(), Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED;
 
         // If runtime permissions are already granted, grant synchronously without launching Capacitor's async activity-result race.
