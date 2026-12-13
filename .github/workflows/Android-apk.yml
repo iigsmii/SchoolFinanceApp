@@ -74,6 +74,7 @@ jobs:
           python scripts/install-native-sms.py
           python scripts/install-native-update.py
           python scripts/install-native-alerts.py
+          python scripts/install-native-voice.py
           .icon-venv/bin/python scripts/generate-icons.py
 
       - name: Set Android version

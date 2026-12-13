@@ -633,3 +633,55 @@ export function buildAccountReport(
     feeRows,
   };
 }
+
+export interface ReconciledBankLookup {
+  bankById: Map<number, BankTransaction>;
+  reconciledBankByTxId: Map<number, BankTransaction>;
+}
+
+export function buildReconciledBankLookup(bankTransactions: readonly BankTransaction[]): ReconciledBankLookup {
+  const bankById = new Map<number, BankTransaction>();
+  const reconciledBankByTxId = new Map<number, BankTransaction>();
+  for (const b of bankTransactions) {
+    const id = Number(b.id || 0);
+    if (id > 0) bankById.set(id, b);
+    if (b.reconciled) {
+      const mtx = Number(b.matched_transaction_id || 0);
+      if (mtx !== 0 && !reconciledBankByTxId.has(mtx)) reconciledBankByTxId.set(mtx, b);
+    }
+  }
+  return { bankById, reconciledBankByTxId };
+}
+
+export function resolveLinkedReconciledBankForTx(
+  t: Pick<Transaction, 'id' | 'reconciled' | 'bank_transaction_id'>,
+  lookup: ReconciledBankLookup
+): BankTransaction | undefined {
+  const direct = lookup.reconciledBankByTxId.get(Number(t.id));
+  if (direct) return direct;
+  const bid = Number(t.bank_transaction_id || 0);
+  if (bid > 0) {
+    const b = lookup.bankById.get(bid);
+    if (
+      b &&
+      b.reconciled &&
+      (!b.matched_transaction_id || Number(b.matched_transaction_id) === Number(t.id))
+    ) {
+      return b;
+    }
+  }
+  return undefined;
+}
+
+export function getTransactionReconcileLock(
+  t: Pick<Transaction, 'id' | 'reconciled' | 'bank_transaction_id'>,
+  lookup: ReconciledBankLookup
+): { effectivelyReconciled: boolean; matchedBank?: BankTransaction; linkedBankId: number } {
+  const matchedBank = resolveLinkedReconciledBankForTx(t, lookup);
+  const effectivelyReconciled = Boolean(t.reconciled || matchedBank);
+  const linkedBankId = Number(
+    matchedBank?.id || (effectivelyReconciled ? t.bank_transaction_id : 0) || 0
+  );
+  return { effectivelyReconciled, matchedBank, linkedBankId };
+}
+

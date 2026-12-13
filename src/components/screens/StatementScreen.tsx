@@ -25,21 +25,26 @@ import {
 import { AttachmentImg } from '../AttachmentImg';
 import { AttachmentViewer } from '../AttachmentViewer';
 import { setNavHint, takeNavHint } from '../../utils/alerts';
+import { buildReconciledBankLookup, getTransactionReconcileLock } from '../../utils/bankReconcile';
 
 export const StatementScreen: React.FC = () => {
   const {
     students,
     transactions,
+    bankTransactions,
     currentUser,
     accentColor,
     getStudentBalance,
     deleteTransaction,
+    unlinkAndDeleteTransaction,
     updateTransaction,
     cheques,
     setCurrentScreen,
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
+  const reconcileLookup = useMemo(() => buildReconciledBankLookup(bankTransactions), [bankTransactions]);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const deferredQuery = useDeferredValue(searchQuery);
@@ -73,11 +78,41 @@ export const StatementScreen: React.FC = () => {
     const mine = isSenior || String(tx.registered_by ?? '') === String(currentUser?.id ?? '');
     if (!mine) return { ok: false };
     if ((tx.review_status || 'approved') === 'delete_pending') return { ok: false, reason: 'درخواست حذف این سند در انتظار تصمیم مدیر ارشد است.' };
-    if (tx.reconciled) return { ok: false, reason: 'با صورتحساب بانک تطبیق شده؛ ابتدا تطبیق بانکی را لغو کنید.' };
+    if (getTransactionReconcileLock(tx, reconcileLookup).effectivelyReconciled) {
+      return { ok: false, reason: 'با صورتحساب بانک تطبیق شده؛ ابتدا تطبیق بانکی را لغو کنید.' };
+    }
     if (tx.kind === 'شهریه' && cheques.some((cheque) => Number(cheque.tuition_id) === Number(tx.id) && cheque.status !== 'returned' && cheque.status !== 'bounced')) {
       return { ok: false, reason: 'این پرداخت از روی چک ثبت شده؛ آن را از صفحه چک‌ها ویرایش کنید.' };
     }
     return { ok: true };
+  };
+
+  const handleDeleteTx = (t: Transaction) => {
+    const status = t.review_status || 'approved';
+    if (status === 'delete_pending') {
+      setActionNotice('درخواست حذف این سند قبلاً ثبت شده و در انتظار تصمیم مدیر ارشد است.');
+      return;
+    }
+    const { effectivelyReconciled, linkedBankId } = getTransactionReconcileLock(t, reconcileLookup);
+    if (effectivelyReconciled && !isSenior) {
+      setActionNotice('این سند با صورتحساب بانک تطبیق شده است؛ برای حذف ابتدا باید مدیر ارشد تطبیق بانکی را لغو کند.');
+      return;
+    }
+    if (effectivelyReconciled && isSenior) {
+      if (linkedBankId > 0) {
+        if (window.confirm('این سند با صورتحساب بانک تطبیق شده است. ابتدا تطبیق بانکی آن لغو و سپس سند حذف شود؟')) {
+          unlinkAndDeleteTransaction(t.id, linkedBankId);
+        }
+      } else if (window.confirm('آیا از حذف این سند مطمئن هستید؟')) {
+        deleteTransaction(t.id);
+      }
+      return;
+    }
+    const needsRequest = status === 'approved' && !isSenior;
+    const msg = needsRequest
+      ? 'این سند تأیید شده است. درخواست حذف برای بررسی مدیر ارشد ارسال شود؟'
+      : 'آیا از حذف این تراکنش مطمئن هستید؟';
+    if (window.confirm(msg)) deleteTransaction(t.id);
   };
 
   const handleEditTx = (tx: Transaction) => {
@@ -139,6 +174,17 @@ export const StatementScreen: React.FC = () => {
       <Header title="ریز گردش حساب و فاکتور" />
 
       <main className="max-w-4xl mx-auto px-4 py-6 space-y-5">
+        {actionNotice && (
+          <div className="flex items-start justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950 shadow-xs">
+            <div className="flex items-start gap-2">
+              <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>{actionNotice}</span>
+            </div>
+            <button type="button" onClick={() => setActionNotice(null)} className="text-amber-700 hover:text-amber-950 shrink-0" aria-label="بستن">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {/* Search Student Box */}
         <div className="bg-white rounded-3xl p-5 border border-[#e5dde8] shadow-xs space-y-3">
           <div className="flex flex-col sm:flex-row gap-3">
@@ -235,17 +281,35 @@ export const StatementScreen: React.FC = () => {
                               <Pencil className="w-3 h-3" /> ویرایش
                             </button>
                           ) : permission.reason ? (
-                            <button type="button" onClick={() => window.alert(permission.reason)} title={permission.reason} className="p-1.5 text-gray-400"><Lock className="w-3.5 h-3.5" /></button>
+                            <button type="button" onClick={() => setActionNotice(permission.reason!)} title={permission.reason} className="p-1.5 text-gray-400"><Lock className="w-3.5 h-3.5" /></button>
                           ) : null;
                         })()}
-                        {t.review_status !== 'delete_pending' && (
-                          <button type="button" onClick={() => {
-                            const needsRequest = (t.review_status || 'approved') === 'approved' && !isSenior;
-                            if (window.confirm(needsRequest ? 'این سند تأیید شده است. درخواست حذف برای بررسی مدیر ارشد ارسال شود؟' : 'آیا از حذف این تراکنش مطمئن هستید؟')) deleteTransaction(t.id);
-                          }} className="rounded-lg p-1.5 text-gray-400 hover:bg-rose-50 hover:text-rose-600" title={t.review_status === 'approved' && !isSenior ? 'درخواست حذف' : 'حذف تراکنش'}>
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        {t.review_status !== 'delete_pending' && (() => {
+                          const { effectivelyReconciled } = getTransactionReconcileLock(t, reconcileLookup);
+                          const lockBlockedForNonSenior = effectivelyReconciled && !isSenior;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTx(t)}
+                              className={`rounded-lg p-1.5 transition-colors ${
+                                lockBlockedForNonSenior
+                                  ? 'text-gray-300 hover:bg-gray-100 cursor-not-allowed'
+                                  : 'text-gray-400 hover:bg-rose-50 hover:text-rose-600'
+                              }`}
+                              title={
+                                lockBlockedForNonSenior
+                                  ? 'با بانک تطبیق شده؛ برای حذف ابتدا تطبیق باید لغو شود'
+                                  : effectivelyReconciled && isSenior
+                                  ? 'لغو تطبیق بانکی و حذف سند'
+                                  : t.review_status === 'approved' && !isSenior
+                                  ? 'درخواست حذف'
+                                  : 'حذف تراکنش'
+                              }
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -376,17 +440,35 @@ export const StatementScreen: React.FC = () => {
                                       <Pencil className="w-3 h-3" /> ویرایش
                                     </button>
                                   ) : permission.reason ? (
-                                    <button type="button" onClick={() => window.alert(permission.reason)} title={permission.reason} className="p-1.5 text-gray-400"><Lock className="w-3.5 h-3.5" /></button>
+                                    <button type="button" onClick={() => setActionNotice(permission.reason!)} title={permission.reason} className="p-1.5 text-gray-400"><Lock className="w-3.5 h-3.5" /></button>
                                   ) : null;
                                 })()}
-                                {t.review_status !== 'delete_pending' && (
-                                  <button type="button" onClick={() => {
-                                    const needsRequest = (t.review_status || 'approved') === 'approved' && !isSenior;
-                                    if (window.confirm(needsRequest ? 'این سند تأیید شده است. درخواست حذف برای بررسی مدیر ارشد ارسال شود؟' : 'آیا از حذف این تراکنش مطمئن هستید؟')) deleteTransaction(t.id);
-                                  }} className="rounded-lg p-1.5 text-gray-400 hover:bg-rose-50 hover:text-rose-600" title={t.review_status === 'approved' && !isSenior ? 'درخواست حذف' : 'حذف تراکنش'}>
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
+                                {t.review_status !== 'delete_pending' && (() => {
+                                  const { effectivelyReconciled } = getTransactionReconcileLock(t, reconcileLookup);
+                                  const lockBlockedForNonSenior = effectivelyReconciled && !isSenior;
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteTx(t)}
+                                      className={`rounded-lg p-1.5 transition-colors ${
+                                        lockBlockedForNonSenior
+                                          ? 'text-gray-300 hover:bg-gray-100 cursor-not-allowed'
+                                          : 'text-gray-400 hover:bg-rose-50 hover:text-rose-600'
+                                      }`}
+                                      title={
+                                        lockBlockedForNonSenior
+                                          ? 'با بانک تطبیق شده؛ برای حذف ابتدا تطبیق باید لغو شود'
+                                          : effectivelyReconciled && isSenior
+                                          ? 'لغو تطبیق بانکی و حذف سند'
+                                          : t.review_status === 'approved' && !isSenior
+                                          ? 'درخواست حذف'
+                                          : 'حذف تراکنش'
+                                      }
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  );
+                                })()}
                               </div>
                             </td>
                           </tr>

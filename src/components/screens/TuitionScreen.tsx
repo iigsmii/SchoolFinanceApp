@@ -23,12 +23,17 @@ import {
   XCircle,
   Clock,
   Eye,
+  Info,
+  Landmark,
+  Mic,
 } from 'lucide-react';
 import { ReceiptImageUploader } from '../ReceiptImageUploader';
 import { InvoicePrintModal } from '../InvoicePrintModal';
+import { VoiceTransactionModal } from '../VoiceTransactionModal';
 import { matchesStudentSearch } from '../../utils/studentSearch';
 import { takeNavHint } from '../../utils/alerts';
 import { AttachmentViewer } from '../AttachmentViewer';
+import { buildReconciledBankLookup, getTransactionReconcileLock } from '../../utils/bankReconcile';
 
 const PAYMENT_METHODS = ['پول نقد', 'کارت به کارت', 'کارت خوان', 'چک'];
 
@@ -70,6 +75,7 @@ export const TuitionScreen: React.FC = () => {
     students,
     schools,
     transactions,
+    bankTransactions,
     currentUser,
     accentColor,
     getStudentBalance,
@@ -78,12 +84,15 @@ export const TuitionScreen: React.FC = () => {
     addTuitionPayment,
     addBulkDebt,
     deleteTransaction,
+    unlinkAndDeleteTransaction,
     approveTransaction,
     rejectTransaction,
     updateTransaction,
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
+  const reconcileLookup = useMemo(() => buildReconciledBankLookup(bankTransactions), [bankTransactions]);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [invoiceStudent, setInvoiceStudent] = useState<Student | null>(null);
 
   // Selected student state
@@ -95,6 +104,7 @@ export const TuitionScreen: React.FC = () => {
   // Modals state
   const [modalType, setModalType] = useState<'debt' | 'payment' | 'bulk_debt' | 'discount' | null>(null);
   useBackClose(modalType !== null, () => setModalType(null));
+  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [selectedAttachment, setSelectedAttachment] = useState<{ url: string; title: string } | null>(null);
   useBackClose(!!selectedAttachment, () => setSelectedAttachment(null));
   const [rejectModalTx, setRejectModalTx] = useState<Transaction | null>(null);
@@ -162,8 +172,16 @@ export const TuitionScreen: React.FC = () => {
     if (!tx) return;
     const student = students.find((item) => Number(item.id) === Number(tx.student_id));
     if (!student) return;
-    setEditingPayment(tx);
     setSelectedStudent(student);
+    if ((tx.review_status || 'approved') === 'delete_pending') {
+      setActionNotice('درخواست حذف این پرداخت در انتظار تصمیم مدیر ارشد است.');
+      return;
+    }
+    if (getTransactionReconcileLock(tx, reconcileLookup).effectivelyReconciled) {
+      setActionNotice('این پرداخت با صورتحساب بانک تطبیق شده است؛ برای ویرایش ابتدا تطبیق بانکی آن را لغو کنید.');
+      return;
+    }
+    setEditingPayment(tx);
     setFormAmount(Number(tx.amount || 0).toLocaleString('en-US'));
     setFormJalaliDate(tx.date ? jalaliFromGregorian(String(tx.date).slice(0, 10)) : todayJalali());
     setFormDesc(String(tx.description || tx.comment || ''));
@@ -482,11 +500,32 @@ export const TuitionScreen: React.FC = () => {
       <Header title="دریافت و ثبت شهریه" />
 
       <main className="max-w-4xl mx-auto px-4 py-6 space-y-6">
+        {actionNotice && (
+          <div className="flex items-start justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950 shadow-xs">
+            <div className="flex items-start gap-2">
+              <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>{actionNotice}</span>
+            </div>
+            <button type="button" onClick={() => setActionNotice(null)} className="text-amber-700 hover:text-amber-950 shrink-0" aria-label="بستن">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {/* Search Student Section */}
         <div className="bg-white rounded-3xl p-5 border border-[#e5dde8] shadow-xs">
-          <label className="block text-xs font-bold text-[#341648] mb-2">
-            جست‌وجوی دانش‌آموز جهت ثبت یا مشاهده سوابق شهریه:
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <label className="block text-xs font-bold text-[#341648]">
+              جست‌وجوی دانش‌آموز جهت ثبت یا مشاهده سوابق شهریه:
+            </label>
+            <button
+              type="button"
+              onClick={() => setIsVoiceModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#62205f] border border-purple-200 text-xs font-bold shadow-2xs active:scale-95 transition-all"
+            >
+              <Mic className="w-3.5 h-3.5" />
+              <span>ثبت صوتی شهریه</span>
+            </button>
+          </div>
           <PersianSearchInput
             value={searchQuery}
             onChange={setSearchQuery}
@@ -629,6 +668,9 @@ export const TuitionScreen: React.FC = () => {
                   const isApproved = status === 'approved';
                   const isRejected = status === 'rejected';
                   const isPending = status === 'pending';
+                  const isDeletePending = status === 'delete_pending';
+                  const { effectivelyReconciled, linkedBankId } = getTransactionReconcileLock(tx, reconcileLookup);
+                  const lockBlockedForNonSenior = effectivelyReconciled && !isSenior;
 
                   const cardClass = isApproved
                     ? 'border-emerald-200 bg-emerald-50/15'
@@ -675,6 +717,18 @@ export const TuitionScreen: React.FC = () => {
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
                               <Clock className="w-3 h-3 text-amber-700" />
                               در انتظار بررسی ارشد
+                            </span>
+                          )}
+                          {isDeletePending && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-orange-100 text-orange-900 border border-orange-300">
+                              <Clock className="w-3 h-3 text-orange-700" />
+                              درخواست حذف در انتظار بررسی
+                            </span>
+                          )}
+                          {effectivelyReconciled && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-teal-100 text-teal-900 border border-teal-300">
+                              <Landmark className="w-3 h-3 text-teal-700" />
+                              تطبیق یافته با بانک
                             </span>
                           )}
                         </div>
@@ -746,17 +800,49 @@ export const TuitionScreen: React.FC = () => {
                           </div>
                         )}
 
-                        <button
-                          onClick={() => {
-                            if (window.confirm('آیا از حذف این تراکنش اطمینان دارید؟')) {
-                              deleteTransaction(tx.id);
+                        {!isDeletePending && (
+                          <button
+                            onClick={() => {
+                              if (lockBlockedForNonSenior) {
+                                setActionNotice('این تراکنش با صورتحساب بانک تطبیق شده است؛ برای حذف ابتدا باید مدیر ارشد تطبیق بانکی را لغو کند.');
+                                return;
+                              }
+                              if (effectivelyReconciled && isSenior) {
+                                if (linkedBankId > 0) {
+                                  if (window.confirm('این تراکنش با صورتحساب بانک تطبیق شده است. ابتدا تطبیق بانکی آن لغو و سپس سند حذف شود؟')) {
+                                    unlinkAndDeleteTransaction(tx.id, linkedBankId);
+                                  }
+                                } else if (window.confirm('آیا از حذف این تراکنش اطمینان دارید؟')) {
+                                  deleteTransaction(tx.id);
+                                }
+                                return;
+                              }
+                              const needsRequest = isApproved && !isSenior;
+                              const msg = needsRequest
+                                ? 'این سند تأیید شده است. درخواست حذف برای بررسی مدیر ارشد ارسال شود؟'
+                                : 'آیا از حذف این تراکنش مطمئن هستید؟';
+                              if (window.confirm(msg)) {
+                                deleteTransaction(tx.id);
+                              }
+                            }}
+                            className={`p-1.5 rounded-xl transition-colors ${
+                              lockBlockedForNonSenior
+                                ? 'text-gray-300 hover:bg-gray-100 cursor-not-allowed'
+                                : 'text-rose-500 hover:text-rose-700 hover:bg-rose-50'
+                            }`}
+                            title={
+                              lockBlockedForNonSenior
+                                ? 'با بانک تطبیق شده؛ برای حذف ابتدا تطبیق باید لغو شود'
+                                : effectivelyReconciled && isSenior
+                                ? 'لغو تطبیق بانکی و حذف تراکنش'
+                                : isApproved && !isSenior
+                                ? 'درخواست حذف'
+                                : 'حذف تراکنش'
                             }
-                          }}
-                          className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-xl transition-colors"
-                          title="حذف تراکنش"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -1571,6 +1657,12 @@ export const TuitionScreen: React.FC = () => {
       )}
 
       {selectedAttachment && <AttachmentViewer attachment={selectedAttachment} onClose={() => setSelectedAttachment(null)} />}
+
+      <VoiceTransactionModal
+        isOpen={isVoiceModalOpen}
+        onClose={() => setIsVoiceModalOpen(false)}
+        defaultKind="tuition"
+      />
     </div>
   );
 };
