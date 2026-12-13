@@ -37,6 +37,8 @@ const {
   extractBankCodes,
   codeOf,
   sameBankCode,
+  buildReconciledBankLookup,
+  getTransactionReconcileLock,
 } = require(path.join(outDir, 'utils/bankReconcile.js'));
 const { parseBankExcel } = require(path.join(outDir, 'utils/bankExcel.js'));
 
@@ -192,6 +194,37 @@ try {
     claimMatches.map((m) => [m.bankId, m.txId]),
     [[211, 901]],
     'Personal-pocket expenses must be ignored while multi-school manager settlements match',
+  );
+
+  // Reconcile lock lookup checks across direct flag, reverse bank matched_transaction_id, and bank_transaction_id
+  const lockLookup = buildReconciledBankLookup([
+    bank(501, { reconciled: true, matched_transaction_id: 100501 }),
+    bank(502, { reconciled: true, matched_transaction_id: undefined }),
+    bank(503, { reconciled: false, matched_transaction_id: 100503 }),
+  ]);
+  assert.deepEqual(
+    (() => {
+      const r = getTransactionReconcileLock(tx(100501, { reconciled: false, bank_transaction_id: undefined }), lockLookup);
+      return { effectivelyReconciled: r.effectivelyReconciled, linkedBankId: r.linkedBankId };
+    })(),
+    { effectivelyReconciled: true, linkedBankId: 501 },
+    'Reverse matched_transaction_id on reconciled bank row must lock the expense even if tx.reconciled is false',
+  );
+  assert.deepEqual(
+    (() => {
+      const r = getTransactionReconcileLock(tx(100502, { reconciled: false, bank_transaction_id: 502 }), lockLookup);
+      return { effectivelyReconciled: r.effectivelyReconciled, linkedBankId: r.linkedBankId };
+    })(),
+    { effectivelyReconciled: true, linkedBankId: 502 },
+    'Direct bank_transaction_id to reconciled bank row must lock the transaction',
+  );
+  assert.deepEqual(
+    (() => {
+      const r = getTransactionReconcileLock(tx(100503, { reconciled: false, bank_transaction_id: 503 }), lockLookup);
+      return { effectivelyReconciled: r.effectivelyReconciled, linkedBankId: r.linkedBankId };
+    })(),
+    { effectivelyReconciled: false, linkedBankId: 0 },
+    'Unreconciled bank row must not treat transaction as bank-locked',
   );
 
   // Client Excel parsing: generic Excel with reference & voucher & .0 suffixes

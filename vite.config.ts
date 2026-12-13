@@ -45,12 +45,51 @@ function googleSheetsDevProxy(): Plugin {
   };
 }
 
+function disableHmrClientSocket(): Plugin {
+  let hmrDisabled = false;
+  return {
+    name: 'disable-hmr-client-socket',
+    apply: 'serve',
+    configResolved(config) {
+      hmrDisabled = config.server.hmr === false;
+    },
+    configureServer(server) {
+      // Unregister any previously installed VitePWA dev service worker so stale precached HTML/errors clear automatically.
+      server.middlewares.use((req, res, next) => {
+        if (req.url?.startsWith('/dev-sw.js')) {
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(
+            "self.addEventListener('install', () => self.skipWaiting());\n" +
+              "self.addEventListener('activate', (e) => e.waitUntil(self.registration.unregister().then(() => self.clients.matchAll()).then((clients) => clients.forEach((c) => c.navigate(c.url)))));\n"
+          );
+          return;
+        }
+        next();
+      });
+    },
+    transform(code, id) {
+      if (
+        hmrDisabled &&
+        id.replace(/\\/g, '/').endsWith('/vite/dist/client/client.mjs')
+      ) {
+        return code.replace(
+          /const transport = normalizeModuleRunnerTransport\([\s\S]*?\n\);\n/,
+          'const transport = normalizeModuleRunnerTransport({ async connect() {}, async disconnect() {}, async send() {} });\n'
+        );
+      }
+    },
+  };
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
     googleSheetsDevProxy(),
+    disableHmrClientSocket(),
     VitePWA({
       registerType: 'prompt',
       includeAssets: ['apple-touch-icon.png', 'icon.svg', 'app-logo.jpg', 'pwa-192x192.png', 'pwa-512x512.png'],
@@ -120,13 +159,13 @@ export default defineConfig({
         ],
       },
       devOptions: {
-        enabled: true,
-        type: 'module',
+        enabled: false,
       },
     }),
   ],
   server: {
     port: 3000,
     host: '0.0.0.0',
+    hmr: false,
   },
 });

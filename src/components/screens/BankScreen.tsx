@@ -43,6 +43,7 @@ import {
   autoMatchBankRows,
   bankMatchesTxCode,
   buildAccountReport,
+  bankLineIdentity,
   buildTerminalRegistry,
   classifyStream,
   isBankEligibleTransaction,
@@ -98,6 +99,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     reconcileBank,
     applyBulkBankMatches,
     importBankTransactions,
+    bankUploadReport,
     clearImportedBankTransactions,
     updateBankTransaction,
     unlinkBankMatch,
@@ -602,10 +604,27 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     }
 
     const feeCategory = categories.find((c) => c.id === '10' || c.name.includes('کارمزد'))?.id || '10';
+    // One REAL bank line may exist as several rows (re-imported lists get new ids, maybe another school):
+    // when any copy already has an expense, the other copies must not get a second one.
+    const expenseTxs = transactions.filter((t) => t.kind === 'هزینه');
+    const expenseTxIds = new Set(expenseTxs.map((t) => Number(t.id)));
+    const expenseBankIds = new Set(expenseTxs.map((t) => Number(t.bank_transaction_id || 0)).filter((n) => n > 0));
+    const registeredIdentities = new Set<string>();
+    bankTransactions.forEach((b) => {
+      const hasExpense = expenseBankIds.has(Number(b.id)) || (!!b.matched_transaction_id && expenseTxIds.has(Number(b.matched_transaction_id)));
+      if (!hasExpense) return;
+      const ident = bankLineIdentity(b);
+      if (ident.strong) registeredIdentities.add(ident.key);
+    });
     const unregisteredFees = bankTransactions.filter((b) => {
       if (b.reconciled || excludeBankIds.has(b.id)) return false;
       if (!rowBelongsToAccount(b, selectedBankAccount)) return false;
       if (getTransactionStream(b) !== 'fees') return false;
+      const ident = bankLineIdentity(b);
+      if (ident.strong) {
+        if (registeredIdentities.has(ident.key)) return false;
+        registeredIdentities.add(ident.key); // later copies of the same line in this pass are skipped
+      }
       // Do not create a second expense when a previous auto-fee request already
       // stored this bank row id on its expense/ledger record but the Bank-side link is missing.
       const alreadyRegistered = transactions.some((t) =>
@@ -901,13 +920,19 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         const keyOf = (b: { date: string; amount: number; tracking_code?: string; reference_number?: string; pos_reference_code?: string; terminal_number?: string; direction?: string; source_card_number?: string }) =>
           [b.date, b.amount, b.tracking_code || '', b.reference_number || '', b.pos_reference_code || '', normalizeTerminal(b.terminal_number), b.direction || '', normalizeCard(b.source_card_number)].join('|');
         const existing = new Set(bankTransactions.filter((b) => rowBelongsToAccount(b, account)).map(keyOf));
+        // Identity of the real bank line (account|date|amount|pos/ref/tracking code); unlike keyOf it survives the
+        // amount coming back from the sheet as text ("2,800") or a re-import producing different row ids.
+        const existingIdentities = new Set<string>();
+        bankTransactions.forEach((b) => { const i = bankLineIdentity(b); if (i.strong) existingIdentities.add(i.key); });
         // Also deduplicate rows within the file being imported. A filter against
         // the pre-import set alone lets identical rows in the same workbook all pass.
         const seen = new Set(existing);
         const fresh = parsed.rows.filter((r) => {
           const key = keyOf(r);
-          if (seen.has(key)) return false;
+          const ident = bankLineIdentity(r);
+          if (seen.has(key) || (ident.strong && existingIdentities.has(ident.key))) return false;
           seen.add(key);
+          if (ident.strong) existingIdentities.add(ident.key);
           return true;
         });
         const duplicates = parsed.rows.length - fresh.length;
@@ -931,6 +956,17 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     };
     reader.readAsArrayBuffer(file);
   };
+
+  // The server also dedupes by the real bank line; tell the user how many rows it recognised as already imported.
+  useEffect(() => {
+    if (!bankUploadReport) return;
+    const parts = [
+      bankUploadReport.skippedDuplicates > 0 ? `سرور ${bankUploadReport.skippedDuplicates} ردیف تکراری (قبلاً وارد شده) را نادیده گرفت` : '',
+      bankUploadReport.feesSkippedDuplicate > 0 ? `${bankUploadReport.feesSkippedDuplicate} کارمزد تکراری دوباره در هزینه‌ها ثبت نشد` : '',
+    ].filter(Boolean).join(' و ');
+    if (parts) setBannerNotice({ text: `${parts}.`, type: 'info' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bankUploadReport]);
 
   // Run automatic matching on freshly imported rows (server handles bulk fee auto-registration inside bank_upload).
   useEffect(() => {

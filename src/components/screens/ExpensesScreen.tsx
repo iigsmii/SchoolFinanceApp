@@ -29,12 +29,18 @@ import {
   Filter,
   Building2,
   BarChart3,
+  Info,
+  Lock,
+  Landmark as BankLinkIcon,
+  Mic,
 } from 'lucide-react';
 import { ReceiptImageUploader } from '../ReceiptImageUploader';
 import { AttachmentViewer } from '../AttachmentViewer';
+import { VoiceTransactionModal } from '../VoiceTransactionModal';
 import { postToAppsScript } from '../../services/googleSheets';
 import { takeNavHint } from '../../utils/alerts';
 import { paginate } from '../../utils/pagination';
+import { buildReconciledBankLookup, getTransactionReconcileLock } from '../../utils/bankReconcile';
 
 const EXPENSE_PAGE_SIZE = 50;
 
@@ -74,6 +80,7 @@ const amountInTomanWords = (rawAmount: string): string => {
 export const ExpensesScreen: React.FC = () => {
   const {
     transactions,
+    bankTransactions,
     categories,
     schools,
     currentUser,
@@ -82,6 +89,7 @@ export const ExpensesScreen: React.FC = () => {
     addExpense,
     updateExpense,
     deleteExpense,
+    unlinkAndDeleteTransaction,
     approveTransaction,
     rejectTransaction,
     addCategory,
@@ -89,9 +97,12 @@ export const ExpensesScreen: React.FC = () => {
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
+  const reconcileLookup = useMemo(() => buildReconciledBankLookup(bankTransactions), [bankTransactions]);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   useBackClose(isModalOpen, () => setIsModalOpen(false));
+  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [isCatModalOpen, setIsCatModalOpen] = useState(false);
   useBackClose(isCatModalOpen, () => setIsCatModalOpen(false));
   const [editingExpense, setEditingExpense] = useState<Transaction | null>(null);
@@ -562,6 +573,16 @@ export const ExpensesScreen: React.FC = () => {
   };
 
   const openEditModal = (t: Transaction) => {
+    const status = t.review_status || 'approved';
+    if (status === 'delete_pending') {
+      setActionNotice('درخواست حذف این هزینه در انتظار تصمیم مدیر ارشد است.');
+      return;
+    }
+    const { effectivelyReconciled } = getTransactionReconcileLock(t, reconcileLookup);
+    if (effectivelyReconciled) {
+      setActionNotice('این هزینه با صورتحساب بانک تطبیق شده است؛ برای ویرایش ابتدا تطبیق بانکی آن را از بخش تراکنش‌ها یا صورتحساب بانک لغو کنید.');
+      return;
+    }
     setEditingExpense(t);
     setFormCategoryId(String(t.expense_category_id || '1'));
     setFormAmount(Number(t.amount).toLocaleString('en-US'));
@@ -653,9 +674,35 @@ export const ExpensesScreen: React.FC = () => {
     }
   };
 
-  const handleDelete = (id: number) => {
-    if (window.confirm('آیا از حذف این هزینه اطمینان دارید؟')) {
-      deleteExpense(id);
+  const handleDelete = (t: Transaction) => {
+    const status = t.review_status || 'approved';
+    if (status === 'delete_pending') {
+      setActionNotice('درخواست حذف این هزینه قبلاً ثبت شده و در انتظار تصمیم مدیر ارشد است.');
+      return;
+    }
+    const { effectivelyReconciled, linkedBankId } = getTransactionReconcileLock(t, reconcileLookup);
+    if (effectivelyReconciled && !isSenior) {
+      setActionNotice('این هزینه با صورتحساب بانک تطبیق شده است؛ برای حذف ابتدا باید مدیر ارشد تطبیق بانکی را لغو کند.');
+      return;
+    }
+    if (effectivelyReconciled && isSenior) {
+      if (linkedBankId > 0) {
+        if (window.confirm('این هزینه با صورتحساب بانک تطبیق شده است. ابتدا تطبیق بانکی آن لغو و سپس سند حذف شود؟')) {
+          unlinkAndDeleteTransaction(t.id, linkedBankId);
+          setIsModalOpen(false);
+        }
+      } else if (window.confirm('آیا از حذف این هزینه اطمینان دارید؟')) {
+        deleteExpense(t.id);
+        setIsModalOpen(false);
+      }
+      return;
+    }
+    const needsRequest = status === 'approved' && !isSenior;
+    const msg = needsRequest
+      ? 'این هزینه تأیید شده است. درخواست حذف برای بررسی مدیر ارشد ارسال شود؟'
+      : 'آیا از حذف این هزینه اطمینان دارید؟';
+    if (window.confirm(msg)) {
+      deleteExpense(t.id);
       setIsModalOpen(false);
     }
   };
@@ -698,6 +745,17 @@ export const ExpensesScreen: React.FC = () => {
       <Header title="هزینه‌های مدرسه" />
 
       <main className="max-w-4xl mx-auto px-4 py-6 space-y-5">
+        {actionNotice && (
+          <div className="flex items-start justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950 shadow-xs">
+            <div className="flex items-start gap-2">
+              <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>{actionNotice}</span>
+            </div>
+            <button type="button" onClick={() => setActionNotice(null)} className="text-amber-700 hover:text-amber-950 shrink-0" aria-label="بستن">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {/* Action Buttons */}
         <div className="flex flex-col sm:flex-row gap-3">
           <button
@@ -707,6 +765,15 @@ export const ExpensesScreen: React.FC = () => {
           >
             <PlusCircle className="w-5 h-5" />
             ثبت هزینه جدید
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsVoiceModalOpen(true)}
+            className="py-3.5 px-4 rounded-2xl bg-purple-50 hover:bg-purple-100 text-[#62205f] border border-purple-200 font-bold text-sm shadow-xs active:scale-95 transition-all flex items-center justify-center gap-2"
+          >
+            <Mic className="w-5 h-5" />
+            <span>ثبت صوتی هزینه</span>
           </button>
 
           <button
@@ -983,6 +1050,8 @@ export const ExpensesScreen: React.FC = () => {
                   const isApproved = status === 'approved';
                   const isRejected = status === 'rejected';
                   const isPending = status === 'pending';
+                  const isDeletePending = status === 'delete_pending';
+                  const { effectivelyReconciled } = getTransactionReconcileLock(t, reconcileLookup);
 
                   const cardBorderClass = isApproved
                     ? 'border-emerald-300 bg-emerald-50/15'
@@ -1038,6 +1107,18 @@ export const ExpensesScreen: React.FC = () => {
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
                               <Clock className="w-3.5 h-3.5 text-amber-700" />
                               در انتظار تأیید مدیر ارشد
+                            </span>
+                          )}
+                          {isDeletePending && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-orange-100 text-orange-900 border border-orange-300">
+                              <Clock className="w-3.5 h-3.5 text-orange-700" />
+                              درخواست حذف در انتظار بررسی
+                            </span>
+                          )}
+                          {effectivelyReconciled && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-teal-100 text-teal-900 border border-teal-300">
+                              <BankLinkIcon className="w-3 h-3 text-teal-700" />
+                              تطبیق یافته با بانک
                             </span>
                           )}
                         </div>
@@ -1127,20 +1208,49 @@ export const ExpensesScreen: React.FC = () => {
                             </div>
                           )}
 
-                          <button
-                            onClick={() => openEditModal(t)}
-                            className="p-2 text-[#62205f] hover:bg-purple-50 rounded-xl transition-colors"
-                            title="ویرایش هزینه"
-                          >
-                            <Edit2 className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => handleDelete(t.id)}
-                            className="p-2 text-rose-500 hover:bg-rose-50 rounded-xl transition-colors"
-                            title="حذف هزینه"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {effectivelyReconciled || isDeletePending ? (
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(t)}
+                              className="p-2 text-gray-400 hover:bg-gray-50 rounded-xl transition-colors"
+                              title={
+                                isDeletePending
+                                  ? 'درخواست حذف این هزینه در انتظار تصمیم مدیر ارشد است'
+                                  : 'با صورتحساب بانک تطبیق شده؛ برای ویرایش ابتدا تطبیق بانکی را لغو کنید'
+                              }
+                            >
+                              <Lock className="w-4 h-4" />
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => openEditModal(t)}
+                              className="p-2 text-[#62205f] hover:bg-purple-50 rounded-xl transition-colors"
+                              title="ویرایش هزینه"
+                            >
+                              <Edit2 className="w-4 h-4" />
+                            </button>
+                          )}
+                          {!isDeletePending && (
+                            <button
+                              onClick={() => handleDelete(t)}
+                              className={`p-2 rounded-xl transition-colors ${
+                                effectivelyReconciled && !isSenior
+                                  ? 'text-gray-300 hover:bg-gray-100 cursor-not-allowed'
+                                  : 'text-rose-500 hover:bg-rose-50'
+                              }`}
+                              title={
+                                effectivelyReconciled && !isSenior
+                                  ? 'با بانک تطبیق شده؛ برای حذف ابتدا تطبیق باید لغو شود'
+                                  : effectivelyReconciled && isSenior
+                                  ? 'لغو تطبیق بانکی و حذف هزینه'
+                                  : isApproved && !isSenior
+                                  ? 'درخواست حذف'
+                                  : 'حذف هزینه'
+                              }
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1500,6 +1610,12 @@ export const ExpensesScreen: React.FC = () => {
           </div>
         </div>
       )}
+
+      <VoiceTransactionModal
+        isOpen={isVoiceModalOpen}
+        onClose={() => setIsVoiceModalOpen(false)}
+        defaultKind="expense"
+      />
     </div>
   );
 };

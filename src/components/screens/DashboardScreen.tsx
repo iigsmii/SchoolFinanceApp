@@ -8,6 +8,7 @@ import { describeFailedItem } from '../../utils/outboxDescribe';
 import { TuitionMonthlyChart } from '../TuitionMonthlyChart';
 import { ManagerFeedbackModal } from '../ManagerFeedbackModal';
 import { StaffOccasionSmsModal, type AudienceFilter } from '../StaffOccasionSmsModal';
+import { VoiceTransactionModal } from '../VoiceTransactionModal';
 import { AttachmentImg } from '../AttachmentImg';
 import { PersianSearchInput } from '../PersianSearchInput';
 import {
@@ -43,6 +44,7 @@ import {
   Loader2,
   Cake,
   Send,
+  Mic,
   User as UserIcon,
 } from 'lucide-react';
 import {
@@ -125,6 +127,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     staffIds?: number[];
     audience?: AudienceFilter;
   }>({ open: false });
+  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [birthdayDismissTick, setBirthdayDismissTick] = useState(0);
 
   const upcomingBirthdays = useMemo(
@@ -341,6 +344,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
   const displayedDebtors = showAllDebtors ? gradeFilteredDebtors : gradeFilteredDebtors.slice(0, 5);
 
   const menuItems = [
+    { id: 'voice_tx', label: 'ثبت صوتی تراکنش', icon: Mic, color: 'text-purple-700', bg: 'bg-purple-100' },
     { id: 'students', label: 'دانش‌آموزان', icon: Users, color: 'text-blue-600', bg: 'bg-blue-50' },
     { id: 'tuition', label: 'دریافت شهریه', icon: CreditCard, color: 'text-emerald-600', bg: 'bg-emerald-50' },
     { id: 'finance_overview', label: 'گزارش مالی و بدهکاران', icon: TrendingUp, color: 'text-purple-600', bg: 'bg-purple-50' },
@@ -982,7 +986,9 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 key={item.id}
                 onClick={() => {
                   playClickSound();
-                  if (item.id === 'feedback_modal') {
+                  if (item.id === 'voice_tx') {
+                    setIsVoiceModalOpen(true);
+                  } else if (item.id === 'feedback_modal') {
                     setFeedbackModalDefaultTab('new');
                     setIsFeedbackModalOpen(true);
                   } else if (item.id === 'staff_sms') {
@@ -1417,6 +1423,12 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
         initialTemplateId={staffSmsModal.templateId}
         initialSelectedStaffIds={staffSmsModal.staffIds}
         initialAudienceFilter={staffSmsModal.audience}
+      />
+
+      {/* Voice Smart Transaction Modal */}
+      <VoiceTransactionModal
+        isOpen={isVoiceModalOpen}
+        onClose={() => setIsVoiceModalOpen(false)}
       />
     </div>
   );

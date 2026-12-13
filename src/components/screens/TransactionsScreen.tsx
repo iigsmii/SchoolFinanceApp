@@ -26,11 +26,13 @@ import {
   Info,
   Landmark,
   Unlink,
+  Mic,
 } from 'lucide-react';
 import { Transaction, BankTransaction } from '../../types';
 import { isBankEligibleTransaction } from '../../utils/bankReconcile';
 import { AttachmentImg } from '../AttachmentImg';
 import { AttachmentViewer } from '../AttachmentViewer';
+import { VoiceTransactionModal } from '../VoiceTransactionModal';
 
 const formatPaymentMethodLabel = (method?: string, source?: string): string => {
   const raw = String(method || source || '').trim();
@@ -96,6 +98,7 @@ export const TransactionsScreen: React.FC = () => {
   const [rejectionReasonInput, setRejectionReasonInput] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
 
   // مدیر ارشد می‌تواند همه مدارس یا یک مدرسه مشخص را ببیند؛ سایر کاربران همیشه فقط مدرسه خودشان را می‌بینند.
   const scopedTxs = useMemo(() => {
@@ -437,16 +440,26 @@ export const TransactionsScreen: React.FC = () => {
         )}
         {/* Status Filters Bar */}
         <div className="bg-white rounded-3xl p-4 border border-[#e5dde8] shadow-xs space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-gray-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-100">
             <span className="text-xs font-bold text-[#341648] flex items-center gap-1.5">
               <Filter className="w-4 h-4 text-purple-700" />
               وضعیت تراکنش و تطبیق با بانک:
             </span>
-            {isSenior && counts.pending + counts.deletePending > 0 && (
-              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 animate-pulse">
-                {counts.pending + counts.deletePending} مورد در انتظار بررسی شما
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {isSenior && counts.pending + counts.deletePending > 0 && (
+                <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 animate-pulse">
+                  {counts.pending + counts.deletePending} مورد در انتظار بررسی شما
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsVoiceModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#62205f] border border-purple-200 text-xs font-bold shadow-2xs active:scale-95 transition-all"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span>ثبت صوتی تراکنش</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -1107,6 +1120,11 @@ export const TransactionsScreen: React.FC = () => {
       )}
 
       {selectedAttachment && <AttachmentViewer attachment={selectedAttachment} onClose={() => setSelectedAttachment(null)} />}
+
+      <VoiceTransactionModal
+        isOpen={isVoiceModalOpen}
+        onClose={() => setIsVoiceModalOpen(false)}
+      />
     </div>
   );
 };
