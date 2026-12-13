@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import {
   AlertCircle,
   CheckCircle2,
@@ -41,6 +42,14 @@ interface VoiceTransactionModalProps {
   defaultKind?: VoiceTransactionKind;
   defaultSchoolId?: number;
 }
+
+interface NativeVoicePlugin {
+  requestPermission(): Promise<{ granted: boolean }>;
+  listenPersian(): Promise<{ cancelled?: boolean; text?: string }>;
+}
+
+// Register the custom Android bridge on the JavaScript side as well as in MainActivity.
+const NativeVoice = registerPlugin<NativeVoicePlugin>('NativeVoice');
 
 const EXAMPLE_SENTENCES = [
   'امروز دویست و پنجاه هزار تومان بابت خرید ماژیک و کاغذ از کارت تن‌خواه هزینه شد',
@@ -385,20 +394,15 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     transcriptAtStopRef.current = spokenText.trim();
     let capturedSpeech = '';
 
-    const capWindow = typeof window !== 'undefined' ? (window as any) : null;
-    const cap = capWindow?.Capacitor;
-    const nativeVoicePlugin = cap?.Plugins?.NativeVoice;
-    const isNativeCapacitor =
-      Boolean(cap?.isNativePlatform?.()) ||
-      (typeof window !== 'undefined' &&
-        ((window.location.protocol === 'https:' && window.location.hostname === 'localhost') ||
-          window.location.protocol === 'capacitor:'));
+    // Capacitor reports the runtime platform reliably; localhost alone must not be
+    // mistaken for an Android APK when the web app is being developed in a browser.
+    const isNativeCapacitor = Capacitor.isNativePlatform();
 
     // 1. In Android APK, acquire runtime RECORD_AUDIO permission cleanly via Capacitor plugin
     // BEFORE WebView ever creates a WebChromeClient PermissionRequest.
-    if (nativeVoicePlugin?.requestPermission) {
+    if (isNativeCapacitor) {
       try {
-        const permRes = await nativeVoicePlugin.requestPermission();
+        const permRes = await NativeVoice.requestPermission();
         if (!permRes?.granted) {
           setAnalyzeError('دسترسی به میکروفون داده نشد؛ از تنظیمات گوشی مجوز میکروفون برنامه را فعال کنید.');
           return;
@@ -412,10 +416,10 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     // 2. Inside Android APK without a remote Gemini AI backend, Android's native RecognizerIntent
     // converts Persian speech directly to text without needing a Web Speech API or server upload.
     const hasRemoteAiServer = Boolean(String(import.meta.env.VITE_AI_API_URL || '').trim());
-    if (isNativeCapacitor && (!hasRemoteAiServer || (typeof navigator !== 'undefined' && navigator.onLine === false)) && nativeVoicePlugin?.listenPersian) {
+    if (isNativeCapacitor && (!hasRemoteAiServer || (typeof navigator !== 'undefined' && navigator.onLine === false))) {
       try {
         setIsRecording(true);
-        const nativeRes = await nativeVoicePlugin.listenPersian();
+        const nativeRes = await NativeVoice.listenPersian();
         setIsRecording(false);
         if (nativeRes?.cancelled) return;
         const clean = normalizePersianCleanText(String(nativeRes?.text || ''));
@@ -429,7 +433,10 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
       } catch (nativeErr: any) {
         setIsRecording(false);
         // If native speech recognition service isn't installed on this phone, fall through to browser capture / guidance.
-        if (nativeErr?.code !== 'SPEECH_UNAVAILABLE' && !String(nativeErr?.message || '').includes('سرویس تشخیص گفتار')) {
+        const nativeCode = String(nativeErr?.code || '');
+        const nativeMessage = String(nativeErr?.message || '');
+        const pluginUnavailable = nativeCode === 'UNIMPLEMENTED' || /not implemented/i.test(nativeMessage);
+        if (!pluginUnavailable && nativeCode !== 'SPEECH_UNAVAILABLE' && !nativeMessage.includes('سرویس تشخیص گفتار')) {
           setAnalyzeError(nativeErr?.message || 'تشخیص گفتار اندروید انجام نشد؛ می‌توانید جمله را تایپ کنید.');
           return;
         }
