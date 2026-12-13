@@ -87,32 +87,53 @@ export async function analyzeVoiceTransaction(
     };
   }
 
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      text,
-      audioBase64: audioBase64 || undefined,
-      audioMimeType: input.audioMimeType || undefined,
-      todayJalali: input.context.todayJalali,
-      defaultSchoolId: input.context.defaultSchoolId,
-      preferredKind: input.context.preferredKind,
-      schools: input.context.schools,
-      categories: input.context.categories,
-      students: input.context.students,
-    }),
-  });
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text,
+        audioBase64: audioBase64 || undefined,
+        audioMimeType: input.audioMimeType || undefined,
+        todayJalali: input.context.todayJalali,
+        defaultSchoolId: input.context.defaultSchoolId,
+        preferredKind: input.context.preferredKind,
+        schools: input.context.schools,
+        categories: input.context.categories,
+        students: input.context.students,
+      }),
+    });
 
-  const payload = await response.json().catch(() => null);
-  if (!response.ok || !payload?.success || !payload?.parsed) {
-    const serverMessage =
-      payload?.error || `خطای سرور هوش مصنوعی (کد ${response.status})`;
-    throw new Error(serverMessage);
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.success || !payload?.parsed) {
+      if (text) {
+        return {
+          parsed: parsePersianTransactionLocally(text, input.context),
+          source: 'local',
+          notice:
+            payload?.code === 'MISSING_GEMINI_API_KEY'
+              ? 'کلید هوش مصنوعی سرور تنظیم نشده است؛ تراکنش با پردازشگر هوشمند فارسی داخلی تحلیل شد.'
+              : 'سرویس هوش مصنوعی در دسترس نبود؛ تراکنش با پردازشگر هوشمند فارسی داخلی تحلیل شد.',
+        };
+      }
+      const serverMessage =
+        payload?.error || `خطای سرور هوش مصنوعی (کد ${response.status})`;
+      throw new Error(serverMessage);
+    }
+
+    const normalized = normalizeParsedVoiceTransaction(payload.parsed, input.context);
+    return {
+      parsed: normalized,
+      source: 'gemini',
+    };
+  } catch (err: unknown) {
+    if (text) {
+      return {
+        parsed: parsePersianTransactionLocally(text, input.context),
+        source: 'local',
+        notice: 'ارتباط با سرور هوش مصنوعی برقرار نشد؛ تراکنش با پردازشگر فارسی داخلی تحلیل شد.',
+      };
+    }
+    throw err instanceof Error ? err : new Error('خطا در تحلیل تراکنش با هوش مصنوعی');
   }
-
-  const normalized = normalizeParsedVoiceTransaction(payload.parsed, input.context);
-  return {
-    parsed: normalized,
-    source: 'gemini',
-  };
 }

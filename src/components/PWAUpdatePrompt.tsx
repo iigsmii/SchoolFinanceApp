@@ -21,8 +21,21 @@ export const PWAUpdatePrompt: React.FC = () => {
     },
   });
 
-  // Also check for updates when window gains focus
+  // Also check for updates when window gains focus (and clean up any stale dev SW in dev mode)
   useEffect(() => {
+    if (import.meta.env.DEV) {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then((regs) => {
+          regs.forEach((reg) => {
+            if (reg.active?.scriptURL.includes('dev-sw.js') || reg.installing?.scriptURL.includes('dev-sw.js')) {
+              void reg.unregister().catch(() => {});
+            }
+          });
+        }).catch(() => {});
+      }
+      return;
+    }
+
     const handleFocus = () => {
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.getRegistration().then((reg) => {
