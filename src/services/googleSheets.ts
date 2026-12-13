@@ -443,6 +443,16 @@ export const buildSchoolPayload = (school: Partial<School> & { id?: number }, ac
     moeen_code: school.moeen_code, expense_kol_code: school.expense_kol_code, income_moeen_code: school.income_moeen_code, tafsili_code: school.tafsili_code, petty_cash_card: school.petty_cash_card, pos_terminal_number: school.pos_terminal_number, active: school.active,
 });
 
+/** Optional staff fields that the user may empty; sent as '' on update so the sheet is cleared too. */
+export const STAFF_CLEARABLE_FIELDS = [
+  'father_name', 'birth_date', 'id_number', 'personnel_code', 'marital_status', 'spouse_alive',
+  'children_count', 'unmarried_daughters', 'under18_sons', 'education_degree', 'education_field',
+  'experience_years', 'weekly_hours', 'teaching_grade', 'student_count', 'private_teaching',
+  'home_phone', 'eitaa_phone', 'shad_phone', 'address', 'bank_card_or_sheba', 'bank_account_number',
+  'sheba_number', 'total_insurance_years', 'quran_school_insurance_years', 'insurance_code',
+  'kol_code', 'moeen_code', 'tafsili_code',
+] as const;
+
 export const buildStaffPayload = (staff: Partial<StaffMember> & { id?: number }, action: 'add' | 'update' | 'delete' = 'update') => {
   const schoolIds = staff.school_ids && staff.school_ids.length
     ? Array.from(new Set(staff.school_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)))
@@ -499,6 +509,14 @@ export const buildStaffPayload = (staff: Partial<StaffMember> & { id?: number },
     active: staff.active,
     updated_at: staff.updated_at,
   };
+  if (action === 'update') {
+    // JSON.stringify drops `undefined`, and the server only patches keys that are present, so a field the
+    // user emptied in the form never reached the sheet and other devices kept showing the old value.
+    // An explicit empty string tells the server to clear it.
+    for (const key of STAFF_CLEARABLE_FIELDS) {
+      if (payload[key] === undefined || payload[key] === null) payload[key] = '';
+    }
+  }
   if (action !== 'delete') {
     if (staff.photo_url === '') {
       payload.photo_url = '';

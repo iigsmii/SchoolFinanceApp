@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useDeferredValue } from 'react';
+import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
 import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
@@ -115,6 +115,7 @@ export const StaffScreen: React.FC = () => {
     updateStaffMember,
     deleteStaffMember,
     pushMissingStaffToSheet,
+    refreshStaffData,
     addStaffWorkLog,
     deleteStaffWorkLog,
     addPayrollPayment,
@@ -145,6 +146,12 @@ export const StaffScreen: React.FC = () => {
   const [selectedMonth, setSelectedMonth] = useState(MONTH_NAMES[0]);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isPushingSheet, setIsPushingSheet] = useState(false);
+
+  // Opening the staff list always pulls the latest staff from the server, so edits made by other users appear.
+  useEffect(() => {
+    void refreshStaffData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Full photo viewer
   const [viewingPhoto, setViewingPhoto] = useState<{ url: string; title: string } | null>(null);

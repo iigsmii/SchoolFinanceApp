@@ -59,6 +59,7 @@ import { jalaliFromGregorian, todayGregorian, todayJalali, latinDigits } from '.
 import {
   computeStaffPayroll,
   getStaffSchoolIds,
+  mergeServerWins,
   parseSchoolIdList,
   type StaffPayrollSummary,
   userAssignedSchoolIds,
@@ -205,6 +206,7 @@ interface AppContextType {
   syncWithGoogleSheets: (targetSheetId?: string) => Promise<boolean>;
   /** تازه‌سازی سریع فقط بانک و حساب‌های بانکی (بدون همگام‌سازی کامل)؛ هنگام باز شدن صفحه‌های بانک صدا زده می‌شود. */
   refreshBankData: (opts?: { force?: boolean }) => Promise<boolean>;
+  refreshStaffData: (opts?: { force?: boolean }) => Promise<boolean>;
   pendingSyncCount: number;
   outboxEntries: OutboxEntry[];
   reorderMyOutbox: (orderedKeys: string[]) => Promise<boolean>;
@@ -592,7 +594,11 @@ function reconcileEntity<T extends { id: string | number }>(name: string, remote
     const id = String(l.id);
     return remoteIds.has(id) || !seen.has(id) || isTempId(l.id);
   });
-  const merged = mergeCloudAndLocal(remote, keptLocal);
+  // Staff: the server row replaces the local one outright. The generic merge keeps the local name/phone/photo
+  // whenever the server value is empty, so an edit made on another phone never fully arrived.
+  const merged = name === 'staff_members'
+    ? mergeServerWins(remote, keptLocal)
+    : mergeCloudAndLocal(remote, keptLocal);
   saveToStorage(key, Array.from(remoteIds));
   return merged;
 }
@@ -1498,6 +1504,36 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       }
     })();
     bankRefreshLock.current = p;
+    return p;
+  };
+
+  /** Light refresh of staff only (used when the staff screen opens) so edits made by other users show up at once. */
+  const staffRefreshAt = useRef(0);
+  const staffRefreshLock = useRef<Promise<boolean> | null>(null);
+  const refreshStaffData = async (opts: { force?: boolean } = {}): Promise<boolean> => {
+    if (staffRefreshLock.current) return staffRefreshLock.current;
+    if (!opts.force && Date.now() - staffRefreshAt.current < 15000) return true;
+    const p = (async () => {
+      try {
+        await bigReady;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+        // Unsent local edits must reach the server first, otherwise the pull would race them.
+        if (outboxSnapshot().some((e) => !e.failed && e.action.startsWith('staff_'))) {
+          await syncWithGoogleSheets(spreadsheetId, { pull: false }).catch(() => false);
+        }
+        const res = await loadDataFromAppsScript(DEFAULT_WEBAPP_URL, { only: ['staff', 'schools'] });
+        if (!res.success || (res.failedParts || []).includes('staff')) return false;
+        const apply = { ...res, failedParts: [...(res.failedParts || []), 'schools', 'tuition', 'expenses', 'transactions', 'cheques', 'bank', 'bankAccounts', 'categories', 'managers', 'messages', 'staffWorkLogs', 'payroll', 'smsLogs'] };
+        applyRemoteData(apply, { light: true });
+        staffRefreshAt.current = Date.now();
+        return true;
+      } catch {
+        return false;
+      } finally {
+        staffRefreshLock.current = null;
+      }
+    })();
+    staffRefreshLock.current = p;
     return p;
   };
 
@@ -3915,6 +3951,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         disconnectGoogle,
         syncWithGoogleSheets,
         refreshBankData,
+        refreshStaffData,
         pendingSyncCount: outboxInfo.pending,
         outboxEntries: outboxInfo.entries,
         reorderMyOutbox,
