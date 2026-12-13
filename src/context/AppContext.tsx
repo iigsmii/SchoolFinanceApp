@@ -128,6 +128,13 @@ import {
   removeOfflineCredential,
 } from '../utils/offlineAuth';
 
+export interface BankUploadReport {
+  at: number;
+  added: number;
+  skippedDuplicates: number;
+  feesSkippedDuplicate: number;
+}
+
 interface AppContextType {
   // Official Signature
   managerSignature: string | null;
@@ -298,6 +305,8 @@ interface AppContextType {
   applyBulkBankMatches: (matches: AutoMatch[], opts?: { feeSchoolId?: number; skipQueue?: boolean }) => number;
   manualReviewTransaction: (id: number, approve: boolean, note?: string) => void;
   importBankTransactions: (txs: Array<Omit<BankTransaction, 'id' | 'reconciled'> & { reconciled?: boolean }>, opts?: { feeSchoolId?: number }) => number;
+  /** Server's answer to the last bank_upload: how many rows it stored and how many it skipped as already imported. */
+  bankUploadReport: BankUploadReport | null;
   clearImportedBankTransactions: () => void;
   updateBankTransaction: (id: number, data: Partial<BankTransaction>) => void;
   unlinkBankMatch: (bankId: number) => void;
@@ -724,6 +733,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const [transactions, setTransactions] = useState<Transaction[]>(() => loadFromStorage('transactions', INITIAL_TRANSACTIONS));
   const [cheques, setCheques] = useState<Cheque[]>(() => loadFromStorage('cheques', INITIAL_CHEQUES));
   const [bankTransactions, setBankTransactions] = useState<BankTransaction[]>(() => loadFromStorage('bank_txs', INITIAL_BANK_TRANSACTIONS));
+  const [bankUploadReport, setBankUploadReport] = useState<BankUploadReport | null>(null);
   const [seniorMessages, setSeniorMessages] = useState<SeniorMessage[]>(() => loadFromStorage('senior_msgs', INITIAL_MESSAGES));
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>(() => loadFromStorage('activity_logs', INITIAL_ACTIVITY_LOGS));
   const [feedbacks, setFeedbacks] = useState<ManagerFeedback[]>(() => loadFromStorage('manager_feedbacks', INITIAL_FEEDBACKS));
@@ -1185,6 +1195,12 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           }
         }
         setBankTransactions((p) => p.filter((b) => !tempIds.includes(b.id)));
+        const skippedDuplicates = Number(res?.skipped_duplicates || 0);
+        const feesSkippedDuplicate = Number(res?.fees_skipped_duplicate || 0);
+        if (skippedDuplicates > 0 || feesSkippedDuplicate > 0) {
+          setBankUploadReport({ at: Date.now(), added: Number(res?.count || 0), skippedDuplicates, feesSkippedDuplicate });
+          logActivity('نتیجه ورود صورتحساب بانک', `${skippedDuplicates} ردیف تکراری (قبلاً وارد شده) نادیده گرفته شد${feesSkippedDuplicate ? `؛ ${feesSkippedDuplicate} کارمزد تکراری ثبت نشد` : ''}`);
+        }
         break;
       }
       default: break;
@@ -3996,6 +4012,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         applyBulkBankMatches,
         manualReviewTransaction,
         importBankTransactions,
+        bankUploadReport,
         clearImportedBankTransactions,
         updateBankTransaction,
         unlinkBankMatch,

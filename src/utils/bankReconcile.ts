@@ -685,3 +685,46 @@ export function getTransactionReconcileLock(
   return { effectivelyReconciled, matchedBank, linkedBankId };
 }
 
+
+/* ------------------------------------------------------------------ bank line identity */
+
+/** Amount as a number: accepts 2800, "2,800", "2٬800", "۲,۸۰۰", "2 800". 0 when unusable. */
+export const parseBankAmount = (v: unknown): number => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  const s = toLatinDigits(v).replace(/[,٬،\s ]/g, '').replace(/٫/g, '.');
+  if (!/^-?\d+(\.\d+)?$/.test(s)) return 0;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const identityAccount = (v: unknown): string => {
+  const s = toLatinDigits(v).trim();
+  if (/^[\d\s-]+$/.test(s)) return s.replace(/\D/g, '').replace(/^0+(?=.)/, '');
+  return s.replace(/\s+/g, ' ').toLowerCase();
+};
+
+const identityDate = (v: unknown): string => toLatinDigits(v).trim().slice(0, 10).replace(/\//g, '-');
+
+const identityTime = (v: unknown): string => {
+  const m = toLatinDigits(v).match(/(\d{1,2}):(\d{2})/);
+  return m ? `${`0${m[1]}`.slice(-2)}:${m[2]}` : '';
+};
+
+/**
+ * Identity of ONE REAL bank statement line: account | date | amount | code, where
+ * code = pos_reference_code, else reference_number, else tracking_code. school_id and the row id are not part
+ * of it (re-imports get new ids; the same fee can sit under two schools). Mirrors bankLineIdentity_ in the
+ * Apps Script. `strong` is false when the line has no usable code at all; such a line can only be matched by
+ * description + time and must not be treated as a duplicate on identity alone.
+ */
+export function bankLineIdentity(
+  row: Pick<BankTransaction, 'bank_account' | 'date' | 'amount' | 'tracking_code'> &
+    Partial<Pick<BankTransaction, 'reference_number' | 'pos_reference_code' | 'description' | 'transaction_time' | 'card_number'>>,
+): { key: string; strong: boolean } {
+  const acct = identityAccount(row.bank_account || row.card_number || '');
+  const date = identityDate(row.date);
+  const amount = parseBankAmount(row.amount);
+  const code = codeOf(row.pos_reference_code).toUpperCase() || codeOf(row.reference_number).toUpperCase() || codeOf(row.tracking_code).toUpperCase();
+  if (code) return { key: ['S', acct, date, amount, code].join('|'), strong: true };
+  return { key: ['W', acct, date, amount, normalizeBankText(row.description), identityTime(row.transaction_time)].join('|'), strong: false };
+}
