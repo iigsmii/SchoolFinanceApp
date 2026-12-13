@@ -1,0 +1,13 @@
+# Local clasp binding
+/.clasp.json
+
+# OAuth credentials and local token cache
+/.clasprc.json
+/oauth-client.json
+/client_secret*.json
+/credentials*.json
+/*token*.json
+/*.pem
+/*.key
+/.env
+/.env.*
