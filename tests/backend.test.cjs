@@ -40,6 +40,8 @@ const context=vm.createContext({
 });
 vm.runInContext(source,context);
 const run=code=>vm.runInContext(code,context);
+// The script's own appendObj_ lives inside the VM context; expose it so tests can seed rows by column name.
+const appendObj_=(name,obj)=>{context.__seedName=name;context.__seedObj=obj;return run('appendObj_(__seedName,__seedObj)');};
 const headers=run('HEADERS');
 for(const [name,h]of Object.entries(headers))store[name]=new Sheet(name,h);
 store.Managers.appendRow([1,'Senior','admin',run("sha256_('test-password-long')"),'','senior',true,'']);
@@ -79,9 +81,25 @@ test('duplicate cheque ID rejected',()=>{
   const b={...base,payment_method:'چک',sayad_id:'1234567890123456',due_date:'2026-11-01',in_favor_school:true};
   call('tuitionAdd_',b);assert.throws(()=>call('tuitionAdd_',b));
 });
-test('approved records cannot be edited',()=>{
+// Policy since cbe0994 ("re-queue every edit for approval"): an approved record may be edited, but the edit sends it
+// (and its source row) back to "pending". Only records reconciled with a live bank statement line stay locked.
+test('approved records can be edited but are re-queued for approval',()=>{
   store.Transactions.appendRow([5,'2026-10-15','1','expense',70,'','','',2,'',false,true,1,'bank']);
-  assert.throws(()=>call('transactionUpdate_',{token:senior,id:5,amount:80}));
+  const r=call('transactionUpdate_',{token:senior,id:5,amount:80});
+  assert.equal(r.review_status,'pending');
+  assert.equal(run("findRow_('Transactions',5).obj.amount"),80);
+  assert.equal(run("findRow_('Transactions',5).obj.approved"),false);
+  assert.equal(run("findRow_('Transactions',5).obj.review_status"),'pending');
+  assert.equal(run("findRow_('Expenses',1).obj.amount"),80);
+  assert.equal(run("findRow_('Expenses',1).obj.review_status"),'pending');
+});
+test('approved records reconciled with a live bank match cannot be edited',()=>{
+  appendObj_('Expenses',{id:950,date:'2026-10-15',school_id:'1',category:'test',amount:70,description:'locked',tracking_code:'LK1',created_by:2,created_at:'',reconciled:true,approved:true,payment_source:'bank'});
+  appendObj_('Transactions',{id:950,date:'2026-10-15',school_id:'1',kind:'expense',amount:70,description:'locked',tracking_code:'LK1',created_by:2,created_at:'',reconciled:true,approved:true,source_id:950,payment_source:'bank'});
+  appendObj_('Bank',{id:950,date:'2026-10-15',school_id:'1',amount:70,tracking_code:'LK1',matched_transaction_id:950,matched:true,approved:false});
+  assert.throws(()=>call('transactionUpdate_',{token:senior,id:950,amount:80}),/تطبیق/);
+  assert.equal(run("findRow_('Transactions',950).obj.amount"),70);
+  assert.equal(run("findRow_('Expenses',950).obj.amount"),70);
 });
 test('manual matching preserves separate approval',()=>{
   store.Transactions.appendRow([6,'2026-10-15','1','payment',500,'','T1','',2,'',false,false,8,'کارت به کارت']);
@@ -92,7 +110,7 @@ test('manual matching preserves separate approval',()=>{
 });
 test('bank_match rejects a stale bank link even when matched flag is false',()=>{
   store.Transactions.appendRow([8,'2026-10-15','1','expense',700,'','','',2,'',false,false,80,'bank']);
-  store.Bank.appendRow([4,'2026-10-15','1',700,'','STALE','','','',6,false]);
+  store.Bank.appendRow([4,'2026-10-15','1',700,'','STALE','','','6',false,false]); // matched_transaction_id='6', matched=false
   assert.throws(()=>call('bankMatch_',{token:senior,id:4,transaction_id:8}),/قبلاً به تراکنش دیگری متصل/);
   assert.equal(String(run("findRow_('Bank',4).obj.matched_transaction_id")),'6');
 });
@@ -216,6 +234,11 @@ test('transaction_review updates the Tuition/Expenses row that sync reads, incl.
   assert.equal(post({action:'transaction_review',token:manager,source_type:'tuition',source_id:m.id,status:'approved'}).success,false);
 });
 test('expense_add keeps petty-cash/category fields; senior-created is approved',()=>{
+  // bank_transaction_id is an explicit link that expense_add validates up front, so the statement row must exist.
+  const expBefore=run("rows_('Expenses').length");
+  const ghost=post({action:'expense_add',token:senior,school_id:1,category:'اینترنت',amount:2000,date:'2026-10-15',tracking_code:'E0',bank_transaction_id:777});
+  assert.equal(ghost.success,false);assert.equal(run("rows_('Expenses').length"),expBefore);
+  appendObj_('Bank',{id:12,date:'2026-10-15',school_id:'1',amount:2000,description:'fee',tracking_code:'E1',matched_transaction_id:'',matched:false,approved:false});
   const r=post({action:'expense_add',token:senior,school_id:1,category:'اینترنت',category_id:'5',amount:2000,date:'2026-10-15',tracking_code:'E1',payment_source:'petty_cash',petty_cash_card:'6037000000000000',linked_account_name:'حساب ۱',bank_transaction_id:12,description:'x'});
   assert.equal(r.success,true);
   assert.equal(run(`findRow_('Expenses',${r.id}).obj.approved`),true);
