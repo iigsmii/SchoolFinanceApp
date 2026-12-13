@@ -1521,6 +1521,11 @@ function expenseAdd_(b) {
     }
     if(String(bankObj.matched_transaction_id||'')!==''||truthy_(bankObj.matched))
       throw new Error('این ردیف بانکی قبلاً تطبیق یافته است و به هزینه جدید متصل نمی‌شود.');
+    // The same real statement line imported twice has two Bank ids; one fee expense is enough.
+    if(bankIsFeeRow_(bankObj,bankDetail?bankDetail.obj:{})){
+      const twin=bankLinkedTwin_(bankObj,bankDetail?bankDetail.obj:{});
+      if(twin) throw new Error('این کارمزد بانکی تکراری است: برای همان تراکنش واقعی (ردیف بانکی '+twin.bank.id+') قبلاً هزینه ثبت شده است.');
+    }
   }
 
   const id=nextId_('Expenses');
@@ -2920,6 +2925,31 @@ function bankReconcile_(b){
       const bid=String(txRec.obj.bank_transaction_id||'').trim();
       if(bid&&String(txRec.obj.kind)==='expense') existingExpByBankId[bid]=txRec;
     });
+    // rows_() already leaves voided rows out, so a voided expense never blocks a registration but a live one always does.
+    Object.keys(expenseById).forEach(eid=>{
+      const bid=String(expenseById[eid].obj.bank_transaction_id||'').trim();
+      if(bid&&!existingExpByBankId[bid]) existingExpByBankId[bid]=expenseById[eid];
+    });
+    // Idempotency by REAL bank line: the same statement line imported more than once has several Bank ids (and maybe
+    // different school_ids) but one identity (account|date|amount|pos/ref/tracking code). Once one of them has a live
+    // fee expense, the others must not get another. Lines with no code at all have no reliable identity and are
+    // only guarded by bank id.
+    const identOfBankRow=function(z){return bankLineIdentity_(z,bankDetailById[String(z.id)]||{});};
+    const registeredIdentity={};
+    Object.keys(existingExpByBankId).forEach(bid=>{
+      const br=bankById[bid];
+      if(!br)return;
+      const id=identOfBankRow(br.obj);
+      if(id.strong&&registeredIdentity[id.key]===undefined) registeredIdentity[id.key]=bid;
+    });
+    // A fee line that was already matched to an existing document (earlier or in pass 1 above) counts as registered too.
+    Object.keys(usedBankIds).forEach(bid=>{
+      const br=bankById[bid];
+      if(!br||!bankIsFeeRow_(br.obj,bankDetailById[bid]||{}))return;
+      const id=identOfBankRow(br.obj);
+      if(id.strong&&registeredIdentity[id.key]===undefined) registeredIdentity[id.key]=bid;
+    });
+    let feesSkippedDuplicate=0;
     const catList=rows_('ExpenseCategories').map(x=>x.obj).filter(c=>String(c.active)!=='false');
     const feeCatObj=catList.find(c=>String(c.id)==='10'||String(c.name||'').indexOf('کارمزد')>=0);
     const feeCatId=feeCatObj?String(feeCatObj.id):'10';
@@ -2935,6 +2965,8 @@ function bankReconcile_(b){
       if(!sid)return;
       const amt=bankAmount_(z.amount);
       if(!amt||amt<=0)return;
+      const feeIdent=identOfBankRow(z);
+      if(feeIdent.strong&&registeredIdentity[feeIdent.key]!==undefined&&registeredIdentity[feeIdent.key]!==zid){feesSkippedDuplicate++;return;}
       const expId=nextExpId++,ledgerId=nextLedgerId++;
       const feeDate=String(z.date||'').slice(0,10);
       const track=String(z.tracking_code||d.reference_number||'کارمزد بانکی').trim()||'کارمزد بانکی';
@@ -2943,6 +2975,7 @@ function bankReconcile_(b){
       newLedgerRows.push([ledgerId,feeDate,sid,'expense',amt,desc,track,'',actorId,nowStr,true,true,expId,'bank','approved','','','',zid]);
       updateRow_('Bank',x.row,[z.id,z.date,normSchool(z.school_id)||sid,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,String(ledgerId),true,z.approved]);
       usedBankIds[zid]=true;
+      if(feeIdent.strong)registeredIdentity[feeIdent.key]=zid;
       matched++;feesRegistered++;
     });
     if(newExpRows.length){
@@ -2953,7 +2986,7 @@ function bankReconcile_(b){
     }
 
     if(!outerDeferred) flushDeferredWrites_();
-    return {success:true,matched:matched,unmatched:unmatched,fees_registered:feesRegistered};
+    return {success:true,matched:matched,unmatched:unmatched,fees_registered:feesRegistered,fees_skipped_duplicate:feesSkippedDuplicate};
   } finally {
     if(!outerDeferred){deferredWrites_=null;deferredHeaders_={};}
     if(!outerCache){syncRowsCacheEnabled_=false;syncRowsCache_=Object.create(null);}
@@ -3119,6 +3152,76 @@ function bankTerminalMap_(rules){
 }
 function bankSchoolForTerminal_(map,terminal){const s=map[bankTermNorm_(terminal)];return s&&s.length===1?s[0]:'';}
 function bankAmount_(v){const n=Number(String(v==null?'':v).replace(/[,٬،\s]/g,''));return Number.isFinite(n)?n:0;}
+
+/* ---------- BANK LINE IDENTITY ----------
+ * One REAL bank statement line is identified by  account | date | amount | code  where
+ *   code = pos_reference_code, else reference_number, else tracking_code   (all normalised by bankCodeNorm_).
+ * school_id is deliberately NOT part of it (it changes when a terminal/card gets registered, and the same fee
+ * can sit under two schools), and neither is the Bank row id (every re-import creates new ids).
+ * Lines that carry no usable code at all are "weak": they are identified by description + time and are matched
+ * by occurrence count (two genuinely identical code-less lines on one day stay two lines, a re-import of the same
+ * file does not add a third). transaction_time is not part of a coded identity: a time-of-day cell that went
+ * through Sheets comes back as a 1899-based Date and cannot be compared reliably. */
+function bankLatinDigits_(v){
+  return String(v==null?'':v)
+    .replace(/[۰-۹]/g,function(c){return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c));})
+    .replace(/[٠-٩]/g,function(c){return String('٠١٢٣٤٥٦٧٨٩'.indexOf(c));});
+}
+/** Amount as a number: accepts numbers, "2,800", "2٬800", "۲,۸۰۰", "2 800", "2800.00". 0 when unusable. */
+function bankAmountNorm_(v){
+  if(typeof v==='number')return Number.isFinite(v)?v:0;
+  var s=bankLatinDigits_(v).replace(/[,٬،\s ]/g,'').replace(/٫/g,'.');
+  if(!/^-?\d+(\.\d+)?$/.test(s))return 0;
+  var n=Number(s);
+  return Number.isFinite(n)?n:0;
+}
+function bankIdentityAccount_(v){
+  var s=bankLatinDigits_(v).trim();
+  if(/^[\d\s\-]+$/.test(s))return s.replace(/\D/g,'').replace(/^0+(?=.)/,'');
+  return s.replace(/\s+/g,' ').toLowerCase();
+}
+function bankIdentityTime_(v){
+  var m=bankLatinDigits_(v).match(/(\d{1,2}):(\d{2})/);
+  return m?(('0'+m[1]).slice(-2)+':'+m[2]):'';
+}
+/** o = Bank row (bank_account, date, amount, tracking_code, description); d = BankDetails row (pos_reference_code, reference_number, transaction_time).
+ *  Returns {key, strong}. */
+function bankLineIdentity_(o,d){
+  o=o||{};d=d||{};
+  var acct=bankIdentityAccount_(o.bank_account!==undefined&&o.bank_account!==''?o.bank_account:o.card_number),
+    date=bankToIsoDate_(o.date),
+    amount=bankAmountNorm_(o.amount),
+    code=bankCodeNorm_(d.pos_reference_code)||bankCodeNorm_(d.reference_number)||bankCodeNorm_(o.tracking_code);
+  if(code)return {key:['S',acct,date,amount,code].join('|'),strong:true};
+  return {key:['W',acct,date,amount,bankNormalizeFeeText_(o.description),bankIdentityTime_(d.transaction_time)].join('|'),strong:false};
+}
+/** Index of the identities already stored: strong key -> lowest Bank id, weak key -> [ids]. */
+function bankIdentityIndex_(bankRows,detailById){
+  var strong=Object.create(null),weak=Object.create(null);
+  bankRows.slice().sort(function(p,q){return Number(p.obj.id)-Number(q.obj.id);}).forEach(function(x){
+    var o=x.obj,id=bankLineIdentity_(o,detailById[String(o.id)]||{});
+    if(id.strong){if(strong[id.key]===undefined)strong[id.key]=Number(o.id);}
+    else (weak[id.key]=weak[id.key]||[]).push(Number(o.id));
+  });
+  return {strong:strong,weak:weak};
+}
+/** Another Bank row with the same strong identity that already has a live (non-voided) expense linked to it. */
+function bankLinkedTwin_(bankObj,detailObj){
+  var ident=bankLineIdentity_(bankObj,detailObj);
+  if(!ident.strong)return null;
+  var linked={};
+  rows_('Transactions').forEach(function(x){
+    if(String(x.obj.kind)!=='expense')return;
+    var bid=String(x.obj.bank_transaction_id||'').trim();
+    if(bid&&!linked[bid])linked[bid]=x.obj;
+  });
+  var detailById={};rows_('BankDetails').forEach(function(x){detailById[String(x.obj.bank_id)]=x.obj;});
+  var hit=rows_('Bank').find(function(x){
+    var zid=String(x.obj.id);
+    return zid!==String(bankObj.id)&&linked[zid]&&bankLineIdentity_(x.obj,detailById[zid]||{}).key===ident.key;
+  });
+  return hit?{bank:hit.obj,tx:linked[String(hit.obj.id)]}:null;
+}
 
 /** Removes school tags that nothing registered justifies (old default "school 1" etc.). Rows already linked to an
  *  app transaction or manually assigned to a student are never touched. b.dry_run only counts. */
@@ -3367,18 +3470,20 @@ function bankUpload_(b){
     if(b.rows.length>10000)throw new Error('حداکثر ۱۰٬۰۰۰ ردیف در هر بار ورود مجاز است.');
     const bankRules=bankRulesLoad_();
     const termMap=bankTerminalMap_(bankRules);
-    let added=0,skipped=0;const addedBankIds=[],rowIds=[];
-    // The school is NOT part of the key: it changes when a terminal gets registered, and re-importing the same
-    // file then used to create a second copy of every row.
-    const dupKey=(amount,track,date,direction,card)=>[Number(amount),String(track||'').trim(),String(date||'').slice(0,10),String(direction||'unknown'),String(card||'').replace(/\D/g,'')].join('|');
+    let added=0,skipped=0,skippedInvalid=0,dupExisting=0,dupBatch=0;const addedBankIds=[],rowIds=[];
+    // Identity of a real bank line = account | date | amount | pos_reference_code, else reference_number, else
+    // tracking_code (see bankLineIdentity_). The school is NOT part of it: it changes when a terminal gets registered,
+    // the same fee can sit under two schools, and every re-import creates NEW Bank ids. Duplicates are skipped both
+    // against the rows already stored and inside this very batch.
     const detailOf={};rows_('BankDetails').forEach(x=>{detailOf[String(x.obj.bank_id)]=x.obj;});
-    const seen={};rows_('Bank').forEach(x=>{const o=x.obj,d=detailOf[String(o.id)]||{};const code=String(o.tracking_code||'').trim()||String(d.reference_number||'').trim()||String(d.pos_reference_code||'').trim();seen[dupKey(o.amount,code,o.date,d.direction,d.source_card_number)]=Number(o.id);});
+    const idx=bankIdentityIndex_(rows_('Bank'),detailOf);
+    const batchStrong=Object.create(null),batchWeakSeen=Object.create(null);
     let nextBankId=nextId_('Bank');
     const bankList=[],detailList=[];
     b.rows.forEach(r=>{
-      const amount=Number(r.amount)||0,track=String(r.tracking_code||'').trim(),refCode=String(r.reference_number||'').trim(),posCode=String(r.pos_reference_code||'').trim();
+      const amount=bankAmountNorm_(r.amount),track=String(r.tracking_code||'').trim(),refCode=String(r.reference_number||'').trim(),posCode=String(r.pos_reference_code||'').trim();
       const anyCode=track||refCode||posCode;
-      if(!amount||(!anyCode&&!String(r.description||'').trim())){skipped++;rowIds.push(null);return;}
+      if(!amount||(!anyCode&&!String(r.description||'').trim())){skipped++;skippedInvalid++;rowIds.push(null);return;}
       const terminal=bankTermNorm_(r.terminal_number);
       // School comes ONLY from a registered POS terminal or a registered petty card. No default school.
       let schoolId='';
@@ -3389,13 +3494,20 @@ function bankUpload_(b){
         const pc=cardNo?(Array.isArray(bankRules.pettyCashCards)?bankRules.pettyCashCards:[]).find(x=>x&&x.active!==false&&digits_(x.card||'')===cardNo&&Number(x.schoolId)>0):null;
         schoolId=pc?String(pc.schoolId):'';
       }
-      const direction=String(r.direction||'unknown');
-      const sourceCard=String(r.source_card_number||'').replace(/\D/g,'');
-      const key=dupKey(amount,anyCode,r.date,direction,sourceCard);
-      if(seen[key]){skipped++;rowIds.push(seen[key]);return;}
+      const bankAccount=String(r.bank_account||r.card_number||'');
+      const ident=bankLineIdentity_({bank_account:bankAccount,date:r.date,amount:amount,tracking_code:track,description:r.description},{pos_reference_code:posCode,reference_number:refCode,transaction_time:r.transaction_time});
+      if(ident.strong){
+        if(batchStrong[ident.key]!==undefined){skipped++;dupBatch++;rowIds.push(batchStrong[ident.key]);return;}
+        if(idx.strong[ident.key]!==undefined){skipped++;dupExisting++;rowIds.push(idx.strong[ident.key]);return;}
+      } else {
+        // No code: the n-th identical line of this file is a duplicate only when n lines are already stored.
+        const n=(batchWeakSeen[ident.key]=(batchWeakSeen[ident.key]||0)+1);
+        const stored=idx.weak[ident.key]||[];
+        if(n<=stored.length){skipped++;dupExisting++;rowIds.push(stored[n-1]);return;}
+      }
       const bankId=nextBankId++;
-      seen[key]=bankId;
-      bankList.push([bankId,String(r.date||''),schoolId,amount,String(r.description||''),track,String(r.bank_account||r.card_number||''),now_(),'','false','false']);
+      if(ident.strong)batchStrong[ident.key]=bankId;
+      bankList.push([bankId,String(r.date||''),schoolId,amount,String(r.description||''),track,bankAccount,now_(),'','false','false']);
       detailList.push([
         bankId,String(r.source_card_number||''),String(r.destination_card_number||''),String(r.terminal_number||''),
         String(r.direction||'unknown'),(r.balance===''||r.balance===undefined||r.balance===null)?'':Number(r.balance||0),refCode,
@@ -3407,7 +3519,7 @@ function bankUpload_(b){
     appendRowsByHeaders_('Bank',bankList);
     appendRowsByHeaders_('BankDetails',detailList);
     SpreadsheetApp.flush();
-    let reconciliation={matched:0,unmatched:added,fees_registered:0};
+    let reconciliation={matched:0,unmatched:added,fees_registered:0,fees_skipped_duplicate:0};
     let reconcileWarning='';
     try { reconciliation=bankReconcile_(b)||reconciliation; }
     catch(reconcileError) { reconcileWarning=' اطلاعات ذخیره شد، اما تطبیق خودکار نیازمند بررسی است: '+String(reconcileError&&reconcileError.message||reconcileError); }
@@ -3416,7 +3528,7 @@ function bankUpload_(b){
     let notified={messages:0,rows:0};
     try{notified=bankNotifyManagers_(addedSet);}catch(notifyError){reconcileWarning+=' اطلاع‌رسانی به مدیران ناموفق بود: '+String(notifyError&&notifyError.message||notifyError);}
     SpreadsheetApp.flush();
-    return {success:true,message:'فایل بانک پردازش شد.',count:added,skipped:skipped,matched:reconciliation.matched||0,unmatched:reconciliation.unmatched??added,fees_registered:reconciliation.fees_registered||0,row_ids:rowIds,petty_cash_alerts:notified.messages,notified_rows:notified.rows,warning:reconcileWarning};
+    return {success:true,message:'فایل بانک پردازش شد.',count:added,skipped:skipped,matched:reconciliation.matched||0,unmatched:reconciliation.unmatched??added,fees_registered:reconciliation.fees_registered||0,fees_skipped_duplicate:reconciliation.fees_skipped_duplicate||0,skipped_duplicates:dupExisting+dupBatch,skipped_duplicates_existing:dupExisting,skipped_duplicates_in_batch:dupBatch,skipped_invalid:skippedInvalid,row_ids:rowIds,petty_cash_alerts:notified.messages,notified_rows:notified.rows,warning:reconcileWarning};
   }
   if(!b.base64) throw new Error('فایل بانک ارسال نشده است.');
   if(b.school_id) activeSchool_(b.school_id);
