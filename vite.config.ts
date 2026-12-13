@@ -58,10 +58,15 @@ function disableHmrClientSocket(): Plugin {
         hmrDisabled &&
         id.replace(/\\/g, '/').endsWith('/vite/dist/client/client.mjs')
       ) {
-        return code.replace(
-          'transport.connect(createHMRHandler(handleMessage));',
-          '/* HMR disabled */'
-        );
+        return code
+          .replace(
+            /const transport = normalizeModuleRunnerTransport\([\s\S]*?\n\);\n/,
+            'const transport = normalizeModuleRunnerTransport({});\n'
+          )
+          .replace(
+            'transport.connect(createHMRHandler(handleMessage));',
+            '/* HMR disabled */'
+          );
       }
     },
   };
