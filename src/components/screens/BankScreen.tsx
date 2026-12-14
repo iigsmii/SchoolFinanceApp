@@ -48,6 +48,7 @@ import {
   classifyStream,
   isBankEligibleTransaction,
   isOutgoingKind,
+  isShaparakAggregateRow,
   MAX_BANK_FEE_AMOUNT,
   normalizeCard,
   normalizeTerminal,
@@ -57,6 +58,7 @@ import {
   safeDayDiff,
 } from '../../utils/bankReconcile';
 import { parseBankExcel, sameAccountNumber, type BankExcelKind } from '../../utils/bankExcel';
+import { groupShaparakSettlements } from '../../utils/shaparakSettlement';
 import { BankTodoPanel } from '../bank/BankTodoPanel';
 import { setNavHint } from '../../utils/alerts';
 
@@ -339,6 +341,13 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
   // Stream, matched book transaction, and responsible school/manager for every bank row.
   // A row without a registered terminal or card stays unassigned (school 0) until matched.
+  // «شاپرک - تجمیعی»: one bank deposit that pays many card-reader rows which are already in the books one by one.
+  // The aggregate is matched with its detail rows so the same money is never counted (or registered) twice.
+  const shaparak = useMemo(
+    () => groupShaparakSettlements(bankTransactions.filter((r) => rowBelongsToAccount(r, selectedBankAccount))),
+    [bankTransactions, selectedBankAccount],
+  );
+
   const enrichedBankRows = useMemo(() => {
     const txById = new Map<number, Transaction>();
     const txByBankId = new Map<number, Transaction>();
@@ -400,6 +409,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
       return {
         ...row,
         stream: classifyStream(row, terminalRegistry, pettyCashCards, selectedBankAccount),
+        shaparak: shaparak.roleOf(row),
         matchedSchoolId,
         matchedSchoolName,
         matchedManagerName: owner.managerName,
@@ -409,7 +419,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         resolvedPurpose: resolvedPurpose || undefined,
       };
     });
-  }, [bankTransactions, transactions, students, terminalRegistry, pettyCashCards, schools, selectedBankAccount]);
+  }, [bankTransactions, transactions, students, terminalRegistry, pettyCashCards, schools, selectedBankAccount, shaparak]);
 
   // Role-based visibility filter
   const visibleBankRows = useMemo(() => {
@@ -433,8 +443,9 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
       if (streamFilter !== 'all' && b.stream !== streamFilter) return false;
 
       // Status filter
-      if (statusFilter === 'matched' && !b.reconciled) return false;
-      if (statusFilter === 'unmatched' && b.reconciled) return false;
+      const settledAggregate = b.shaparak === 'aggregate_settled';
+      if (statusFilter === 'matched' && !b.reconciled && !settledAggregate) return false;
+      if (statusFilter === 'unmatched' && (b.reconciled || settledAggregate)) return false;
 
       // Date quick filter
       if (dateFilter !== 'all') {
@@ -485,8 +496,8 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   }, [enrichedBankRows, isSenior, currentUser, selectedSchoolId, selectedBankAccount, streamFilter, statusFilter, dateFilter, deferredSearchQuery]);
 
   // Subsets
-  const unmatchedRows = useMemo(() => visibleBankRows.filter((r) => !r.reconciled), [visibleBankRows]);
-  const matchedRows = useMemo(() => visibleBankRows.filter((r) => r.reconciled), [visibleBankRows]);
+  const unmatchedRows = useMemo(() => visibleBankRows.filter((r) => !r.reconciled && r.shaparak !== 'aggregate_settled'), [visibleBankRows]);
+  const matchedRows = useMemo(() => visibleBankRows.filter((r) => r.reconciled || r.shaparak === 'aggregate_settled'), [visibleBankRows]);
   const feeRows = useMemo(() => visibleBankRows.filter((r) => r.stream === 'fees'), [visibleBankRows]);
 
   // Day-by-Day (روز به روز) Grouping
@@ -519,12 +530,13 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
       }
       groups[jDate].rows.push(row);
       const amt = Number(row.amount || 0);
-      if (row.direction === 'deposit' || row.direction === 'pos_sale') {
+      // A card-reader row that is part of a settled aggregate is the same money as that aggregate: count it once.
+      if (row.shaparak !== 'detail_covered' && (row.direction === 'deposit' || row.direction === 'pos_sale')) {
         groups[jDate].totalDeposit += amt;
       } else if (row.direction === 'withdrawal') {
         groups[jDate].totalWithdrawal += amt;
       }
-      if (row.reconciled) groups[jDate].matchedCount++;
+      if (row.reconciled || row.shaparak === 'aggregate_settled') groups[jDate].matchedCount++;
       else groups[jDate].unmatchedCount++;
     });
 
@@ -542,10 +554,10 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
     visibleBankRows.forEach((r) => {
       const amt = Number(r.amount || 0);
-      if (r.direction === 'deposit' || r.direction === 'pos_sale') totalIn += amt;
+      if (r.shaparak !== 'detail_covered' && (r.direction === 'deposit' || r.direction === 'pos_sale')) totalIn += amt;
       else if (r.direction === 'withdrawal') totalOut += amt;
       if (r.stream === 'fees') totalFees += Number(r.fee_amount || amt);
-      if (r.reconciled) matchedCount++;
+      if (r.reconciled || r.shaparak === 'aggregate_settled') matchedCount++;
       else unmatchedCount++;
     });
 
@@ -729,6 +741,14 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
   // OPEN UNIFIED RESOLVE MODAL
   const openResolveModal = (row: BankTransaction) => {
+    if (isShaparakAggregateRow(row)) {
+      // An aggregate is the sum of card-reader rows already in the books; registering it would count the money twice.
+      setBannerNotice({
+        text: 'این واریز «شاپرک تجمیعی» جمع چند تراکنش کارتخوان است و نباید جداگانه ثبت شود. گزارش پوز (ریز تراکنش‌ها) همان روز را وارد کنید تا خودکار به آن‌ها وصل شود.',
+        type: 'info',
+      });
+      return;
+    }
     setResolveRow(row);
     setResolveModalError('');
     setResolveErrorTargetTxId(null);
@@ -1008,8 +1028,9 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     visibleBankRows.forEach((b) => {
       const amt = Number(b.amount || 0);
       if (b.direction === 'deposit' || b.direction === 'pos_sale') {
+        if (b.shaparak === 'detail_covered') return; // already inside its settled aggregate
         bankIn += amt;
-        if (!b.reconciled) bankUnmatchedIn += amt;
+        if (!b.reconciled && b.shaparak !== 'aggregate_settled') bankUnmatchedIn += amt;
       } else {
         bankOut += amt;
         if (!b.reconciled) bankUnmatchedOut += amt;
@@ -1099,7 +1120,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   // "Action needed" report: bank rows nobody registered yet, grouped by the responsible manager / school.
   const accountReport = useMemo(
     () => buildAccountReport(
-      enrichedBankRows.filter((r) => rowBelongsToAccount(r, selectedBankAccount)),
+      enrichedBankRows.filter((r) => rowBelongsToAccount(r, selectedBankAccount) && r.shaparak !== 'aggregate_settled'),
       { registry: terminalRegistry, cards: pettyCashCards, account: selectedBankAccount, schools },
     ),
     [enrichedBankRows, terminalRegistry, pettyCashCards, selectedBankAccount, schools],
@@ -1636,6 +1657,13 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         {activeTab === 'todo' && (
           <BankTodoPanel
             report={accountReport}
+            shaparak={{
+              settledCount: shaparak.settledAggregateIds.size,
+              settledTotal: bankTransactions
+                .filter((r) => shaparak.settledAggregateIds.has(r.id))
+                .reduce((n, r) => n + Number(r.amount || 0), 0),
+              missing: bankTransactions.filter((r) => shaparak.missingAggregateIds.has(r.id)),
+            }}
             schools={schools}
             busy={todoBusy}
             isSenior={isSenior}
@@ -1712,11 +1740,20 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                             <span>کارمزد بانکی</span>
                           </span>
                         )}
-                        {row.stream === 'other' && (
+                        {row.stream === 'other' && !isShaparakAggregateRow(row) && (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-gray-100 text-gray-800 text-xs font-bold">
                             <ArrowRightLeft className="w-3.5 h-3.5" />
                             <span>انتقال بانکی</span>
                           </span>
+                        )}
+                        {isShaparakAggregateRow(row) && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-100 text-amber-900 text-xs font-bold">
+                            <Tag className="w-3.5 h-3.5" />
+                            <span>تجمیعی شاپرک · ریز تراکنش‌ها وارد نشده</span>
+                          </span>
+                        )}
+                        {row.shaparak === 'detail_covered' && (
+                          <span className="px-2.5 py-1 rounded-xl bg-gray-100 text-gray-700 text-xs font-bold">جزو یک واریز تجمیعی</span>
                         )}
 
                         {/* School Badge */}
@@ -1765,14 +1802,20 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => openResolveModal(row)}
-                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#62205f] hover:bg-[#782874] text-white font-black text-xs shadow-md active:scale-95 transition-all"
-                      >
-                        <Zap className="w-3.5 h-3.5 text-amber-300" />
-                        <span>تعیین تکلیف و ثبت در دفاتر</span>
-                      </button>
+                      {isShaparakAggregateRow(row) ? (
+                        <div className="max-w-[16rem] text-[11px] leading-relaxed text-amber-900 bg-amber-50 border border-amber-200 rounded-2xl px-3 py-2">
+                          این واریز جمع چند تراکنش کارتخوان است و جداگانه ثبت نمی‌شود. گزارش پوز (ریز تراکنش‌ها) روزهای قبل از این تاریخ را وارد کنید.
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openResolveModal(row)}
+                          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#62205f] hover:bg-[#782874] text-white font-black text-xs shadow-md active:scale-95 transition-all"
+                        >
+                          <Zap className="w-3.5 h-3.5 text-amber-300" />
+                          <span>تعیین تکلیف و ثبت در دفاتر</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -1951,7 +1994,15 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                                   </div>
                                 </div>
 
-                                {!row.reconciled ? (
+                                {isShaparakAggregateRow(row) ? (
+                                  row.shaparak === 'aggregate_settled' ? (
+                                    <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 font-bold text-[11px]">
+                                      تسویه شد · {(shaparak.matches.get(row.id)?.detailIds.length || 0).toLocaleString('fa-IR')} تراکنش
+                                    </span>
+                                  ) : (
+                                    <span className="px-2.5 py-1 rounded-xl bg-amber-50 text-amber-800 font-bold text-[11px]">ریز وارد نشده</span>
+                                  )
+                                ) : !row.reconciled ? (
                                   <button
                                     type="button"
                                     onClick={() => openResolveModal(row)}

@@ -123,6 +123,17 @@ export const normalizeBankText = (val: unknown): string =>
     .trim()
     .toLowerCase();
 
+/**
+ * True for the "شاپرک - تجمیعی" deposit lines of a bank statement (Arabic or Persian letters). Such a line is the
+ * sum of many card-reader payments that are already in the books one by one, so it is never matched or
+ * registered as a payment of its own (see utils/shaparakSettlement.ts).
+ */
+export const isShaparakAggregateRow = (row: Pick<BankTransaction, 'description' | 'direction'>): boolean => {
+  if (row.direction === 'withdrawal' || row.direction === 'pos_sale') return false;
+  const text = normalizeBankText(row.description);
+  return text.includes('تجمیعی') && (text.includes('شاپرک') || text.includes('shaparak'));
+};
+
 const FEE_PREFIX_RE = /^(?:برداشت\s*(?:بابت\s*)?)?(?:کارمزد|ابونمان|آبونمان|ابونمه|آبونمه|هزینه\s*(?:پیامک|خدمات\s*بانکی)|commission\b|bank\s*fee\b|service\s*charge\b)/;
 
 const isTransferOrAchNormalized = (norm: string): boolean => {
@@ -392,6 +403,7 @@ export function autoMatchBankRows(
   const reconciledTxIds = new Set<number>(transactions.filter((t) => t.reconciled).map((t) => Number(t.id)));
   const open = bankRows.filter((b) =>
     !b.reconciled &&
+    !isShaparakAggregateRow(b) &&
     (!Number(b.matched_transaction_id || 0) || !reconciledTxIds.has(Number(b.matched_transaction_id))) &&
     Number(b.amount) > 0);
 
