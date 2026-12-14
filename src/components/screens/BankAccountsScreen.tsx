@@ -7,7 +7,8 @@ import { BankAccount } from '../../types';
 import { formatRial, jalaliFromGregorian, todayJalali, latinDigits } from '../../utils/jalali';
 import { matchTokens } from '../../utils/studentSearch';
 import { isOutsideMainBank, splitSettlementBySchool } from '../../utils/claims';
-import { chequeStage } from '../../utils/cheques';
+import { chequeStage, isUncollectedChequeTx } from '../../utils/cheques';
+import { uniqueBankAccountForRow } from '../../utils/bankReconcile';
 import { useClaimSettlements } from '../../hooks/useClaimSettlements';
 import {
   Landmark,
@@ -144,19 +145,21 @@ export const BankAccountsScreen: React.FC = () => {
     transactions.forEach((tx) => {
       if (!tx.reconciled) return;
 
-      // Filter by school if account is selected
-      if (activeAccount && tx.school_id !== activeAccount.school_id) return;
       if (!isSenior && tx.school_id !== currentUser?.school_id) return;
 
-      // هزینه‌ی «از حساب خودم» تا زمان تسویه از بانک خارج نشده؛ هزینه‌ی کارت تن‌خواه از همین حساب برداشت می‌شود
+      // Cash, personal-pocket entries, and checks not yet cleared are not bank-account movements.
       if (isOutsideMainBank(tx)) return;
+      if (isUncollectedChequeTx(tx, cheques)) return;
+
+      const linkedBankRow = bankTransactions.find((bt) => Number(bt.id) === Number(tx.bank_transaction_id)) ||
+        bankTransactions.find((bt) => bt.reconciled && Number(bt.matched_transaction_id) === Number(tx.id));
+      const matchedAccount = linkedBankRow ? uniqueBankAccountForRow(linkedBankRow, bankAccounts) : undefined;
+      if (activeAccount && matchedAccount?.id !== activeAccount.id) return;
 
       const isDeposit = tx.kind === 'شهریه' || tx.kind === 'دریافت متفرقه';
       const isWithdrawal = tx.kind === 'هزینه' || tx.kind === 'تسویه_مدیر';
 
       if (!isDeposit && !isWithdrawal) return;
-
-      const matchedAccount = bankAccounts.find((b) => b.school_id === tx.school_id) || activeAccount;
 
       list.push({
         id: `tx_${tx.id}`,
@@ -170,29 +173,32 @@ export const BankAccountsScreen: React.FC = () => {
         amount: isDeposit ? (tx.credit || tx.amount) : (tx.debit || tx.amount),
         school_id: tx.school_id,
         school_name: tx.school_name || 'مدرسه',
-        bank_account_name: matchedAccount?.name || 'حساب بانکی',
+        bank_account_name: matchedAccount?.name || 'حساب نامشخص',
         source_kind: isDeposit ? 'واریز شهریه' : tx.kind === 'تسویه_مدیر' ? 'تسویه طلب مدیر' : 'هزینه جاری',
         matched_id: tx.bank_transaction_id,
       });
     });
 
     // Source 1b: پرداخت تسویه‌ی طلب مدیران (برای تسویه‌هایی که هنوز ردیف «تسویه_مدیر» آن‌ها تطبیق بانکی نخورده تا دوباره شمرده نشوند)
-    const reconciledSettlementTxs = transactions.filter((t) => t.kind === 'تسویه_مدیر' && t.reconciled);
     claimSettlements.forEach((st) => {
-      const alreadyInReconciledTxs = reconciledSettlementTxs.some(
-        (t) =>
-          (t.source_id !== undefined && String(t.source_id) === String(st.id)) ||
-          (String(t.tracking_code || '').trim() !== '' &&
-            String(t.tracking_code || '').trim() === String(st.tracking_code || '').trim() &&
-            Number(t.amount) === Number(st.amount) &&
-            String(t.date || '').slice(0, 10) === String(st.date || '').slice(0, 10))
-      );
-      if (alreadyInReconciledTxs) return;
+      const linkedSettlementTx = transactions.find((t) => t.kind === 'تسویه_مدیر' && (
+        (st.transaction_id !== undefined && Number(t.id) === Number(st.transaction_id)) ||
+        (t.source_id !== undefined && String(t.source_id) === String(st.id)) ||
+        (String(t.tracking_code || '').trim() !== '' &&
+          String(t.tracking_code || '').trim() === String(st.tracking_code || '').trim() &&
+          Number(t.amount) === Number(st.amount) &&
+          String(t.date || '').slice(0, 10) === String(st.date || '').slice(0, 10))
+      ));
+      if (linkedSettlementTx?.reconciled) return;
+      const settlementBankRow = bankTransactions.find((bt) => Number(bt.id) === Number(st.bank_transaction_id)) ||
+        (linkedSettlementTx
+          ? bankTransactions.find((bt) => bt.reconciled && Number(bt.matched_transaction_id) === Number(linkedSettlementTx.id))
+          : undefined);
+      const settlementAccount = settlementBankRow ? uniqueBankAccountForRow(settlementBankRow, bankAccounts) : undefined;
+      if (activeAccount && settlementAccount?.id !== activeAccount.id) return;
       splitSettlementBySchool(st, transactions).forEach((amount, schoolId) => {
         if (amount <= 0) return;
-        if (activeAccount && schoolId !== activeAccount.school_id) return;
         if (!isSenior && schoolId !== currentUser?.school_id) return;
-        const matchedAccount = bankAccounts.find((b) => b.school_id === schoolId) || activeAccount;
         list.push({
           id: `cs_${st.id}_${schoolId}`,
           date: st.date,
@@ -201,11 +207,11 @@ export const BankAccountsScreen: React.FC = () => {
           title: `تسویه طلب ${st.manager_name || 'مدیر'}`,
           party_name: st.manager_name || 'مدیر',
           tracking_code: st.tracking_code || '',
-          pos_terminal: matchedAccount?.pos_terminal_number,
+          pos_terminal: settlementAccount?.pos_terminal_number,
           amount,
           school_id: schoolId,
           school_name: schools.find((s) => s.id === schoolId)?.name || 'مدرسه',
-          bank_account_name: matchedAccount?.name || 'حساب بانکی',
+          bank_account_name: settlementAccount?.name || 'حساب نامشخص',
           source_kind: 'تسویه طلب مدیر',
         });
       });
@@ -215,15 +221,15 @@ export const BankAccountsScreen: React.FC = () => {
     bankTransactions.forEach((bt) => {
       if (!bt.reconciled) return;
 
-      if (activeAccount && bt.school_id !== activeAccount.school_id) return;
       if (!isSenior && bt.school_id !== currentUser?.school_id) return;
+      const matchedAccount = uniqueBankAccountForRow(bt, bankAccounts);
+      if (activeAccount && matchedAccount?.id !== activeAccount.id) return;
 
       // Avoid duplicates if already linked to a transaction
       const alreadyIncluded = list.some((item) => item.matched_id === bt.id || item.id === `tx_${bt.matched_transaction_id}`);
       if (alreadyIncluded) return;
 
       const isDeposit = bt.direction === 'deposit' || bt.direction === 'pos_sale' || (bt.amount > 0 && bt.direction !== 'withdrawal');
-      const matchedAccount = bankAccounts.find((b) => b.school_id === bt.school_id || b.account_number === bt.bank_account) || activeAccount;
 
       list.push({
         id: `bt_${bt.id}`,
@@ -237,7 +243,7 @@ export const BankAccountsScreen: React.FC = () => {
         amount: Math.abs(bt.amount),
         school_id: bt.school_id,
         school_name: bt.school_name || 'مدرسه',
-        bank_account_name: matchedAccount?.name || 'حساب بانکی',
+        bank_account_name: matchedAccount?.name || 'حساب نامشخص',
         source_kind: isDeposit ? 'واریز مستقیم بانک' : 'برداشت مستقیم بانک',
         matched_id: bt.matched_transaction_id,
       });

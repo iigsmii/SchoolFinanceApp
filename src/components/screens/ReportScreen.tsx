@@ -14,6 +14,7 @@ import {
 import { TuitionTrendsScreen } from './TuitionTrendsScreen';
 import { calculateTrialBalance, generateParsianJournalEntries } from '../../utils/parsian';
 import { useClaimSettlements } from '../../hooks/useClaimSettlements';
+import { isFinancialReportApproved, toTuitionAmount } from '../../utils/debt';
 
 export const ReportScreen: React.FC = () => {
   const {
@@ -39,12 +40,36 @@ export const ReportScreen: React.FC = () => {
 
   const scopedTxs = useMemo(() => {
     return transactions.filter((t) => {
-      if (t.review_status === 'rejected') return false;
+      if (!isFinancialReportApproved(t.review_status)) return false;
       if (!isSenior) return t.school_id === currentUser?.school_id;
       if (selectedSchool > 0) return t.school_id === selectedSchool;
       return true;
     });
   }, [transactions, isSenior, selectedSchool, currentUser]);
+
+  const scopedPendingTxs = useMemo(() => transactions.filter((t) => {
+    if (t.review_status !== 'pending') return false;
+    if (!isSenior) return t.school_id === currentUser?.school_id;
+    if (selectedSchool > 0) return t.school_id === selectedSchool;
+    return true;
+  }), [transactions, isSenior, selectedSchool, currentUser]);
+
+  const pendingSummary = useMemo(() => {
+    let pendingTuition = 0;
+    let pendingExpenses = 0;
+    scopedPendingTxs.forEach((t) => {
+      if (t.kind === 'شهریه') pendingTuition += toTuitionAmount(t.credit ?? t.amount);
+      if (t.kind === 'هزینه') pendingExpenses += toTuitionAmount(t.debit ?? t.amount);
+    });
+    return {
+      pendingTuition,
+      pendingExpenses,
+      pendingDeletionCount: transactions.filter((t) =>
+        t.review_status === 'delete_pending' &&
+        (isSenior ? selectedSchool <= 0 || t.school_id === selectedSchool : t.school_id === currentUser?.school_id)
+      ).length,
+    };
+  }, [scopedPendingTxs, transactions, isSenior, selectedSchool, currentUser]);
 
   // Income Statement metrics
   const financialSummary = useMemo(() => {
@@ -57,15 +82,15 @@ export const ReportScreen: React.FC = () => {
 
     scopedTxs.forEach((t) => {
       if (t.kind === 'شهریه_بدهی') {
-        grossTuition += t.debit || t.amount || 0;
+        grossTuition += toTuitionAmount(t.debit ?? t.amount);
       } else if (t.kind === 'تخفیف_شهریه' || t.payment_method?.includes('تخفیف')) {
-        tuitionDiscounts += t.credit || t.amount || 0;
+        tuitionDiscounts += toTuitionAmount(t.credit ?? t.amount);
       } else if (t.kind === 'شهریه') {
-        collectedTuition += t.credit || t.amount || 0;
+        collectedTuition += toTuitionAmount(t.credit ?? t.amount);
       } else if (t.kind === 'دریافت متفرقه') {
-        otherIncome += t.credit || t.amount || 0;
+        otherIncome += toTuitionAmount(t.credit ?? t.amount);
       } else if (t.kind === 'هزینه') {
-        const amt = t.debit || t.amount || 0;
+        const amt = toTuitionAmount(t.debit ?? t.amount);
         totalExpenses += amt;
         const key = t.expense_category_name || 'سایر هزینه‌ها';
         costsByCategory[key] = (costsByCategory[key] || 0) + amt;
@@ -182,6 +207,13 @@ export const ReportScreen: React.FC = () => {
         {/* TAB 1: Income Statement (صورت سود و زیان / درآمد و هزینه) */}
         {activeTab === 'income_statement' && (
           <div className="space-y-4">
+            {(pendingSummary.pendingTuition > 0 || pendingSummary.pendingExpenses > 0 || pendingSummary.pendingDeletionCount > 0) && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+                <strong>موارد در انتظار بررسی (در جمع قطعی لحاظ نشده‌اند):</strong>{' '}
+                شهریه {formatRial(pendingSummary.pendingTuition)} ریال، هزینه {formatRial(pendingSummary.pendingExpenses)} ریال
+                {pendingSummary.pendingDeletionCount > 0 && ` · ${pendingSummary.pendingDeletionCount} درخواست حذف در انتظار`}
+              </div>
+            )}
             {/* Top Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="bg-white rounded-3xl p-5 border border-[#e5dde8] shadow-xs">

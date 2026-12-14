@@ -4,16 +4,27 @@ import { formatRial, jalaliFromGregorian, todayGregorian } from './jalali';
 /** Only approved tuition ledger entries affect a student's tuition balance. */
 const TUITION_LEDGER_KINDS = new Set(['شهریه_بدهی', 'شهریه', 'تخفیف_شهریه']);
 
-export const toTuitionAmount = (value: unknown): number => {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
-  const normalized = String(value ?? '')
+export const parseTuitionAmount = (value: unknown): number | null => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  const normalized = raw
     .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
     .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
-    .replace(/[٬,،\s]/g, '')
-    .replace(/[^0-9.-]/g, '');
+    .replace(/ریال|تومان/g, '')
+    .replace(/[٬,،\s\u00a0]/g, '')
+    .replace(/٫/g, '.');
+  if (!/^-?\d+(?:\.\d+)?$/.test(normalized)) return null;
   const amount = Number(normalized);
-  return Number.isFinite(amount) ? amount : 0;
+  return Number.isFinite(amount) ? amount : null;
 };
+
+/** Compatibility wrapper for ledger calculations that historically treat unusable amounts as zero. */
+export const toTuitionAmount = (value: unknown): number => parseTuitionAmount(value) ?? 0;
+
+/** Missing status is a legacy approved record; all explicit non-approved states stay out of reports. */
+export const isFinancialReportApproved = (status?: string): boolean =>
+  String(status || 'approved').toLowerCase() === 'approved';
 
 export function calculateStudentTuitionBalance(studentId: number, transactions: Transaction[]) {
   const ledgerTransactions = transactions.filter((t) => {
@@ -47,6 +58,7 @@ export function calculateStudentTuitionBalance(studentId: number, transactions: 
 export interface OverdueStudentInfo {
   student: Student;
   balance: number;
+  overdueAmount: number;
   overdueDays: number;
   oldestDebtDate: string; // ISO
   oldestDebtJalali: string;
@@ -123,7 +135,14 @@ export const formatSmsTemplate = (
 const isoUtcMs = (iso: string): number => {
   const m = String(iso || '').trim().slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return NaN;
-  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const ms = Date.UTC(year, month - 1, day);
+  const parsed = new Date(ms);
+  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day
+    ? ms
+    : NaN;
 };
 
 export function calculateStudentOverdue(
@@ -142,6 +161,7 @@ export function calculateStudentOverdue(
     return {
       student,
       balance: 0,
+      overdueAmount: 0,
       overdueDays: 0,
       oldestDebtDate: todayIso,
       oldestDebtJalali: jalaliFromGregorian(todayIso),
@@ -151,26 +171,37 @@ export function calculateStudentOverdue(
     };
   }
 
-  // Find tuition debts sorted by date ascending
+  // Allocate approved credits oldest-first, then calculate outstanding amounts by each installment's own due date.
   const debtTxs = studentTxs
     .filter((t) => t.kind === 'شهریه_بدهی' && toTuitionAmount(t.debit ?? t.amount) > 0)
     .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
 
-  // Determine oldest unpaid debt (fallback when no payment has been recorded yet)
   let remainingCredit = totalCredit;
-  let oldestUnpaidDate = debtTxs.length > 0 ? String(debtTxs[0].date || todayIso).slice(0, 10) : todayIso;
-
+  let oldestUnpaidDate = todayIso;
+  let foundUnpaid = false;
+  let oldestOverdueDate: string | undefined;
+  let overdueAmount = 0;
+  const todayMs = isoUtcMs(todayIso);
   for (const dt of debtTxs) {
     const debtAmount = toTuitionAmount(dt.debit ?? dt.amount);
-    if (remainingCredit >= debtAmount) {
-      remainingCredit -= debtAmount;
-    } else {
-      oldestUnpaidDate = String(dt.date || todayIso).slice(0, 10);
-      break;
+    const creditUsed = Math.min(remainingCredit, debtAmount);
+    const unpaid = Math.max(0, debtAmount - creditUsed);
+    remainingCredit = Math.max(0, remainingCredit - creditUsed);
+    if (unpaid > 0) {
+      const dueDate = String(dt.date || todayIso).slice(0, 10);
+      const dueMs = isoUtcMs(dueDate);
+      if (!foundUnpaid) {
+        oldestUnpaidDate = dueDate;
+        foundUnpaid = true;
+      }
+      if (Number.isFinite(todayMs) && Number.isFinite(dueMs) && dueMs <= todayMs) {
+        overdueAmount += unpaid;
+        if (!oldestOverdueDate) oldestOverdueDate = dueDate;
+      }
     }
   }
 
-  // Last approved payment date: overdue days are counted from the latest payment date.
+  // Keep last-payment metadata for display only; it does not reset an installment's due date.
   const paymentTxs = studentTxs
     .filter((t) => t.kind === 'شهریه' && toTuitionAmount(t.credit ?? t.amount) > 0 && !!String(t.date || '').trim())
     .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
@@ -178,26 +209,25 @@ export function calculateStudentOverdue(
   const lastPaymentDate = paymentTxs.length > 0
     ? String(paymentTxs[paymentTxs.length - 1].date).slice(0, 10)
     : undefined;
-  const usedLastPayment = !!lastPaymentDate;
-  const baseDate = lastPaymentDate || oldestUnpaidDate;
-
-  const todayMs = isoUtcMs(todayIso);
+  const usedLastPayment = false;
+  const baseDate = oldestOverdueDate || oldestUnpaidDate;
   const baseMs = isoUtcMs(baseDate);
-  const diffDays = Number.isFinite(todayMs) && Number.isFinite(baseMs)
+  const diffDays = overdueAmount > 0 && Number.isFinite(todayMs) && Number.isFinite(baseMs)
     ? Math.max(0, Math.floor((todayMs - baseMs) / 86400000))
     : 0;
   const overdueDays = diffDays;
   const isOverdue30Days = overdueDays >= 30;
 
   const tmpl = template || DEFAULT_SMS_TEMPLATE;
-  const formattedMessage = formatSmsTemplate(tmpl, student, balance, overdueDays);
+  const formattedMessage = overdueAmount > 0 ? formatSmsTemplate(tmpl, student, overdueAmount, overdueDays) : '';
 
   return {
     student,
     balance,
+    overdueAmount,
     overdueDays,
-    oldestDebtDate: oldestUnpaidDate,
-    oldestDebtJalali: jalaliFromGregorian(oldestUnpaidDate),
+    oldestDebtDate: oldestOverdueDate || oldestUnpaidDate,
+    oldestDebtJalali: jalaliFromGregorian(oldestOverdueDate || oldestUnpaidDate),
     lastPaymentDate,
     lastPaymentJalali: lastPaymentDate ? jalaliFromGregorian(lastPaymentDate) : undefined,
     usedLastPayment,

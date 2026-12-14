@@ -51,7 +51,7 @@ const baseStudent = {
   parsian_code: '67-101',
 };
 
-test('calculateStudentOverdue counts days from latest approved tuition payment rather than debt date', () => {
+test('calculateStudentOverdue ages the unpaid balance from the installment due date', () => {
   const txs = [
     { id: 1, student_id: 101, school_id: 1, kind: 'شهریه_بدهی', amount: 10000000, debit: 10000000, date: '2026-01-01', description: 'شهریه سالانه', review_status: 'approved' },
     { id: 2, student_id: 101, school_id: 1, kind: 'شهریه', amount: 2000000, credit: 2000000, date: '2026-01-15', description: 'قسط اول', review_status: 'approved' },
@@ -62,9 +62,23 @@ test('calculateStudentOverdue counts days from latest approved tuition payment r
 
   const info = calculateStudentOverdue(baseStudent, txs, undefined, '2026-02-11');
   assert.equal(info.balance, 5000000);
-  assert.equal(info.usedLastPayment, true);
+  assert.equal(info.overdueAmount, 5000000);
+  assert.equal(info.usedLastPayment, false);
   assert.equal(info.lastPaymentDate, '2026-02-01');
-  assert.equal(info.overdueDays, 10);
+  assert.equal(info.overdueDays, 41);
+});
+
+test('future installments are not overdue even when an earlier small payment exists', () => {
+  const txs = [
+    { id: 1, student_id: 101, school_id: 1, kind: 'شهریه_بدهی', amount: 1000, debit: 1000, date: '2027-01-15', review_status: 'approved' },
+    { id: 2, student_id: 101, school_id: 1, kind: 'شهریه', amount: 100, credit: 100, date: '2026-10-01', review_status: 'approved' },
+  ];
+  const info = calculateStudentOverdue(baseStudent, txs, undefined, '2026-12-14');
+  assert.equal(info.balance, 900);
+  assert.equal(info.overdueAmount, 0);
+  assert.equal(info.overdueDays, 0);
+  assert.equal(info.isOverdue30Days, false);
+  assert.equal(info.formattedMessage, '');
 });
 
 test('calculateStudentOverdue falls back to oldest unpaid debt date when student has zero approved payments', () => {
@@ -73,6 +87,7 @@ test('calculateStudentOverdue falls back to oldest unpaid debt date when student
   ];
   const info = calculateStudentOverdue(baseStudent, txs, undefined, '2026-01-21');
   assert.equal(info.balance, 8000000);
+  assert.equal(info.overdueAmount, 8000000);
   assert.equal(info.usedLastPayment, false);
   assert.equal(info.lastPaymentDate, undefined);
   assert.equal(info.overdueDays, 20);
@@ -85,6 +100,7 @@ test('calculateStudentOverdue returns 0 days when student balance is settled', (
   ];
   const info = calculateStudentOverdue(baseStudent, txs, undefined, '2026-03-01');
   assert.equal(info.balance, 0);
+  assert.equal(info.overdueAmount, 0);
   assert.equal(info.overdueDays, 0);
   assert.equal(info.formattedMessage, '');
 });

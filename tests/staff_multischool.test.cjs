@@ -12,56 +12,22 @@ function test(name, fn) {
   console.log('PASS ' + name);
 }
 
-// ── Part 1: Verify INITIAL_STAFF roster completeness & mappings ──
+// ── Part 1: Public client fixtures must contain no real users or staff records ──
 const initialStaffSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'data', 'initialStaff.ts'), 'utf8');
-const idxEq = initialStaffSrc.indexOf('= [');
-assert.ok(idxEq !== -1, 'Expected INITIAL_STAFF array literal');
-const arrEnd = initialStaffSrc.lastIndexOf('];');
-const staffRoster = JSON.parse(initialStaffSrc.slice(idxEq + 2, arrEnd + 1));
+const initialDataSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'data', 'initialData.ts'), 'utf8');
 
-test('INITIAL_STAFF has all 85 deduplicated staff records with unique national_ids and valid mobile phones', () => {
-  assert.equal(staffRoster.length, 85);
-  const nids = new Set();
-  for (const s of staffRoster) {
-    assert.ok(s.name && s.name.length >= 3, `Missing name on id ${s.id}`);
-    assert.match(String(s.national_id), /^\d{10}$/, `Bad national_id for ${s.name}: ${s.national_id}`);
-    assert.ok(!nids.has(s.national_id), `Duplicate national_id: ${s.national_id}`);
-    nids.add(s.national_id);
-    assert.match(String(s.phone), /^09\d{9}$/, `Bad phone for ${s.name}: ${s.phone}`);
-    assert.ok(Array.isArray(s.school_ids) && s.school_ids.length >= 1, `Missing school_ids for ${s.name}`);
-  }
+test('Public bundle staff and login seeds are empty; no raw personal records are embedded', () => {
+  assert.match(initialStaffSrc, /INITIAL_STAFF:\s*StaffMember\[\]\s*=\s*\[\]/);
+  assert.match(initialDataSrc, /INITIAL_USERS:\s*User\[\]\s*=\s*\[\]/);
+  assert.doesNotMatch(initialStaffSrc, /national_id|bank_account_number|sheba_number|0913\d{7}/);
+  assert.doesNotMatch(initialDataSrc, /password:\s*['"]|petty_cash_card:\s*['"]|petty_cash_shaba:\s*['"]/);
 });
 
-test('سیده مرضیه قریشی (مهدالرضا امام هادی) maps explicitly to مهدالرضا تبیان ۲ (id 10)', () => {
-  const marzieh = staffRoster.find((s) => s.national_id === '1209856379');
-  assert.ok(marzieh, 'سیده مرضیه قریشی missing');
-  assert.equal(marzieh.school_id, 10);
-  assert.deepEqual(marzieh.school_ids, [10]);
-  assert.equal(marzieh.is_all_schools, false);
-});
-
-test('Multi-school and whole-organization staff are mapped properly', () => {
-  const sadri = staffRoster.find((s) => s.national_id === '1199208310');
-  assert.ok(sadri, 'ام البنین صدری missing');
-  assert.equal(sadri.is_all_schools, true);
-
-  const nabati = staffRoster.find((s) => s.national_id === '1190023717');
-  assert.ok(nabati, 'الهه نباتی missing');
-  assert.deepEqual(nabati.school_ids, [3, 4]);
-
-  const karimi = staffRoster.find((s) => s.national_id === '1199099902');
-  assert.ok(karimi, 'حکیمه کریمی missing');
-  assert.deepEqual(karimi.school_ids, [3, 9]);
-
-  const dehghanpour = staffRoster.find((s) => s.national_id === '1990433537');
-  assert.ok(dehghanpour, 'زهره دهقانپور missing');
-  assert.deepEqual(dehghanpour.school_ids, [5, 6]);
-
-  const nosrat = staffRoster.find((s) => s.national_id === '1199342718');
-  assert.ok(nosrat, 'علیرضا نصرت missing');
-  assert.equal(nosrat.father_name, 'قاسم');
-  assert.equal(nosrat.phone, '09132223262');
-  assert.equal(nosrat.school_id, 1);
+test('Public school fixtures include the canonical school IDs without payment-card data', () => {
+  const schoolsBlock = initialDataSrc.slice(initialDataSrc.indexOf('export const INITIAL_SCHOOLS'), initialDataSrc.indexOf('export const INITIAL_USERS'));
+  const ids = [...schoolsBlock.matchAll(/\bid:\s*(\d+)/g)].map((m) => Number(m[1]));
+  assert.deepEqual(ids, [1,2,3,4,5,6,7,8,9,10,11]);
+  assert.doesNotMatch(schoolsBlock, /petty_cash_card|pos_terminal_number/);
 });
 
 // ── Part 2: Apps Script VM tests for manager multi-school staff permissions & portrait attachments ──

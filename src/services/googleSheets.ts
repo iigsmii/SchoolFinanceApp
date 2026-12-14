@@ -19,12 +19,22 @@ import { buildParsianCode } from '../utils/parsian';
 import { isBankFeeText } from '../utils/bankReconcile';
 import { jalaliFromGregorian, todayGregorian } from '../utils/jalali';
 import { parseSchoolIdList } from '../utils/staffHelpers';
+import { parseTuitionAmount } from '../utils/debt';
 import * as XLSX from 'xlsx';
 
 // Permanent configuration as requested by user
 export const DEFAULT_SPREADSHEET_ID = '1bFTL1edC-btgjp2KvvkwIM5WaJnycVFylTmFQQFRixk';
 export const DEFAULT_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbznVf-LPQDWAbZyoenKD8B6UYLjmrjRIqWZPlVJnzwwF2yBpqbqR6HZeGsd-WcQWKJoWA/exec';
 export const OWNER_EMAIL = 's.mehdi.golzari@gmail.com';
+
+/** Parse numeric cells consistently, including Persian/Arabic digits and localized separators. */
+export const parseSheetAmount = (value: unknown): number => {
+  const parsed = parseTuitionAmount(value);
+  if (parsed !== null) return parsed;
+  if (value == null || String(value).trim() === '') return 0;
+  console.warn('Invalid financial amount received from Sheets; using 0 until the source value is corrected.', value);
+  return 0;
+};
 
 export interface SheetLoadResult {
   success: boolean;
@@ -760,7 +770,7 @@ export const parseExcelWorkbook = (
       const row = rawTuition[i];
       if (!row || !row[5]) continue;
       const isDebt = String(row[4] || '').toLowerCase() === 'debt' || String(row[4] || '').includes('بدهی');
-      const amount = Number(String(row[5] || 0).replace(/[^\d.-]/g, '')) || 0;
+      const amount = parseSheetAmount(row[5]);
       const studentId = Number(row[2]) || 1;
       const studentObj = students.find((s) => s.id === studentId);
       const schoolId = Number(row[3]) || studentObj?.school_id || 1;
@@ -804,7 +814,7 @@ export const parseExcelWorkbook = (
     for (let i = 1; i < rawExpenses.length; i++) {
       const row = rawExpenses[i];
       if (!row || !row[4]) continue;
-      const amount = Number(String(row[4] || 0).replace(/[^\d.-]/g, '')) || 0;
+      const amount = parseSheetAmount(row[4]);
       const schoolId = Number(row[2]) || 1;
       const desc = String(row[5] || row[3] || 'هزینه مدرسه');
       const isFee = isBankFeeText(desc);
@@ -864,7 +874,7 @@ export const parseExcelWorkbook = (
         student_name: studentObj?.name || 'دانش‌آموز',
         school_id: schoolId,
         school_name: schoolMap.get(schoolId) || 'مدرسه',
-        amount: Number(String(row[4] || 0).replace(/[^\d.-]/g, '')) || 0,
+        amount: parseSheetAmount(row[4]),
         sayad_id: String(row[5] || ''),
         due_date: dueDate,
         note: String(row[7] || ''),
@@ -1194,7 +1204,7 @@ export const loadDataFromAppsScript = async (
   const transactions: Transaction[] = [];
 
   const truthy = (v: any) => v === true || String(v).toLowerCase() === 'true';
-  const num = (v: any) => Number(String(v ?? 0).replace(/[^\d.-]/g, '')) || 0;
+  const num = parseSheetAmount;
   const rawLedger: any[] = Array.isArray(rawData.transactions) ? rawData.transactions : [];
   // Bank reconciliation is stored on the ledger rows; mirror it onto tuition / expense items.
   const ledgerReconciled = new Map<string, boolean>();
@@ -1444,14 +1454,14 @@ export const loadDataFromAppsScript = async (
           }
         }
         const isMatched = truthy(b.matched) || truthy(b.reconciled);
-        if (isMatched && linkedTx && Number(linkedTx.amount) === (Number(String(b.amount || 0).replace(/[^\d.-]/g, '')) || 0)) {
+        if (isMatched && linkedTx && Number(linkedTx.amount) === parseSheetAmount(b.amount)) {
           linkedTx.reconciled = true;
           if (!linkedTx.bank_transaction_id) linkedTx.bank_transaction_id = bid;
         }
         return {
           id: bid, date: dateFromExcelSerial(b.date) || todayGregorian(),
           school_id: bSchoolId, school_name: bSchoolId ? schoolMap.get(bSchoolId) : undefined,
-          amount: Number(String(b.amount || 0).replace(/[^\d.-]/g, '')) || 0,
+          amount: parseSheetAmount(b.amount),
           tracking_code: String(b.tracking_code || ''), bank_account: String(b.bank_account || ''),
           description: String(b.description || ''), reconciled: isMatched,
           matched_transaction_id: matchedTxId ?? (isMatched ? linkedTx?.id : undefined),

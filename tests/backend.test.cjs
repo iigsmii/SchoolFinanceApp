@@ -2,7 +2,7 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),crypto=require('crypto');
 const path=require('path');
 const source=fs.readFileSync(path.join(__dirname,'..','SchoolFinanceApp_GoogleAppsScript_FINAL.gs'),'utf8');
-const store={},cache=new Map(),props=new Map();let uuid=0,held=false;
+const store={},cache=new Map(),props=new Map();let uuid=0,held=false,failPropertyReads=false,failPropertyWrites=false;
 class Sheet{
   constructor(name,headers){this.name=name;this.cells=[headers.slice()];}
   getLastRow(){let n=this.cells.length;while(n>0&&this.cells[n-1].every(v=>v===''||v===undefined))n--;return n;}
@@ -26,7 +26,7 @@ const context=vm.createContext({
   SpreadsheetApp:{openById:()=>({getSheetByName:n=>store[n],insertSheet:n=>(store[n]=new Sheet(n,[]))}),flush(){}},
   LockService:{getScriptLock:()=>({waitLock(){if(held)throw Error('Nested write lock');held=true;},releaseLock(){held=false;}})},
   CacheService:{getScriptCache:()=>({get:k=>cache.get(k)||null,put:(k,v)=>cache.set(k,v),remove:k=>cache.delete(k)})},
-  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)||null,setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)})},
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>{if(failPropertyReads)throw Error('Properties read unavailable');return props.get(k)||null;},getProperties:()=>{if(failPropertyReads)throw Error('Properties read unavailable');return Object.fromEntries(props);},setProperty:(k,v)=>{if(failPropertyWrites)throw Error('Properties quota exceeded');return props.set(k,v);},deleteProperty:k=>props.delete(k)})},
   Utilities:{
     getUuid:()=>`00000000-0000-4000-8000-${String(++uuid).padStart(12,'0')}`,
     DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},
@@ -301,6 +301,44 @@ test('tuition_update changes the payment method and bank_match accepts a source 
   assert.equal(a.success,true);
   assert.equal(post({action:'tuition_update',token:senior,id:a.id,payment_method:'کارت خوان',amount:800}).success,true);
   assert.equal(run(`findRow_('Tuition',${a.id}).obj.payment_source`),'کارت خوان');assert.equal(Number(run(`findRow_('Tuition',${a.id}).obj.amount`)),800);
+});
+test('school catalog repair preview refuses duplicate target IDs',()=>{
+  appendObj_('Schools',{id:8,name:'مهد سروستان',code:'S8',active:true});
+  appendObj_('Schools',{id:8,name:'مهد سروستان (تکراری)',code:'S8-DUP',active:true});
+  const plan=run('previewLegacySchoolCatalogRepair()');
+  assert.equal(plan.success,false);
+  assert.ok(Array.from(plan.conflicts).some(x=>Number(x.id)===8&&x.reason==='duplicate_id'));
+});
+test('revoked session IDs remain blocked after more than 100 later logouts',()=>{
+  context.__expiry=Date.now()+24*60*60*1000;
+  for(let i=0;i<120;i++){
+    context.__jti=`test-revoked-${i}`;
+    run('revokeToken_(__jti,__expiry)');
+  }
+  cache.clear();
+  assert.equal(run("isTokenRevoked_('test-revoked-0')"),true);
+  assert.equal(run("isTokenRevoked_('test-revoked-119')"),true);
+});
+test('legacy revoked-session list migrates without reviving logged-out tokens',()=>{
+  props.set('REVOKED_TOKENS_V1',JSON.stringify([{jti:'legacy-revoked-token',exp:Date.now()+60_000}]));
+  cache.clear();
+  assert.equal(run("isTokenRevoked_('legacy-revoked-token')"),true);
+  assert.equal(props.has('REVOKED_TOKEN_V1_legacy-revoked-token'),true);
+  assert.equal(props.has('REVOKED_TOKENS_V1'),false);
+});
+test('session revocation fails closed on storage outages and logout reports failed persistence',()=>{
+  const token=run("login_({username:'admin',password:'test-password-long'})").token;
+  failPropertyReads=true;cache.clear();
+  assert.equal(run("isTokenRevoked_('unverifiable-session')"),true);
+  failPropertyReads=false;
+  props.set('REVOKED_TOKENS_V1',JSON.stringify([{jti:'legacy-write-failure',exp:Date.now()+60_000}]));
+  failPropertyWrites=true;cache.clear();
+  assert.equal(run("isTokenRevoked_('legacy-write-failure')"),true);
+  assert.equal(props.has('REVOKED_TOKENS_V1'),true);
+  failPropertyWrites=false;props.delete('REVOKED_TOKENS_V1');
+  failPropertyWrites=true;
+  assert.equal(run(`logout_({token:'${token}'})`).success,false);
+  failPropertyWrites=false;
 });
 
 console.log(`\n${passed} backend regression tests passed (mocked, not live Apps Script).`);

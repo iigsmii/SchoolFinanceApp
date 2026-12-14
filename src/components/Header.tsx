@@ -178,11 +178,12 @@ export const Header: React.FC<HeaderProps> = ({ title, showBack = true }) => {
                   <div key={item.key} className="flex items-center justify-between gap-2">
                     <button type="button" onClick={() => setOpenFailedKey(item.key)} className="flex-1 min-w-0 text-right underline decoration-dotted underline-offset-4">
                       <span className="font-bold">{item.label}</span>
+                      {item.needs_review && <span className="text-amber-800 font-bold"> — نتیجه نامطمئن؛ بررسی دستی لازم</span>}
                       {info.summary ? <span className="text-red-700"> — {info.summary}</span> : null}
                       {item.error ? <span className="block text-[11px] text-red-600 font-normal">{item.error}</span> : null}
                       <span className="text-[11px] font-bold text-red-900"> ‹ مشاهدهٔ رکورد</span>
                     </button>
-                    <button type="button" onClick={() => dismissFailedSync(item.key)} className="px-2 py-0.5 rounded-lg bg-white border border-red-200 font-bold shrink-0">حذف</button>
+                    <button type="button" disabled={item.needs_review} onClick={() => dismissFailedSync(item.key)} className="px-2 py-0.5 rounded-lg bg-white border border-red-200 font-bold shrink-0 disabled:opacity-40" title={item.needs_review ? 'نتیجه باید در شیت بررسی شود' : undefined}>{item.needs_review ? 'بررسی' : 'حذف'}</button>
                   </div>
                 );
               })}

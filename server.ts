@@ -5,6 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Type } from '@google/genai';
+import { createFixedWindowRateLimiter } from './src/utils/fixedWindowRateLimit';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,6 +13,8 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 const DEFAULT_SHEET_ID = '1bFTL1edC-btgjp2KvvkwIM5WaJnycVFylTmFQQFRixk';
+const DEFAULT_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbznVf-LPQDWAbZyoenKD8B6UYLjmrjRIqWZPlVJnzwwF2yBpqbqR6HZeGsd-WcQWKJoWA/exec';
+const WEBAPP_URL = process.env.SCHOOL_FINANCE_WEBAPP_URL || DEFAULT_WEBAPP_URL;
 const ALLOWED_AUDIO_MIMES = new Set([
   'audio/webm',
   'audio/mp4',
@@ -75,15 +78,73 @@ function normalizeAudioMimeType(raw?: string): string {
   return 'audio/webm';
 }
 
-function sanitizeContextList<T>(items: unknown, limit: number): T[] {
+function sanitizeContextList<T>(
+  items: unknown,
+  limit: number,
+  fields: Record<string, { type: 'string' | 'number'; max?: number }>
+): T[] {
   if (!Array.isArray(items)) return [];
-  return items.slice(0, limit) as T[];
+  return items.slice(0, limit).flatMap((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+    const clean: Record<string, string | number> = {};
+    for (const [key, rule] of Object.entries(fields)) {
+      const value = (item as Record<string, unknown>)[key];
+      if (rule.type === 'string' && typeof value === 'string') clean[key] = value.trim().slice(0, rule.max || 120);
+      if (rule.type === 'number' && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) clean[key] = value;
+    }
+    return Object.keys(clean).length ? [clean as T] : [];
+  });
 }
 
-function createCorsHeaders(res: Response) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+function isAllowedOrigin(req: Request): boolean {
+  const origin = req.get('Origin');
+  if (!origin) return true;
+  const configured = (process.env.ALLOWED_ORIGINS || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const allowed = new Set([
+    ...configured,
+    'capacitor://localhost',
+    'http://localhost',
+    'https://localhost',
+    'http://localhost:5173',
+  ]);
+  const host = req.get('host');
+  if (host && (origin === `https://${host}` || origin === `http://${host}`)) return true;
+  return allowed.has(origin);
+}
+
+function createCorsHeaders(req: Request, res: Response) {
+  const origin = req.get('Origin');
+  if (origin && isAllowedOrigin(req)) res.setHeader('Access-Control-Allow-Origin', origin);
+  res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+}
+
+const consumeAiRateLimit = createFixedWindowRateLimiter({ maxRequests: 20, windowMs: 60_000, maxBuckets: 5000 });
+
+async function validateAppSession(token: string): Promise<boolean> {
+  let target: URL;
+  try {
+    target = new URL(WEBAPP_URL);
+  } catch {
+    return false;
+  }
+  if (target.protocol !== 'https:' || target.hostname !== 'script.google.com' || !/^\/macros\/s\/[^/]+\/exec\/?$/.test(target.pathname)) {
+    return false;
+  }
+  try {
+    const response = await fetch(target, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'session_validate', token }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return false;
+    const result = await response.json() as { success?: boolean };
+    return result.success === true;
+  } catch {
+    return false;
+  }
 }
 
 function pipeGoogleSheetXlsx(sheetId: string, res: Response) {
@@ -210,11 +271,13 @@ const TRANSACTION_RESPONSE_SCHEMA = {
 async function startServer() {
   const app = express();
 
-  app.use(express.json({ limit: '16mb' }));
-
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    if (!isAllowedOrigin(req)) {
+      res.status(403).json({ error: 'این مبدأ برای API مجاز نیست.' });
+      return;
+    }
+    createCorsHeaders(req, res);
     if (req.method === 'OPTIONS') {
-      createCorsHeaders(res);
       res.status(204).end();
       return;
     }
@@ -226,16 +289,39 @@ async function startServer() {
     pipeGoogleSheetXlsx(sheetId, res);
   });
 
-  app.post('/api/ai/parse-transaction', async (req: Request, res: Response) => {
-    createCorsHeaders(res);
-
+  app.post('/api/ai/parse-transaction', (req: Request, res: Response, next: NextFunction) => {
+    if (!consumeAiRateLimit(req.ip || 'unknown')) {
+      res.status(429).json({ error: 'تعداد درخواست‌ها بیش از حد مجاز است؛ یک دقیقه بعد دوباره تلاش کنید.' });
+      return;
+    }
+    next();
+  }, express.json({ limit: '9mb' }), async (req: Request, res: Response) => {
     const body = (req.body || {}) as ParseTransactionRequestBody;
     const text = typeof body.text === 'string' ? body.text.trim() : '';
     const rawAudio = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
     const audioBase64 = rawAudio.replace(/^data:[^;]+;base64,/i, '');
 
+    const bearer = req.get('Authorization') || '';
+    const token = /^Bearer\s+(.+)$/i.exec(bearer)?.[1]?.trim() || '';
+    if (!token || token.length > 4096) {
+      res.status(401).json({ error: 'برای تحلیل تراکنش باید ابتدا آنلاین وارد سامانه شوید.' });
+      return;
+    }
+    if (!(await validateAppSession(token))) {
+      res.status(401).json({ error: 'نشست ورود معتبر نیست یا منقضی شده است؛ دوباره آنلاین وارد شوید.' });
+      return;
+    }
+
     if (!text && !audioBase64) {
       res.status(400).json({ error: 'متن یا فایل صوتی برای تحلیل ارسال نشده است.' });
+      return;
+    }
+    if (text.length > 4000) {
+      res.status(413).json({ error: 'متن تراکنش بیش از حد طولانی است.' });
+      return;
+    }
+    if (audioBase64 && (audioBase64.length > 8_000_000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(audioBase64))) {
+      res.status(413).json({ error: 'فایل صوتی نامعتبر است یا از اندازهٔ مجاز بیشتر است.' });
       return;
     }
 
@@ -256,9 +342,16 @@ async function startServer() {
       ? body.preferredKind
       : undefined;
 
-    const schools = sanitizeContextList<SchoolContextItem>(body.schools, 40);
-    const categories = sanitizeContextList<CategoryContextItem>(body.categories, 80);
-    const students = sanitizeContextList<StudentContextItem>(body.students, 250);
+    const schools = sanitizeContextList<SchoolContextItem>(body.schools, 40, {
+      id: { type: 'number' }, name: { type: 'string', max: 120 }, code: { type: 'string', max: 32 },
+    });
+    const categories = sanitizeContextList<CategoryContextItem>(body.categories, 80, {
+      id: { type: 'string', max: 32 }, name: { type: 'string', max: 120 },
+    });
+    const students = sanitizeContextList<StudentContextItem>(body.students, 250, {
+      id: { type: 'number' }, name: { type: 'string', max: 120 }, grade: { type: 'string', max: 32 },
+      school_id: { type: 'number' },
+    });
 
     const systemInstruction = [
       'You are an expert Iranian school financial accounting assistant for "مدرسة القرآن الکریم شهرضا" (similar to Hesabgo voice bookkeeping).',
@@ -329,10 +422,10 @@ async function startServer() {
         typeof (err as { status?: number })?.status === 'number'
           ? (err as { status: number }).status
           : 502;
-      const message = err instanceof Error ? err.message : 'خطا در تحلیل تراکنش با هوش مصنوعی';
-      console.error('[AI Parse Transaction Error]', status, message);
+      const errorName = err instanceof Error ? err.name : 'UnknownError';
+      console.error('[AI Parse Transaction Error]', status, errorName);
       res.status(status >= 400 && status < 600 ? status : 502).json({
-        error: message,
+        error: 'سرویس هوش مصنوعی نتوانست درخواست را پردازش کند.',
       });
     }
   });

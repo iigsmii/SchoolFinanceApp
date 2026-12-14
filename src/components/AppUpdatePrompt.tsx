@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Download, X, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { postToAppsScript } from '../services/googleSheets';
@@ -122,7 +123,7 @@ export const UpdateCard: React.FC<{ update: UpdateInfo; onDismiss: () => void; o
   );
 };
 
-/** قاب تمام‌صفحه‌ی کارت بروزرسانی (برای اعلان خودکار و برای دکمه‌ی «بررسی بروزرسانی» در تنظیمات). */
+/** قاب تمام‌صفحه‌ی کارت بروزرسانی، فقط برای برنامهٔ Android. */
 export const UpdateOverlay: React.FC<{ update: UpdateInfo; onDismiss: () => void }> = ({ update, onDismiss }) => {
   const [busy, setBusy] = useState(false);
   useBackClose(!update.force_update && !busy, onDismiss);
@@ -137,8 +138,9 @@ export const AppUpdatePrompt: React.FC = () => {
   const { currentUser, webAppUrl } = useApp();
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [dismissed, setDismissed] = useState('');
+  const android = Capacitor.getPlatform() === 'android';
   useEffect(() => {
-    if (!currentUser) { setUpdate(null); return; }
+    if (!currentUser || !android) { setUpdate(null); return; }
     let cancelled = false;
     const check = async () => {
       const info = await getLatestUpdate(webAppUrl);
@@ -149,8 +151,8 @@ export const AppUpdatePrompt: React.FC = () => {
     void check();
     const timer = window.setInterval(() => void check(), 300000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [currentUser, webAppUrl]);
-  // اگر مدیر ارشد بعداً «اجباری» را روشن کند، حتی بعد از «بعداً» دوباره نمایش داده می‌شود.
-  if (!update || (dismissed === update.version && !update.force_update)) return null;
+  }, [currentUser, webAppUrl, android]);
+  // APK releases must never gate the independently updated web/PWA client.
+  if (!android || !update || (dismissed === update.version && !update.force_update)) return null;
   return <UpdateOverlay update={update} onDismiss={() => setDismissed(update.version)} />;
 };

@@ -26,6 +26,7 @@ import { AttachmentImg } from '../AttachmentImg';
 import { AttachmentViewer } from '../AttachmentViewer';
 import { setNavHint, takeNavHint } from '../../utils/alerts';
 import { buildReconciledBankLookup, getTransactionReconcileLock } from '../../utils/bankReconcile';
+import { parseTuitionAmount } from '../../utils/debt';
 
 export const StatementScreen: React.FC = () => {
   const {
@@ -137,12 +138,13 @@ export const StatementScreen: React.FC = () => {
 
   const handleSaveTx = () => {
     if (!editingTx) return;
-    const amount = Number(latinDigits(editAmount).replace(/\\D/g, '')) || 0;
+    const amount = parseTuitionAmount(editAmount);
     const iso = jalaliToIso(editDateJalali);
-    if (amount <= 0) { setEditError('مبلغ را به ریال و درست وارد کنید.'); return; }
+    if (amount === null || amount <= 0) { setEditError('مبلغ را به ریال و درست وارد کنید.'); return; }
     if (!iso) { setEditError('تاریخ را انتخاب کنید.'); return; }
     updateTransaction(editingTx.id, {
       amount,
+      ...(editingTx.kind === 'دریافت متفرقه' ? { debit: 0, credit: amount } : {}),
       date: iso,
       tracking_code: latinDigits(editTracking).trim(),
       description: editDescription.trim(),
@@ -511,7 +513,7 @@ export const StatementScreen: React.FC = () => {
                 {editError && <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold p-3">{editError}</div>}
                 <div>
                   <label className="block text-xs font-bold text-[#341648] mb-1.5">مبلغ (ریال)</label>
-                  <input type="tel" inputMode="numeric" value={editAmount} onChange={(event) => { const raw = latinDigits(event.target.value).replace(/\\D/g, ''); setEditAmount(raw ? Number(raw).toLocaleString('en-US') : ''); }} className="w-full px-4 py-3 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-base font-black font-mono text-left" dir="ltr" />
+                  <input type="tel" inputMode="numeric" value={editAmount} onChange={(event) => { const raw = latinDigits(event.target.value).replace(/\D/g, ''); setEditAmount(raw ? Number(raw).toLocaleString('en-US') : ''); }} className="w-full px-4 py-3 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-base font-black font-mono text-left" dir="ltr" />
                   <QuickAmountPad value={editAmount} onChange={setEditAmount} accentColor={accentColor} />
                 </div>
                 <JalaliDatePicker label="تاریخ" value={editDateJalali} onChange={setEditDateJalali} required />

@@ -20,18 +20,20 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
-
-      - name: Reconcile package lock for native plugins
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Resolve app version and shared Android versionCode
+        run: python scripts/android-build.py version --channel main
 
       - name: Prepare school logo icons
         run: |
@@ -39,22 +41,8 @@ jobs:
           .icon-venv/bin/pip install Pillow
           .icon-venv/bin/python scripts/generate-icons.py
 
-      - name: Set version for this build
-        shell: bash
-        run: |
-          set -euo pipefail
-          BASE_VERSION="$(node -p "require('./package.json').version")"
-          VERSION_PREFIX="$(echo "$BASE_VERSION" | awk -F. '{print $1 "." $2}')"
-          APP_VERSION="${VERSION_PREFIX}.${GITHUB_RUN_NUMBER}"
-          npm version "$APP_VERSION" --no-git-tag-version --allow-same-version
-          VERSION_CODE=$((21600 + GITHUB_RUN_NUMBER))
-          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
-          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
-          GRADLE_FILE="android/app/build.gradle"
-          mkdir -p android/app
-          if [ ! -f "$GRADLE_FILE" ]; then
-            echo "::notice::Gradle file will be created by Capacitor; version will be applied after sync."
-          fi
+      - name: Apply secure production Capacitor settings
+        run: python scripts/android-build.py release-config
 
       - name: Build app bundle
         run: npm run build
@@ -65,45 +53,16 @@ jobs:
       - name: Create and sync Android project
         run: |
           set -euo pipefail
-          # Recreate an incomplete Android project if the app module Gradle file is missing.
           if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
             rm -rf android
             npx cap add android
           fi
           npx cap sync android
-          python scripts/install-native-sms.py
-          python scripts/install-native-update.py
-          python scripts/install-native-alerts.py
-          python scripts/install-native-voice.py
+          python scripts/android-build.py install-native
           .icon-venv/bin/python scripts/generate-icons.py
 
       - name: Set Android version
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -f android/app/build.gradle ]; then
-            GRADLE_FILE="android/app/build.gradle"
-          elif [ -f android/app/build.gradle.kts ]; then
-            GRADLE_FILE="android/app/build.gradle.kts"
-          else
-            echo "::error::Android app Gradle file is missing after Capacitor sync"
-            find android/app -maxdepth 2 -type f -print || true
-            exit 1
-          fi
-          export GRADLE_FILE
-          python - <<'PY'
-          import os, re, pathlib, sys
-          path = pathlib.Path(os.environ["GRADLE_FILE"])
-          content = path.read_text()
-          content, count_code = re.subn(r'(?m)(\bversionCode\s*=\s*|\bversionCode\s+)[0-9]+', lambda m: m.group(1) + os.environ["VERSION_CODE"], content, count=1)
-          content, count_name = re.subn(r'(?m)(\bversionName\s*=\s*|\bversionName\s+)[\'"][^\'"]*[\'"]', lambda m: m.group(1) + '"' + os.environ["APP_VERSION"] + '"', content, count=1)
-          if not count_code or not count_name:
-              print("Could not find versionCode/versionName in generated Gradle file:", path)
-              print("\n".join(line for line in content.splitlines() if "versionCode" in line or "versionName" in line))
-              sys.exit(1)
-          path.write_text(content)
-          print(f"Android version configured: {os.environ['APP_VERSION']} (code {os.environ['VERSION_CODE']})")
-          PY
+        run: python scripts/android-build.py gradle-version
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -186,10 +145,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # Every build gets its own GitHub Release so the APK is easy to find and download, but it is
-      # marked as a pre-release: it never becomes the "latest" release and nobody is notified.
-      # Users only see the in-app update prompt after the senior admin presses publish in the app
-      # (Settings > Google settings > update publishing), which stores version + APK link in Apps Script.
       - name: Create GitHub Release for this build (no user notification)
         uses: softprops/action-gh-release@v2
         with:
@@ -208,5 +163,5 @@ jobs:
 
       - name: Build summary
         run: |
-          echo "APK built and attached to GitHub Release v${APP_VERSION} (pre-release)."
+          echo "APK built as $APP_VERSION (versionCode $VERSION_CODE), with the shared native plugins."
           echo "Users are NOT notified. The senior admin announces it from the app."

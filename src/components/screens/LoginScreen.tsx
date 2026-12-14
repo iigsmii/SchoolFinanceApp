@@ -26,8 +26,8 @@ export const LoginScreen: React.FC = () => {
     try {
       if (localStorage.getItem('schoolfinance_remember_login') === '1') {
         setUsername(localStorage.getItem('schoolfinance_saved_username') || '');
-        setPassword(localStorage.getItem('schoolfinance_saved_password') || '');
       }
+      localStorage.removeItem('schoolfinance_saved_password');
     } catch {}
   }, []);
 
@@ -82,11 +82,10 @@ export const LoginScreen: React.FC = () => {
           localStorage.setItem('schoolfinance_remember_login', remember ? '1' : '0');
           if (remember) {
             localStorage.setItem('schoolfinance_saved_username', username.trim());
-            localStorage.setItem('schoolfinance_saved_password', password);
           } else {
             localStorage.removeItem('schoolfinance_saved_username');
-            localStorage.removeItem('schoolfinance_saved_password');
           }
+          localStorage.removeItem('schoolfinance_saved_password');
         } catch {}
 
         // Graceful exit transition before dashboard mounts
@@ -205,9 +204,9 @@ export const LoginScreen: React.FC = () => {
                 disabled={isLoggingIn}
                 className="accent-purple-800"
               />
-              ذخیره نام کاربری و رمز عبور در این دستگاه
+              ذخیره نام کاربری در این دستگاه
             </label>
-            <p className="text-[10px] text-amber-700">این گزینه را فقط روی دستگاه شخصی و محافظت‌شده فعال کنید. امکان ورود آفلاین پس از اولین ورود، حتی بدون فعال بودن این گزینه برقرار است.</p>
+            <p className="text-[10px] text-gray-500">رمز عبور ذخیره نمی‌شود. ورود آفلاین پس از اولین ورود، با اعتبارسنجی محلی انجام می‌شود.</p>
 
             {/* Live Progress Bar with Exact Percentage & Persian Stage Description */}
             {isLoggingIn && (
@@ -277,4 +276,3 @@ export const LoginScreen: React.FC = () => {
     </div>
   );
 };
-

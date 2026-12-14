@@ -154,7 +154,7 @@ export const SmsScreen: React.FC = () => {
       if (filterType === 'high_debt' && debt < 50000000) return false;
       if (filterType === 'overdue') {
         const overdue = calculateStudentOverdue(s, transactions);
-        if (overdue.overdueDays < 15) return false;
+        if (overdue.overdueAmount <= 0 || overdue.overdueDays < 15) return false;
       }
       return true;
     });
@@ -183,18 +183,16 @@ export const SmsScreen: React.FC = () => {
     schools.find((sc) => Number(sc.id) === Number(student.school_id))?.name || student.school_name || '';
 
   const getFormattedMessage = (student: Student, customTemplate?: string) => {
-    const { debt } = getStudentBalance(student.id);
     const overdue = calculateStudentOverdue(student, transactions);
     return formatSmsTemplate(
       customTemplate || smsConfig.smsTemplate || DEFAULT_SMS_TEMPLATE,
       { ...student, school_name: getSchoolName(student) || student.school_name },
-      debt,
+      overdue.overdueAmount,
       overdue.overdueDays
     );
   };
 
   const resolveTargetsForStudent = (student: Student, mode: RecipientMode): SmsTarget[] => {
-    const { debt } = getStudentBalance(student.id);
     const overdue = calculateStudentOverdue(student, transactions);
     const message = getFormattedMessage(student);
     const mother = normalizeSmsPhone(student.mother_phone);
@@ -217,7 +215,7 @@ export const SmsScreen: React.FC = () => {
       student,
       phone: c.phone,
       who: c.who,
-      debt,
+      debt: overdue.overdueAmount,
       overdueDays: overdue.overdueDays,
       message,
     }));
@@ -1668,4 +1666,3 @@ export const SmsScreen: React.FC = () => {
     </div>
   );
 };
-

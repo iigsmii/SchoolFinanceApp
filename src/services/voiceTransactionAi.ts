@@ -9,6 +9,7 @@ export interface AnalyzeVoiceTransactionInput {
   text?: string;
   audioBase64?: string;
   audioMimeType?: string;
+  authToken?: string;
   context: VoiceTransactionContext;
 }
 
@@ -67,6 +68,10 @@ export async function analyzeVoiceTransaction(
 
   const endpoint = resolveAiEndpoint();
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  let authToken = String(input.authToken || '').trim();
+  if (!authToken && typeof localStorage !== 'undefined') {
+    try { authToken = localStorage.getItem('school_finance_auth_token') || ''; } catch { /* unavailable */ }
+  }
 
   // In native Capacitor builds without an external AI server or when completely offline,
   // use the on-device Persian NLP parser for text transcripts instead of failing offline.
@@ -90,7 +95,10 @@ export async function analyzeVoiceTransaction(
   try {
     const response = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      },
       body: JSON.stringify({
         text,
         audioBase64: audioBase64 || undefined,

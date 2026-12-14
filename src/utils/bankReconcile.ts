@@ -101,6 +101,12 @@ export function rowBelongsToAccount(row: BankTransaction, account: BankAccount |
   return !!suffix && rowSuffix === suffix;
 }
 
+/** Resolve an imported row only when its account identifier points to exactly one configured account. */
+export function uniqueBankAccountForRow(row: BankTransaction, accounts: BankAccount[]): BankAccount | undefined {
+  const matches = accounts.filter((account) => rowBelongsToAccount(row, account));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function findPettyCard(row: BankTransaction, cards: PettyCardRule[], account: BankAccount | null): PettyCardRule | undefined {
   if (row.direction !== 'withdrawal') return undefined;
   const card = normalizeCard(row.source_card_number || row.card_number);
@@ -271,9 +277,21 @@ const normalizeIsoDay = (v: unknown): string => {
 };
 
 export const safeDayDiff = (a: string, b: string): number => {
-  const x = new Date(normalizeIsoDay(a)).getTime();
-  const y = new Date(normalizeIsoDay(b)).getTime();
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return 0;
+  const toUtcDay = (value: string): number => {
+    const match = normalizeIsoDay(value).match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (!match) return NaN;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const ms = Date.UTC(year, month - 1, day);
+    const parsed = new Date(ms);
+    return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day
+      ? ms
+      : NaN;
+  };
+  const x = toUtcDay(a);
+  const y = toUtcDay(b);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return Infinity;
   return Math.abs((x - y) / 86400000);
 };
 

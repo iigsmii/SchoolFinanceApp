@@ -65,6 +65,7 @@ import {
   userAssignedSchoolIds,
 } from '../utils/staffHelpers';
 import { calculateStudentOverdue, calculateStudentTuitionBalance, DEFAULT_SMS_TEMPLATE, formatSmsTemplate } from '../utils/debt';
+import { hasCompleteSyncArray, isReviewStatus, remapPairReferences, withTransactionAmount } from '../utils/syncReconciliation';
 import {
   DEFAULT_SPREADSHEET_ID,
   DEFAULT_WEBAPP_URL,
@@ -218,7 +219,7 @@ interface AppContextType {
   outboxEntries: OutboxEntry[];
   reorderMyOutbox: (orderedKeys: string[]) => Promise<boolean>;
   removeMyOutboxEntry: (key: string) => Promise<boolean>;
-  failedSyncItems: Array<{ key: string; action: string; label: string; error: string; payload?: Record<string, any>; entity?: OutboxEntity }>;
+  failedSyncItems: Array<{ key: string; action: string; label: string; error: string; needs_review?: boolean; payload?: Record<string, any>; entity?: OutboxEntity }>;
   retryFailedSync: () => void;
   retryFailedSyncOne: (key: string) => void;
   dismissFailedSync: (key: string) => void;
@@ -967,7 +968,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const list = outboxSnapshot();
     setOutboxInfo({
       pending: list.filter((e) => !e.failed).length,
-      failed: list.filter((e) => e.failed).map((e) => ({ key: e.key, action: e.action, label: ACTION_LABELS[e.action] || e.action, error: e.error || '', payload: e.payload, entity: e.entity })),
+      failed: list.filter((e) => e.failed).map((e) => ({ key: e.key, action: e.action, label: ACTION_LABELS[e.action] || e.action, error: e.error || '', needs_review: Boolean(e.needs_review), payload: e.payload, entity: e.entity })),
       entries: list.slice(),
     });
   };
@@ -1005,6 +1006,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       const p = e.payload;
       if (String(p[field]) === String(tmp)) p[field] = real;
       if (field === 'student_id' && Array.isArray(p.student_ids)) p.student_ids = p.student_ids.map((x: any) => (String(x) === String(tmp) ? real : x));
+      if (e.entity?.extra && Array.isArray(e.entity.extra.pairs)) {
+        e.entity.extra.pairs = remapPairReferences(e.entity.extra.pairs, field, tmp, real);
+      }
     });
 
   const remapQueuedEdits = (kind: string, tmp: any, real: any) =>
@@ -1018,10 +1022,10 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       } else e.payload.id = real;
     });
 
-  const remapTx = (tmp: number, real: number, patch: Record<string, any> = {}) => {
+  const remapTx = async (tmp: number, real: number, patch: Record<string, any> = {}) => {
     replaceId(setTransactions as any, tmp, real, patch);
-    remapQueuedEdits('tx', tmp, real);
-    rewriteOutbox((e) => {
+    await remapQueuedEdits('tx', tmp, real);
+    await rewriteOutbox((e) => {
       if (e.entity?.type === 'bank:match' && String(e.entity.id) === String(tmp)) {
         e.entity.id = real;
         e.payload.source_id = txServerId(real);
@@ -1128,26 +1132,66 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         await remapQueuedEdits('student', tmp, real);
         break;
       }
-      case 'tuition': remapTx(tmp, Number(res.id), { ...image, ...review }); break;
-      case 'expense': remapTx(tmp, 100000 + Number(res.id), { ...image, ...review }); break;
-      case 'petty_income': remapTx(tmp, 200000000 + Number(res.id), review); break;
+      case 'tuition': await remapTx(tmp, Number(res.id), { ...image, ...review }); break;
+      case 'expense': await remapTx(tmp, 100000 + Number(res.id), { ...image, ...review }); break;
+      case 'petty_income': await remapTx(tmp, 200000000 + Number(res.id), review); break;
       case 'bulk_debt': {
         const pairs: Array<{ student_id: any; tmp: number }> = ent.extra?.pairs || [];
-        (Array.isArray(res.ids) ? res.ids : []).forEach((r: any) => {
+        for (const r of (Array.isArray(res.ids) ? res.ids : [])) {
           const pair = pairs.find((p) => String(p.student_id) === String(r.student_id));
-          if (pair) remapTx(pair.tmp, Number(r.id), { review_status: 'approved' });
-        });
+          if (pair) await remapTx(pair.tmp, Number(r.id), { review_status: res.review_status || 'approved' });
+        }
         break;
       }
       case 'cheque': {
-        replaceId(setCheques as any, tmp, Number(res.id), { ...image, ...(res.status ? { status: res.status } : {}) });
+        const chequePatch = {
+          ...image,
+          ...(res.status ? { status: res.status } : {}),
+          ...(res.received_confirmed !== undefined ? { received_confirmed: res.received_confirmed } : {}),
+          ...(res.in_favor_confirmed !== undefined ? { in_favor_confirmed: res.in_favor_confirmed } : {}),
+        };
+        replaceId(setCheques as any, tmp, Number(res.id), chequePatch);
         await remapQueuedEdits('cheque', tmp, Number(res.id));
-        if (ent.extra?.tx_temp_id && res.tuition_id) remapTx(ent.extra.tx_temp_id, Number(res.tuition_id), { review_status: 'approved', ...image });
+        if (ent.extra?.tx_temp_id) {
+          const tuitionId = Number(res.tuition_id);
+          if (Number.isFinite(tuitionId) && tuitionId > 0) {
+            await remapTx(ent.extra.tx_temp_id, tuitionId, { review_status: res.review_status || (res.status === 'approved' ? 'approved' : 'pending'), ...image });
+          } else {
+            // Server policy may leave a cheque pending; never leave an optimistic tuition payment behind.
+            setTransactions((p) => p.filter((x) => String(x.id) !== String(ent.extra?.tx_temp_id)));
+          }
+        }
         break;
       }
       case 'cheque:review': {
-        if (ent.extra?.tx_temp_id) setTransactions((p) => p.filter((x) => x.id !== ent.extra?.tx_temp_id));
-        if (res.status) setCheques((p) => p.map((c) => (c.id === ent.id ? { ...c, status: res.status, received_confirmed: res.received_confirmed ?? c.received_confirmed, in_favor_confirmed: res.in_favor_confirmed ?? c.in_favor_confirmed } : c)));
+        if (res.status) setCheques((p) => p.map((c) => (String(c.id) === String(ent.id) ? { ...c, status: res.status, received_confirmed: res.received_confirmed ?? c.received_confirmed, in_favor_confirmed: res.in_favor_confirmed ?? c.in_favor_confirmed } : c)));
+        if (ent.extra?.tx_temp_id) {
+          const tuitionId = Number(res.tuition_id);
+          if (res.status === 'approved' && Number.isFinite(tuitionId) && tuitionId > 0) {
+            await remapTx(ent.extra.tx_temp_id, tuitionId, { review_status: res.review_status || 'approved' });
+          } else {
+            // `pending` and `rejected` do not represent a student payment on the server.
+            setTransactions((p) => p.filter((x) => String(x.id) !== String(ent.extra?.tx_temp_id)));
+          }
+        }
+        break;
+      }
+      case 'tx:review':
+      case 'tx:edit': {
+        const status = isReviewStatus(res?.review_status) ? res.review_status
+          : isReviewStatus(res?.status) ? res.status
+          : isReviewStatus(entry.payload?.review_status) ? entry.payload.review_status
+          : isReviewStatus(entry.payload?.status) ? entry.payload.status
+          : undefined;
+        if (entry.action === 'transaction_delete' || (entry.action === 'transaction_delete_review' && entry.payload?.status === 'approved')) {
+          setTransactions((p) => p.filter((t) => String(t.id) !== String(ent.id)));
+        } else if (entry.action === 'transaction_delete_review' && entry.payload?.status === 'rejected') {
+          setTransactions((p) => p.map((t) => String(t.id) === String(ent.id) ? { ...t, review_status: 'approved', rejection_reason: undefined } : t));
+        } else if (status) {
+          setTransactions((p) => p.map((t) => String(t.id) === String(ent.id)
+            ? { ...t, review_status: status, rejection_reason: status === 'rejected' ? (res?.rejection_reason || entry.payload?.rejection_reason || t.rejection_reason) : undefined }
+            : t));
+        }
         break;
       }
       case 'worklog': replaceId(setStaffWorkLogs as any, tmp, Number(res.id)); break;
@@ -1216,7 +1260,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     touchEntry(action, entity);
     return enqueue({ action, payload, entity, owner_username: currentUser?.username }).then(() => {
       // Push-only (`pull: false`) for routine optimistic mutations; full pull only when server bulk-generates state.
-      const needsPull = action === 'bank_upload' || action === 'bank_reconcile';
+      const needsPull = action === 'bank_upload' || action === 'bank_reconcile' || action === 'cheque_add' || action === 'cheque_review';
       queuedSyncPull.current = queuedSyncPull.current || needsPull;
       if (queuedSyncTimer.current) clearTimeout(queuedSyncTimer.current);
       queuedSyncTimer.current = setTimeout(() => {
@@ -1265,7 +1309,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     if (!username) return false;
     const entry = outboxSnapshot().find((item) => item.key === key);
     if (!entry || String(entry.owner_username || '').trim().toLowerCase() !== username) return false;
+    if (entry.needs_review) return false;
     await dismissEntry(key);
+    if (outboxSnapshot().some((item) => item.key === key)) return false;
     // Discarding an unsent local creation also removes its optimistic temporary row.
     if (entry.entity && isTempId(entry.entity.id)) dropTempEntity(entry.entity);
     return true;
@@ -1274,6 +1320,11 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const dismissFailedSync = (key: string) => {
     void (async () => {
       const entry = outboxSnapshot().find((e) => e.key === key);
+      if (entry?.needs_review) {
+        setSyncError('این عملیات ممکن است در سرور ثبت شده باشد؛ برای جلوگیری از ثبت تکراری، حذف/ارسال مجدد مسدود است. ابتدا همگام‌سازی کامل کنید و نتیجه را در شیت بررسی کنید.');
+        void syncWithGoogleSheets(spreadsheetId).catch(() => {});
+        return;
+      }
       await dismissEntry(key);
       if (entry?.entity && isTempId(entry.entity.id)) dropTempEntity(entry.entity);
       void syncWithGoogleSheets(spreadsheetId).catch(() => {});
@@ -1312,26 +1363,28 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     // a missing table must never look like "everything was deleted".
     const failed = new Set<string>(Array.isArray(res.failedParts) ? res.failedParts : []);
     const anyFailed = (...keys: string[]) => keys.some((k) => failed.has(k));
-    const remoteStudents = Array.isArray(res.students) ? res.students : [];
+    const allowEmptyFor = (key: string, ...relatedFailures: string[]) =>
+      hasCompleteSyncArray(res, key, new Set([...failed, ...relatedFailures]));
+    const remoteStudents = Array.isArray(res.students) ? res.students : undefined;
     const localStudents = loadFromStorage<Student[]>('students', []);
-    if (remoteStudents.length === 0 && localStudents.length > 0) {
-      console.warn('Cloud roster is empty; preserving local students rather than deleting them.');
+    if (remoteStudents?.length === 0 && localStudents.length > 0 && !allowEmptyFor('students', 'students')) {
+      console.warn('Cloud roster is empty or incomplete; preserving local students rather than deleting them.');
     }
-    put('students', remoteStudents, setStudents);
-    if (!anyFailed('schools')) put('schools', res.schools, setSchools);
-    if (!anyFailed('tuition', 'expenses', 'transactions', 'cheques')) put('transactions', res.transactions, setTransactions);
-    if (!anyFailed('bank')) put('bank_txs', res.bankTransactions, setBankTransactions);
-    if (!anyFailed('cheques')) put('cheques', res.cheques, setCheques);
-    if (!anyFailed('categories')) put('categories', res.categories, setCategories);
-    if (!anyFailed('managers')) put('users', res.managers, setUsers);
-    if (!anyFailed('staff')) put('staff_members', res.staff, setStaffMembers);
-    if (!anyFailed('messages')) put('senior_msgs', res.messages, setSeniorMessages);
-    if (!anyFailed('staffWorkLogs')) put('staff_work_logs', res.staffWorkLogs, setStaffWorkLogs);
-    if (!anyFailed('payroll')) put('payroll_payments', res.payroll, setPayrollPayments);
-    if (!anyFailed('bankAccounts')) put('bank_accounts', res.bankAccounts, setBankAccounts);
+    put('students', remoteStudents, setStudents, { allowEmpty: allowEmptyFor('students', 'students') });
+    if (!anyFailed('schools')) put('schools', res.schools, setSchools, { allowEmpty: allowEmptyFor('schools', 'schools') });
+    if (!anyFailed('tuition', 'expenses', 'transactions', 'cheques')) put('transactions', res.transactions, setTransactions, { allowEmpty: allowEmptyFor('transactions', 'tuition', 'expenses', 'transactions', 'cheques') });
+    if (!anyFailed('bank')) put('bank_txs', res.bankTransactions, setBankTransactions, { allowEmpty: allowEmptyFor('bankTransactions', 'bank') });
+    if (!anyFailed('cheques')) put('cheques', res.cheques, setCheques, { allowEmpty: allowEmptyFor('cheques', 'cheques') });
+    if (!anyFailed('categories')) put('categories', res.categories, setCategories, { allowEmpty: allowEmptyFor('categories', 'categories') });
+    if (!anyFailed('managers')) put('users', res.managers, setUsers, { allowEmpty: allowEmptyFor('managers', 'managers') });
+    if (!anyFailed('staff')) put('staff_members', res.staff, setStaffMembers, { allowEmpty: allowEmptyFor('staff', 'staff') });
+    if (!anyFailed('messages')) put('senior_msgs', res.messages, setSeniorMessages, { allowEmpty: allowEmptyFor('messages', 'messages') });
+    if (!anyFailed('staffWorkLogs')) put('staff_work_logs', res.staffWorkLogs, setStaffWorkLogs, { allowEmpty: allowEmptyFor('staffWorkLogs', 'staffWorkLogs') });
+    if (!anyFailed('payroll')) put('payroll_payments', res.payroll, setPayrollPayments, { allowEmpty: allowEmptyFor('payroll', 'payroll') });
+    if (!anyFailed('bankAccounts')) put('bank_accounts', res.bankAccounts, setBankAccounts, { allowEmpty: allowEmptyFor('bankAccounts', 'bankAccounts') });
     if (!anyFailed('smsLogs')) {
-      put('sms_logs', res.smsLogs, setSmsLogs, { allowEmpty: true });
-      put('announcement_sms_logs', res.announcementSmsLogs, setAnnouncementSmsLogs, { allowEmpty: true });
+      put('sms_logs', res.smsLogs, setSmsLogs, { allowEmpty: allowEmptyFor('smsLogs', 'smsLogs') });
+      put('announcement_sms_logs', res.announcementSmsLogs, setAnnouncementSmsLogs, { allowEmpty: allowEmptyFor('announcementSmsLogs', 'smsLogs') });
     }
     // تازه‌سازی سبک (فقط بانک): آمار و زمان آخرین همگام‌سازی کامل را تغییر نمی‌دهد.
     if (applyOpts.light) return;
@@ -2232,7 +2285,13 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const contentKeys: Array<keyof Transaction> = ['amount', 'date', 'description', 'comment', 'tracking_code', 'payment_method', 'payment_source', 'petty_cash_card', 'expense_category_name', 'expense_category_id'];
     const isContentEdit = contentKeys.some((k) => data[k] !== undefined);
     const requeue: Partial<Transaction> = isContentEdit ? { review_status: 'pending', rejection_reason: undefined } : {};
-    setTransactions((prev) => prev.map((t) => (t.id === id ? { ...t, ...data, ...requeue } : t)));
+    setTransactions((prev) => prev.map((t) => {
+      if (t.id !== id) return t;
+      const updated = { ...t, ...data, ...requeue };
+      return data.amount !== undefined && Number.isFinite(Number(data.amount))
+        ? withTransactionAmount(updated, Number(data.amount))
+        : updated;
+    }));
     logActivity('ویرایش تراکنش', `ویرایش تراکنش شناسه ${id}${isContentEdit ? ' (بازگشت به صف تأیید)' : ''}`, 'transaction', id);
     if (!tx) return;
     const route = txRoute(id, tx.kind);
@@ -3896,6 +3955,11 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
   const logout = () => {
     void disableBackgroundAlerts(DEFAULT_WEBAPP_URL);
+    try {
+      if (localStorage.getItem('school_finance_auth_token')) {
+        void postToAppsScript({ action: 'logout' }, DEFAULT_WEBAPP_URL).catch(() => {});
+      }
+    } catch { /* local session can still be cleared when storage is unavailable */ }
     sessionCredRef.current = null;
     bgAuthPromiseRef.current = null;
     lastSessionAuthErrorRef.current = null;

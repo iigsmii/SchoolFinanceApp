@@ -6,7 +6,7 @@
  * Idempotency: each entry owns a stable `request_id` that is re-sent on every retry, so the
  * Apps Script `Requests` sheet can replay the stored result instead of writing twice.
  */
-import { idbGet, idbSet } from './idb';
+import { idbGet, idbSet, idbAvailable } from './idb';
 import { postToAppsScript, type NetErrorKind } from './googleSheets';
 
 export interface OutboxEntity {
@@ -26,12 +26,24 @@ export interface OutboxEntry {
   attempts: number;
   failed?: boolean;
   error?: string;
+  /** An ambiguous server outcome must never be replayed with a new request id. */
+  needs_review?: boolean;
+  /** Durable acknowledgment journal: replay local reconciliation after a restart. */
+  acknowledged_result?: any;
+  deferred_changes?: Record<string, any>;
+  deferred_followup_key?: string;
+  /** A user requested deletion while this add was already in flight. */
+  cancel_requested?: boolean;
+  deferred_delete_key?: string;
 }
 
 const KEY = 'outbox_v1';
 let cache: OutboxEntry[] | null = null;
+let loadPromise: Promise<OutboxEntry[]> | null = null;
+let persistTail: Promise<void> = Promise.resolve();
 let draining = false;
 let reordering = false;
+const inFlight = new Set<string>();
 const listeners = new Set<() => void>();
 
 const uuid = (): string =>
@@ -40,15 +52,39 @@ const uuid = (): string =>
     : `req-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 
 export async function loadOutbox(): Promise<OutboxEntry[]> {
-  if (!cache) cache = ((await idbGet<OutboxEntry[]>(KEY)) || []).slice();
-  return cache;
+  if (cache) return cache;
+  if (!loadPromise) loadPromise = (async () => {
+    let saved: OutboxEntry[] | undefined;
+    try {
+      if (await idbAvailable()) saved = await idbGet<OutboxEntry[]>(KEY);
+    } catch { /* try the durable browser fallback */ }
+    if (!saved && typeof localStorage !== 'undefined') {
+      try { const raw = localStorage.getItem(KEY); if (raw) saved = JSON.parse(raw); } catch { /* corrupt/unavailable fallback */ }
+    }
+    if (!saved) saved = await idbGet<OutboxEntry[]>(KEY);
+    cache = (Array.isArray(saved) ? saved : []).slice();
+    return cache;
+  })().finally(() => { loadPromise = null; });
+  return loadPromise;
 }
 
 async function persist(): Promise<void> {
-  await idbSet(KEY, cache || []);
-  listeners.forEach((fn) => {
-    try { fn(); } catch { /* ignore listener errors */ }
+  await loadOutbox();
+  const snapshot = JSON.stringify(cache || []);
+  const write = persistTail.then(async () => {
+    let saved = false;
+    try { saved = await idbSet(KEY, JSON.parse(snapshot)); } catch { saved = false; }
+    if (!saved && typeof localStorage !== 'undefined') {
+      try { localStorage.setItem(KEY, snapshot); saved = true; } catch { saved = false; }
+    } else if (saved && typeof localStorage !== 'undefined') {
+      // Keep a compact recovery copy for devices without IndexedDB on a later launch.
+      try { localStorage.setItem(KEY, snapshot); } catch { /* IndexedDB remains authoritative */ }
+    }
+    if (!saved) throw new Error('صف همگام‌سازی در ذخیره‌سازی پایدار ثبت نشد؛ عملیات محلی ذخیره نشد.');
+    listeners.forEach((fn) => { try { fn(); } catch { /* ignore listener errors */ } });
   });
+  persistTail = write.catch(() => {});
+  await write;
 }
 
 export function subscribeOutbox(fn: () => void): () => void {
@@ -101,26 +137,84 @@ export async function enqueue(entry: { action: string; payload: Record<string, a
     attempts: 0,
   };
   list.push(e);
-  await persist();
+  try { await persist(); }
+  catch (err) {
+    const index = list.findIndex((item) => item.key === e.key);
+    if (index >= 0) list.splice(index, 1);
+    throw err;
+  }
   return e;
 }
 
 /** Rewrite queued payloads (used when a temporary local id is replaced by the server id). */
 export async function rewriteOutbox(mutator: (e: OutboxEntry) => void): Promise<void> {
   const list = await loadOutbox();
-  list.forEach(mutator);
+  list.forEach((e) => {
+    if (!inFlight.has(e.key)) { mutator(e); return; }
+    const before = JSON.stringify(e.payload);
+    const draft = { ...e, payload: { ...e.payload }, entity: e.entity ? { ...e.entity, extra: e.entity.extra ? { ...e.entity.extra } : undefined } : undefined };
+    mutator(draft);
+    if (JSON.stringify(draft.payload) !== before) {
+      const changes: Record<string, any> = {};
+      for (const [key, value] of Object.entries(draft.payload)) if (JSON.stringify(value) !== JSON.stringify(e.payload[key])) changes[key] = value;
+      e.deferred_changes = { ...(e.deferred_changes || {}), ...changes };
+    }
+  });
+  await persist();
+}
+
+/** Preserve a change arriving mid-flight as a distinct update dependent on the add's server ID. */
+async function queueDeferredUpdate(entry: OutboxEntry, list: OutboxEntry[]): Promise<void> {
+  if (!entry.deferred_changes || entry.deferred_followup_key || !entry.entity || entry.cancel_requested) return;
+  const type = entry.entity.type;
+  if (!['tuition', 'expense', 'petty_income'].includes(type)) return;
+  const action = type === 'expense' ? 'expense_update' : type === 'tuition' ? 'tuition_update' : 'transaction_update';
+  const key = uuid();
+  entry.deferred_followup_key = key;
+  list.push({
+    key, action,
+    payload: { ...entry.payload, ...entry.deferred_changes, id: entry.entity.id, action, request_id: uuid() },
+    entity: { type: 'tx:edit', id: entry.entity.id }, owner_username: entry.owner_username,
+    created_at: Date.now(), attempts: 0,
+  });
+  await persist();
+}
+
+/** Turn an in-flight optimistic add deletion into a dependent server delete using the returned ID. */
+async function queueDeferredDelete(entry: OutboxEntry, result: any, list: OutboxEntry[]): Promise<void> {
+  if (!entry.cancel_requested || entry.deferred_delete_key || !entry.entity) return;
+  const type = entry.entity.type;
+  const actionByType: Record<string, string> = {
+    student: 'student_delete', tuition: 'tuition_delete', expense: 'expense_delete', petty_income: 'transaction_delete',
+    cheque: 'cheque_delete', worklog: 'staff_worklog_delete', payroll: 'payroll_delete', bank_account: 'bank_account_delete',
+    staff: 'staff_delete', school: 'school_delete', manager: 'manager_delete', category: 'category_delete', message: 'message_delete',
+  };
+  const action = actionByType[type];
+  const serverId = result?.id;
+  if (!action || serverId === undefined || serverId === null || String(serverId) === '') {
+    throw new Error(`ثبت حذف پس از افزودن ${type} ممکن نیست: پاسخ سرور شناسهٔ واقعی ندارد.`);
+  }
+  const key = uuid();
+  let localId: any = serverId;
+  if (type === 'expense') localId = 100000 + Number(serverId);
+  else if (type === 'petty_income') localId = 200000000 + Number(serverId);
+  entry.deferred_delete_key = key;
+  list.push({
+    key, action,
+    payload: { ...entry.payload, id: serverId, action, request_id: uuid() },
+    entity: { type: `${type}:edit`, id: localId }, owner_username: entry.owner_username,
+    created_at: Date.now(), attempts: 0,
+  });
   await persist();
 }
 
 export async function retryFailedEntries(): Promise<void> {
   const list = await loadOutbox();
   list.forEach((e) => {
-    if (e.failed) {
+    if (e.failed && !e.needs_review) {
       e.failed = false;
       e.attempts = 0;
       e.error = undefined;
-      // The previous request_id may be parked as "needs review" on the server: use a new one.
-      e.payload = { ...e.payload, request_id: uuid() };
     }
   });
   await persist();
@@ -129,11 +223,10 @@ export async function retryFailedEntries(): Promise<void> {
 export async function retryEntry(key: string): Promise<void> {
   const list = await loadOutbox();
   const e = list.find((x) => x.key === key);
-  if (e && e.failed) {
+  if (e && e.failed && !e.needs_review) {
     e.failed = false;
     e.attempts = 0;
     e.error = undefined;
-    e.payload = { ...e.payload, request_id: uuid() };
     await persist();
   }
 }
@@ -157,7 +250,8 @@ export async function bindUnownedEntriesToAccount(username: string): Promise<num
 export async function dismissEntry(key: string): Promise<void> {
   const list = await loadOutbox();
   const i = list.findIndex((e) => e.key === key);
-  if (i >= 0) list.splice(i, 1);
+  if (i >= 0 && inFlight.has(key) && list[i].entity) list[i].cancel_requested = true;
+  else if (i >= 0 && !inFlight.has(key)) list.splice(i, 1);
   await persist();
 }
 
@@ -226,6 +320,26 @@ export async function drainOutbox(
     let batchIndex = 0;
     const attemptedThisPass = new Set<OutboxEntry>();
 
+    // Replay durable server acknowledgments before sending any new request.
+    for (const e of list) {
+      if (!e.acknowledged_result || ownerOf(e) !== account) continue;
+      inFlight.add(e.key);
+      try {
+        await queueDeferredDelete(e, e.acknowledged_result, list);
+        await queueDeferredUpdate(e, list);
+        await onSuccess(e, e.acknowledged_result);
+        const at = list.findIndex((item) => item.key === e.key);
+        if (at >= 0) list.splice(at, 1);
+        inFlight.delete(e.key);
+        await persist();
+        out.sent++;
+      } catch (err) {
+        inFlight.delete(e.key);
+        console.warn('outbox acknowledgment recovery failed', err);
+        attemptedThisPass.add(e);
+      }
+    }
+
     const emitProgress = (batchSize: number) => {
       const remaining = list.filter((e) => !e.failed && ownerOf(e) === account).length;
       onProgress?.({ sent: out.sent, remaining, total: totalOwnedPending, batchSize, batchIndex, totalBatches });
@@ -237,17 +351,27 @@ export async function drainOutbox(
     const flushBatch = async (kind: 'financial' | 'bank', entries: OutboxEntry[]): Promise<'handled' | 'stop' | 'fallback'> => {
       batchIndex += 1;
       const endpoint = kind === 'financial' ? 'outbox_batch' : 'bank_batch';
-      const bres: any = await postToAppsScript({ action: endpoint, items: entries.map((e) => e.payload) });
+      entries.forEach((e) => inFlight.add(e.key));
+      let bres: any;
+      try { bres = await postToAppsScript({ action: endpoint, items: entries.map((e) => e.payload) }); }
+      catch (err) { entries.forEach((e) => inFlight.delete(e.key)); throw err; }
       if (bres?.success && Array.isArray(bres.results) && bres.results.length === entries.length) {
         let batchSent = 0;
         let hasRetry = false;
         for (let k = 0; k < entries.length; k++) {
           const e = entries[k];
           const r = bres.results[k];
-          const at = list.indexOf(e);
           if (r?.success) {
-            if (at >= 0) list.splice(at, 1);
-            try { await onSuccess(e, r); } catch (err) { console.warn('outbox onSuccess handler failed', err); }
+            e.acknowledged_result = r;
+            await persist();
+            await queueDeferredDelete(e, r, list);
+            await queueDeferredUpdate(e, list);
+            try {
+              await onSuccess(e, r);
+              const at = list.findIndex((item) => item.key === e.key);
+              if (at >= 0) list.splice(at, 1);
+              delete e.acknowledged_result;
+            } catch (err) { console.warn('outbox onSuccess handler failed; acknowledgment retained for recovery', err); }
             out.sent++;
             batchSent++;
           } else if (r?.network || r?.retry) {
@@ -259,6 +383,7 @@ export async function drainOutbox(
             attemptedThisPass.add(e);
           } else if (r?.needs_review) {
             e.failed = true;
+            e.needs_review = true;
             e.error = r?.error || 'نتیجه ثبت قبلی نیازمند بررسی است.';
             out.failed++;
           } else {
@@ -268,6 +393,7 @@ export async function drainOutbox(
             if (e.attempts >= 3) { e.failed = true; out.failed++; }
           }
         }
+        entries.forEach((e) => inFlight.delete(e.key));
         await persist();
         emitProgress(entries.length);
         if (hasRetry && batchSent === 0) {
@@ -276,6 +402,7 @@ export async function drainOutbox(
         }
         return 'handled';
       }
+      entries.forEach((e) => inFlight.delete(e.key));
       if (bres?.network) { out.offline = true; out.kind = bres.kind; return 'stop'; }
       if (isAuthError(bres?.error || bres?.message)) { out.authExpired = true; return 'stop'; }
       if (isLockError(bres)) { out.lockBusy = true; return 'stop'; }
@@ -327,21 +454,36 @@ export async function drainOutbox(
         }
       }
 
-      const res: any = await postToAppsScript(entry.payload);
+      if (entry.acknowledged_result) { i++; continue; }
+      inFlight.add(entry.key);
+      let res: any;
+      try { res = await postToAppsScript(entry.payload); }
+      catch (err) { inFlight.delete(entry.key); throw err; }
       if (res?.success) {
-        list.splice(i, 1);
+        entry.acknowledged_result = res;
         await persist();
-        try { await onSuccess(entry, res); } catch (err) { console.warn('outbox onSuccess handler failed', err); }
+        await queueDeferredDelete(entry, res, list);
+        await queueDeferredUpdate(entry, list);
+        try {
+          await onSuccess(entry, res);
+          const at = list.findIndex((item) => item.key === entry.key);
+          if (at >= 0) list.splice(at, 1);
+          delete entry.acknowledged_result;
+        } catch (err) { console.warn('outbox onSuccess handler failed; acknowledgment retained for recovery', err); }
+        inFlight.delete(entry.key);
+        await persist();
         out.sent++;
         emitProgress(1);
         continue;
       }
+      inFlight.delete(entry.key);
       if (res?.network) { out.offline = true; out.kind = res.kind; break; }
       if (isAuthError(res?.error || res?.message)) { out.authExpired = true; break; }
       if (isLockError(res)) { out.lockBusy = true; break; }
       if (res?.needs_review) {
         // The server may or may not have written the row: never replay automatically.
         entry.failed = true;
+        entry.needs_review = true;
         entry.error = res?.error || res?.message || 'نتیجه ثبت نیازمند بررسی است.';
         await persist();
         out.failed++;

@@ -5,6 +5,7 @@ export interface FailedItemInput {
   action: string;
   label: string;
   error: string;
+  needs_review?: boolean;
   payload?: Record<string, any>;
   entity?: { type: string; id?: number | string; extra?: Record<string, any> };
 }

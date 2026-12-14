@@ -267,7 +267,7 @@ export const OutboxScreen: React.FC = () => {
                   <div className="flex items-start justify-between gap-2">
                     <div className="font-black text-sm text-gray-900">{index + 1}. {ACTION_TITLES[entry.action] || entry.action}</div>
                     <span className={`shrink-0 text-[10px] font-bold rounded-full px-2 py-1 ${failed ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>
-                      {failed ? 'ناموفق' : 'در انتظار'}
+                      {entry.needs_review ? 'نیازمند بررسی' : failed ? 'ناموفق' : 'در انتظار'}
                     </span>
                   </div>
                   {info.title && <p className="text-xs text-gray-600 mt-1 break-words">{info.title}</p>}
@@ -277,11 +277,12 @@ export const OutboxScreen: React.FC = () => {
                     <span>{new Date(entry.created_at).toLocaleString('fa-IR')}</span>
                   </div>
                   {failed && entry.error && <p className="text-[10px] text-rose-700 mt-2 break-words">{entry.error}</p>}
+                  {entry.needs_review && <p className="text-[10px] text-amber-800 mt-1">احتمال ثبت در سرور وجود دارد؛ ابتدا در Google Sheet بررسی کنید.</p>}
                   <div className="flex items-center gap-2 mt-2">
-                    {failed && <button type="button" onClick={() => retryFailedSyncOne(entry.key)} className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-[10px] font-bold text-rose-700"><RotateCcw className="w-3 h-3" /> تلاش مجدد</button>}
+                    {failed && !entry.needs_review && <button type="button" onClick={() => retryFailedSyncOne(entry.key)} className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-[10px] font-bold text-rose-700"><RotateCcw className="w-3 h-3" /> تلاش مجدد</button>}
                     <button type="button" disabled={index === 0 || savingOrder || syncStatus === 'syncing'} onClick={() => void moveByButton(entry.key, -1)} className="rounded-lg border border-gray-200 p-1.5 text-gray-600 disabled:opacity-30" aria-label="انتقال به بالا"><ArrowUp className="w-3.5 h-3.5" /></button>
                     <button type="button" disabled={index === orderedEntries.length - 1 || savingOrder || syncStatus === 'syncing'} onClick={() => void moveByButton(entry.key, 1)} className="rounded-lg border border-gray-200 p-1.5 text-gray-600 disabled:opacity-30" aria-label="انتقال به پایین"><ArrowDown className="w-3.5 h-3.5" /></button>
-                    <button type="button" disabled={savingOrder || syncStatus === 'syncing'} onClick={() => void removeEntry(entry)} className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1.5 text-[10px] font-bold text-rose-700 disabled:opacity-40" aria-label="حذف از صف"><Trash2 className="w-3.5 h-3.5" /> حذف از صف</button>
+                    <button type="button" disabled={savingOrder || syncStatus === 'syncing' || Boolean(entry.needs_review)} onClick={() => void removeEntry(entry)} className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1.5 text-[10px] font-bold text-rose-700 disabled:opacity-40" aria-label="حذف از صف"><Trash2 className="w-3.5 h-3.5" /> {entry.needs_review ? 'بررسی دستی' : 'حذف از صف'}</button>
                   </div>
                 </div>
               </article>

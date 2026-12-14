@@ -31,6 +31,11 @@ export const FailedSyncDialog: React.FC<Props> = ({ item, onClose }) => {
           <AlertCircle className="w-4 h-4 mt-1 shrink-0" />
           <span>{item.error || 'ثبت در گوگل‌شیت انجام نشد.'}</span>
         </div>
+        {item.needs_review && (
+          <div className="rounded-xl bg-amber-50 border border-amber-300 text-amber-950 p-3 text-xs leading-6">
+            نتیجهٔ درخواست مبهم است و ممکن است سرور آن را ثبت کرده باشد. ارسال مجدد یا حذف از صف غیرفعال است تا از ثبت تکراری/گم‌شدن داده جلوگیری شود؛ ابتدا وضعیت رکورد را در Google Sheet بررسی کنید.
+          </div>
+        )}
 
         {/تطبیق\s*شده/.test(item.error || '') && /_(delete|update|delete_request)/.test(item.action) && (
           <div className="rounded-xl bg-amber-50 border border-amber-200 text-amber-900 p-3 text-xs leading-6">
@@ -56,11 +61,11 @@ export const FailedSyncDialog: React.FC<Props> = ({ item, onClose }) => {
         ))}
 
         <div className="grid grid-cols-2 gap-2 pt-1">
-          <button type="button" onClick={() => { retryFailedSyncOne(item.key); onClose(); }} className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-red-600 text-white text-xs font-black">
-            <RefreshCw className="w-4 h-4" /> تلاش مجدد
+          <button type="button" disabled={item.needs_review} onClick={() => { retryFailedSyncOne(item.key); onClose(); }} className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-red-600 text-white text-xs font-black disabled:opacity-40">
+            <RefreshCw className="w-4 h-4" /> {item.needs_review ? 'بررسی دستی' : 'تلاش مجدد'}
           </button>
-          <button type="button" onClick={() => { dismissFailedSync(item.key); onClose(); }} className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-red-200 text-red-700 text-xs font-black">
-            <Trash2 className="w-4 h-4" /> حذف از صف
+          <button type="button" disabled={item.needs_review} onClick={() => { dismissFailedSync(item.key); onClose(); }} className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-red-200 text-red-700 text-xs font-black disabled:opacity-40">
+            <Trash2 className="w-4 h-4" /> {item.needs_review ? 'حذف مسدود است' : 'حذف از صف'}
           </button>
           {info.screen && (
             <button type="button" onClick={() => { setCurrentScreen(info.screen!); onClose(); }} className="col-span-2 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-[#e5dde8] text-[#341648] text-xs font-black">

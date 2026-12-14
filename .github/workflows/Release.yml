@@ -2,6 +2,11 @@ name: Publish Android Release APK
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Stable MAJOR.MINOR.PATCH version (required for manual runs)
+        required: true
+        type: string
   push:
     tags:
       - 'v*'
@@ -16,21 +21,31 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Resolve app version and shared Android versionCode
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: python scripts/android-build.py version --channel release
 
       - name: Prepare school logo icons
         run: |
           python -m venv .icon-venv
           .icon-venv/bin/pip install Pillow
           .icon-venv/bin/python scripts/generate-icons.py
+
+      - name: Apply secure production Capacitor settings
+        run: python scripts/android-build.py release-config
 
       - name: Build app bundle
         run: npm run build
@@ -41,11 +56,16 @@ jobs:
       - name: Create and sync Android project
         run: |
           set -euo pipefail
-          if [ ! -d android ]; then
+          if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
+            rm -rf android
             npx cap add android
           fi
           npx cap sync android
+          python scripts/android-build.py install-native
           .icon-venv/bin/python scripts/generate-icons.py
+
+      - name: Set Android version
+        run: python scripts/android-build.py gradle-version
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -56,25 +76,12 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          # The legacy 'tools' package is no longer available from Google's SDK repository.
           packages: platform-tools
 
       - name: Install Android SDK packages
         run: |
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Set version
-        shell: bash
-        run: |
-          set -euo pipefail
-          APP_VERSION="$(node -p "require('./package.json').version")"
-          VERSION_CODE=$((21600 + GITHUB_RUN_NUMBER))
-          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
-          GRADLE_FILE="android/app/build.gradle"
-          test -f "$GRADLE_FILE"
-          sed -i -E "s/versionCode[[:space:]]+[0-9]+/versionCode $VERSION_CODE/" "$GRADLE_FILE"
-          sed -i -E "s/versionName[[:space:]]+\"[^\"]*\"/versionName \"$APP_VERSION\"/" "$GRADLE_FILE"
 
       - name: Validate release signing secrets
         shell: bash
@@ -147,4 +154,4 @@ jobs:
         with:
           files: output/SchoolFinanceApp-*-release.apk,output/SchoolFinanceApp-latest.apk
           generate_release_notes: true
-          name: SchoolFinanceApp ${{ github.ref_name }}
+          name: SchoolFinanceApp v${{ env.APP_VERSION }}

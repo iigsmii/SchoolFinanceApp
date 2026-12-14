@@ -94,7 +94,7 @@ const gasContext = vm.createContext({
       },
     }),
   },
-  PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props.get(k) || null, setProperty: (k, v) => props.set(k, v), deleteProperty: (k) => props.delete(k) }) },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props.get(k) || null, getProperties: () => Object.fromEntries(props), setProperty: (k, v) => props.set(k, v), deleteProperty: (k) => props.delete(k) }) },
   Utilities: {
     getUuid: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, '0')}`,
     DigestAlgorithm: { SHA_256: 'sha256' },

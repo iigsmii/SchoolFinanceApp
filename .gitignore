@@ -1,0 +1,29 @@
+# Dependencies and generated web output
+node_modules/
+dist/
+coverage/
+
+# Python and local tooling caches
+__pycache__/
+*.py[cod]
+.icon-venv/
+
+# Local environment and logs
+.env
+.env.local
+.env.*.local
+*.log
+
+# Local IDE/OS files
+.DS_Store
+.idea/
+.vscode/
+
+# Generated Android signing/build artifacts
+*.jks
+*.keystore
+*.apk
+*.aab
+android/.gradle/
+android/app/build/
+android/build/

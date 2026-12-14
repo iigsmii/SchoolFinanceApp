@@ -420,6 +420,8 @@ export const TuitionScreen: React.FC = () => {
           student_id: selectedStudent!.id,
           student_name: selectedStudent!.name,
           amount: amt,
+          debit: 0,
+          credit: amt,
           date: isoDate,
           description: formDesc.trim(),
           comment: formDesc.trim(),

@@ -6,6 +6,7 @@ import {
   AlertsPermissionState,
   canUseBackgroundAlerts,
   getAlertsPermissionState,
+  openNotificationSettings,
   openAutoStartSettings,
   setupBackgroundAlertsInteractive,
 } from '../services/backgroundAlerts';
@@ -53,6 +54,15 @@ export const BackgroundAlertsCard: React.FC = () => {
       </div>
       <Row ok={!!state?.notifications} label={state?.notifications ? 'اجازهٔ نمایش اعلان داده شده است' : 'اجازهٔ نمایش اعلان داده نشده است'} />
       <Row ok={!!state?.batteryIgnoring} label={state?.batteryIgnoring ? 'کار در پس‌زمینه مجاز است' : 'کار در پس‌زمینه هنوز مجاز نشده است'} />
+      {state && !state.notifications && (
+        <button
+          type="button"
+          onClick={() => { void openNotificationSettings(); }}
+          className="w-full px-4 py-2.5 rounded-xl border border-amber-200 bg-amber-50 text-xs font-bold text-amber-900 hover:bg-amber-100"
+        >
+          باز کردن تنظیمات اعلان برنامه
+        </button>
+      )}
       <button
         type="button"
         onClick={run}

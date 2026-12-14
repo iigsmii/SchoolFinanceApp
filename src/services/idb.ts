@@ -4,7 +4,8 @@
  * (localStorage is capped at ~5 MB and receipt images easily exceed that):
  *   - the persistent sync outbox (queued writes waiting for Google Sheets)
  *   - the cache of receipt images downloaded from Google Drive
- * Falls back to an in-memory Map when IndexedDB is unavailable.
+ * Keeps a best-effort in-memory cache when IndexedDB is unavailable, but never
+ * reports that cache as durable storage.
  */
 const DB_NAME = 'school_finance_sync';
 const STORE = 'kv';
@@ -47,7 +48,7 @@ export async function idbGet<T = any>(key: string): Promise<T | undefined> {
 export async function idbSet(key: string, value: any): Promise<boolean> {
   memoryFallback.set(key, value);
   const db = await openDb();
-  if (!db) return true;
+  if (!db) return false;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE, 'readwrite');

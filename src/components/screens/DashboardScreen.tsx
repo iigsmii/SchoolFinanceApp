@@ -583,11 +583,11 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 return (
                   <div key={item.key} className="rounded-2xl bg-white border border-rose-100 p-3 flex items-center justify-between gap-2">
                     <button type="button" onClick={() => setOpenFailedKey(item.key)} className="min-w-0 flex-1 text-right">
-                      <span className="block text-[12px] font-black text-rose-900">{item.label}{info.summary ? ` — ${info.summary}` : ''}</span>
+                      <span className="block text-[12px] font-black text-rose-900">{item.label}{info.summary ? ` — ${info.summary}` : ''}{item.needs_review ? ' — نتیجه نامطمئن؛ بررسی دستی لازم' : ''}</span>
                       {item.error && <span className="block mt-0.5 text-[10px] text-rose-700 break-words">{item.error}</span>}
                       <span className="block mt-1 text-[10px] font-black text-purple-800">مشاهده رکورد و چاره‌جویی ←</span>
                     </button>
-                    <button type="button" onClick={() => dismissFailedSync(item.key)} className="shrink-0 rounded-lg px-2.5 py-1 text-[10px] font-bold text-gray-600 border border-gray-200 hover:bg-gray-50">حذف</button>
+                    <button type="button" disabled={item.needs_review} onClick={() => dismissFailedSync(item.key)} className="shrink-0 rounded-lg px-2.5 py-1 text-[10px] font-bold text-gray-600 border border-gray-200 hover:bg-gray-50 disabled:opacity-40" title={item.needs_review ? 'نتیجه باید در شیت بررسی شود' : undefined}>{item.needs_review ? 'بررسی' : 'حذف'}</button>
                   </div>
                 );
               })}

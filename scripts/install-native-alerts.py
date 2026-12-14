@@ -42,12 +42,14 @@ pkg.mkdir(parents=True, exist_ok=True)
 
 (pkg / "AlertsWorker.java").write_text("""package com.iigsmii.schoolfinance;
 
+import android.Manifest;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
@@ -105,16 +107,19 @@ public class AlertsWorker extends Worker {
   SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
   String url = sp.getString("url", "");
   String token = sp.getString("token", "");
-  if (url.isEmpty() || token.isEmpty()) return Result.success();
+  String user = sp.getString("user", "");
+  if (url.isEmpty() || token.isEmpty() || user.isEmpty() || isStopped()) return Result.success();
   try {
+   if (!isCurrentSession(sp, token, user) || !notificationsEnabled(ctx)) return Result.success();
    JSONObject req = new JSONObject();
    req.put("action", "alerts_summary");
    req.put("alert_token", token);
    JSONObject res = new JSONObject(post(url, req.toString()));
+   if (!isCurrentSession(sp, token, user) || isStopped()) return Result.success();
    if (!res.optBoolean("success")) {
     String err = res.optString("error", "");
     // An expired or revoked alert token is dropped; the app registers a new one the next time it opens.
-    if (err.contains("توکن") || err.contains("غیرفعال")) sp.edit().remove("token").apply();
+    if ((err.contains("توکن") || err.contains("غیرفعال")) && token.equals(sp.getString("token", ""))) sp.edit().remove("token").apply();
     return Result.success();
    }
    JSONArray items = res.optJSONArray("items");
@@ -135,9 +140,10 @@ public class AlertsWorker extends Worker {
      if (firstRejected.isEmpty() && !it.optString("text").isEmpty()) firstRejected = it.optString("text");
     }
    }
+   // Keep unseen keys untouched while notification permission is disabled so they can be announced later.
+   if (!isCurrentSession(sp, token, user) || !notificationsEnabled(ctx) || isStopped()) return Result.success();
    sp.edit().putStringSet("keys", current).apply();
    if (fresh.isEmpty()) return Result.success();
-   if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return Result.success();
 
    StringBuilder text = new StringBuilder();
    for (Map.Entry<String, Integer> e : fresh.entrySet()) {
@@ -162,11 +168,21 @@ public class AlertsWorker extends Worker {
     .setPriority(NotificationCompat.PRIORITY_HIGH)
     .setAutoCancel(true)
     .setContentIntent(pi);
+   if (!isCurrentSession(sp, token, user) || !notificationsEnabled(ctx) || isStopped()) return Result.success();
    NotificationManagerCompat.from(ctx).notify(4001, b.build());
    return Result.success();
   } catch (Exception e) {
    return Result.retry();
   }
+ }
+
+ private boolean isCurrentSession(SharedPreferences sp, String token, String user) {
+  return token.equals(sp.getString("token", "")) && user.equals(sp.getString("user", ""));
+ }
+ private boolean notificationsEnabled(Context ctx) {
+  boolean enabled = NotificationManagerCompat.from(ctx).areNotificationsEnabled();
+  if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) enabled = false;
+  return enabled;
  }
 }
 """)
@@ -178,6 +194,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
@@ -206,15 +223,18 @@ public class BackgroundAlertsPlugin extends Plugin {
  private static final String WORK = "school_bg_alerts";
 
  @PluginMethod public void requestPermission(PluginCall call) {
-  if (Build.VERSION.SDK_INT < 33 || getPermissionState("notifications") == PermissionState.GRANTED) {
-   JSObject r = new JSObject(); r.put("granted", true); call.resolve(r); return;
+  if (Build.VERSION.SDK_INT < 33) {
+   JSObject r = new JSObject(); r.put("granted", NotificationManagerCompat.from(getContext()).areNotificationsEnabled()); call.resolve(r); return;
+  }
+  if (getPermissionState("notifications") == PermissionState.GRANTED) {
+   JSObject r = new JSObject(); r.put("granted", NotificationManagerCompat.from(getContext()).areNotificationsEnabled()); call.resolve(r); return;
   }
   requestPermissionForAlias("notifications", call, "permissionResult");
  }
 
  @PermissionCallback private void permissionResult(PluginCall call) {
   JSObject r = new JSObject();
-  r.put("granted", getPermissionState("notifications") == PermissionState.GRANTED);
+  r.put("granted", getPermissionState("notifications") == PermissionState.GRANTED && NotificationManagerCompat.from(getContext()).areNotificationsEnabled());
   call.resolve(r);
  }
 
@@ -246,10 +266,29 @@ public class BackgroundAlertsPlugin extends Plugin {
 
  @PluginMethod public void status(PluginCall call) {
   JSObject r = new JSObject();
-  r.put("notifications", Build.VERSION.SDK_INT < 33 || getPermissionState("notifications") == PermissionState.GRANTED);
+  boolean notifications = NotificationManagerCompat.from(getContext()).areNotificationsEnabled();
+  if (Build.VERSION.SDK_INT >= 33 && getContext().checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notifications = false;
+  r.put("notifications", notifications);
   r.put("batteryIgnoring", ignoringBattery());
   r.put("manufacturer", Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase());
+  r.put("tokenReady", !getContext().getSharedPreferences(AlertsWorker.PREFS, Context.MODE_PRIVATE).getString("token", "").isEmpty());
   call.resolve(r);
+ }
+
+ @PluginMethod public void openNotificationSettings(PluginCall call) {
+  try {
+   Context ctx = getContext();
+   Intent intent;
+   if (Build.VERSION.SDK_INT >= 26) {
+    intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+    intent.putExtra(Settings.EXTRA_APP_PACKAGE, ctx.getPackageName());
+   } else {
+    intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.getPackageName()));
+   }
+   intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+   ctx.startActivity(intent);
+   call.resolve();
+  } catch (Exception e) { call.reject("notification settings failed: " + e.getMessage()); }
  }
 
  /** Shows the system dialog "allow the app to always run in the background?" inside the app. */
@@ -298,6 +337,7 @@ public class BackgroundAlertsPlugin extends Plugin {
  @PluginMethod public void stop(PluginCall call) {
   Context ctx = getContext();
   WorkManager.getInstance(ctx).cancelUniqueWork(WORK);
+  WorkManager.getInstance(ctx).cancelUniqueWork(WORK + "_now");
   ctx.getSharedPreferences(AlertsWorker.PREFS, Context.MODE_PRIVATE).edit().clear().apply();
   call.resolve();
  }

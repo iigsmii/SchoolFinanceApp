@@ -55,16 +55,17 @@ const DEFAULT_CATEGORIES = [
 ];
 
 const SCHOOLS = [
-  [1,'دبستان نور ۱','NOOR1',true],
-  [2,'دبستان نور ۲','NOOR2',true],
-  [3,'دبستان تبیان ۱','TABYAN1',true],
-  [4,'دبستان تبیان ۲','TABYAN2',true],
-  [5,'مهد مرکزی صبح','MEHR1',true],
-  [6,'مهد مرکزی عصر','MEHR2',true],
-  [7,'مهد ابراهیم خلیل','MEHR3',true],
-  [8,'مهد سروستان','MEHR4',true],
-  [9,'مهد منظریه','MEHR5',true],
-  [10,'مهد برهان','BORHAN',true]
+  [1,'دبستان غیر دولتی نور ۱','NOOR1',true],
+  [2,'دبستان غیر دولتی نور ۲','NOOR2',true],
+  [3,'دبستان غیر دولتی تبیان ۱','TEBYAN1',true],
+  [4,'دبستان غیر دولتی تبیان ۲','TEBYAN2',true],
+  [5,'مهدالرضا(علیه‌السلام) شعبه‌ی مرکزی صبح','MAHD_S',true],
+  [6,'مهدالرضا(علیه‌السلام) شعبه‌ی مرکزی عصر','MAHD_E',true],
+  [7,'مهدالرضا(علیه‌السلام) شعبه‌ی ابراهیم خلیل','MAHD_IK',true],
+  [8,'مهدالرضا(علیه‌السلام) شعبه‌ی منظریه','MAHD_MN',true],
+  [9,'مهدالرضا(علیه‌السلام) شعبه‌ی سروستان','MAHD_SR',true],
+  [10,'مهدالرضا(علیه‌السلام) شعبه‌ی تبیان ۲','MAHD_T2',true],
+  [11,'مهدالرضا(علیه‌السلام) شعبه‌ی برهان','MAHD_BORHAN',true]
 ];
 
 function setup() {
@@ -83,18 +84,13 @@ function setup() {
     sh.setFrozenRows(1);
   });
 
-  // Add missing canonical schools without touching existing rows.
+  // Add missing canonical schools without changing any existing school identity.
   const schools = sheet_('Schools');
   const existingSchools = {};
   rows_('Schools').forEach(x => { existingSchools[String(x.obj.id)] = x.obj; });
   SCHOOLS.forEach(x => {
     if (!existingSchools[String(x[0])]) {
       schools.appendRow([x[0],x[1],x[2],x[3],now_()]);
-    } else {
-      const hit=findRow_('Schools',x[0]);
-      if (hit && String(x[0])==='10') {
-        updateRow_('Schools',hit.row,[x[0],x[1],x[2],x[3],hit.obj.created_at||now_()]);
-      }
     }
   });
 
@@ -130,6 +126,62 @@ function setup() {
 
   SpreadsheetApp.flush();
   return {success:true,message:'Setup completed safely'};
+}
+
+const SCHOOL_CATALOG_BACKUP_CONFIRMATION = 'SCHOOL_CATALOG_BACKUP_CREATED_2026';
+function previewLegacySchoolCatalogRepair() {
+  const expected = {
+    '8': { old: 'مهد سروستان', canonical: 'مهدالرضا(علیه‌السلام) شعبه‌ی منظریه' },
+    '9': { old: 'مهد منظریه', canonical: 'مهدالرضا(علیه‌السلام) شعبه‌ی سروستان' },
+    '10': { old: 'مهد برهان', canonical: 'مهدالرضا(علیه‌السلام) شعبه‌ی تبیان ۲' },
+    '11': { old: '', canonical: 'مهدالرضا(علیه‌السلام) شعبه‌ی برهان' }
+  };
+  const changes = [];
+  const conflicts = [];
+  const schoolRows = rows_('Schools');
+  Object.keys(expected).forEach(function(id) {
+    const matches = schoolRows.filter(function(row) { return String(row.obj.id) === String(id); });
+    const item = expected[id];
+    if (matches.length > 1) {
+      conflicts.push({ id: Number(id), current: matches.map(function(row) { return String(row.obj.name || '').trim(); }), reason: 'duplicate_id' });
+      return;
+    }
+    const hit = matches[0] || null;
+    if (!hit) {
+      if (id === '11') changes.push({ id: Number(id), from: null, to: item.canonical, operation: 'add' });
+      else conflicts.push({ id: Number(id), current: null, expected: item.old });
+      return;
+    }
+    const current = String(hit.obj.name || '').trim();
+    if (current === item.canonical) return;
+    if (current !== item.old) {
+      conflicts.push({ id: Number(id), current: current, expected: [item.old, item.canonical] });
+      return;
+    }
+    changes.push({ id: Number(id), from: current, to: item.canonical, operation: 'rename' });
+  });
+  return { success: conflicts.length === 0, changes: changes, conflicts: conflicts };
+}
+
+function repairLegacySchoolCatalogAfterBackup() {
+  const confirmation = String(PropertiesService.getScriptProperties().getProperty('SCHOOL_CATALOG_BACKUP_CONFIRMATION') || '');
+  if (confirmation !== SCHOOL_CATALOG_BACKUP_CONFIRMATION) {
+    throw new Error('ابتدا از Google Sheet پشتیبان بگیرید و سپس Script Property به نام SCHOOL_CATALOG_BACKUP_CONFIRMATION را فقط برای این مهاجرت تنظیم کنید.');
+  }
+  const plan = previewLegacySchoolCatalogRepair();
+  if (!plan.success) throw new Error('کاتالوگ مدارس با الگوی قدیمی شناخته‌شده مطابقت ندارد؛ هیچ تغییری انجام نشد.');
+  plan.changes.forEach(function(change) {
+    if (change.operation === 'add') {
+      appendObj_('Schools', { id: change.id, name: change.to, code: 'MAHD_BORHAN', active: true, created_at: now_() });
+    } else {
+      const hit = findRow_('Schools', change.id);
+      patchRow_('Schools', hit.row, { name: change.to });
+    }
+  });
+  PropertiesService.getScriptProperties().deleteProperty('SCHOOL_CATALOG_BACKUP_CONFIRMATION');
+  schoolAccMemo_ = null;
+  SpreadsheetApp.flush();
+  return { success: true, changed: plan.changes.length, message: 'کاتالوگ اصلاح شد؛ شناسه‌های مدرسه و ارجاع‌های مالی تغییر نکردند.' };
 }
 
 function findManagerByUsername_(username) {
@@ -205,6 +257,10 @@ function doPost(e) {
 
     if (action === 'login') return json_(login_(body));
     if (action === 'logout') return json_(logout_(body));
+    if (action === 'session_validate') {
+      const sessionUser = auth_(body);
+      return json_({ success: true, user: { id: sessionUser.id, role: sessionUser.role } });
+    }
     if (action === 'sync' || action === 'all') return json_(syncPayload_(body));
 
     // POST carries tokens in its body, but read-only actions do not need a write lock.
@@ -396,33 +452,52 @@ function verifyTokenSig_(token) {
   return JSON.parse(decodeURIComponent(ascii));
 }
 
+const REVOKED_TOKEN_PROPERTY_PREFIX_ = 'REVOKED_TOKEN_V1_';
+
+function migrateLegacyRevokedTokens_(props) {
+  const raw = props.getProperty('REVOKED_TOKENS_V1');
+  if (!raw) return;
+  const legacy = JSON.parse(raw);
+  if (!Array.isArray(legacy)) throw new Error('Legacy revocation data is invalid');
+  const now = Date.now();
+  legacy.forEach(function(item) {
+    if (item && item.jti && Number(item.exp) > now) {
+      props.setProperty(REVOKED_TOKEN_PROPERTY_PREFIX_ + String(item.jti), String(Number(item.exp)));
+    }
+  });
+  // Delete only after every non-expired revocation was durably migrated.
+  props.deleteProperty('REVOKED_TOKENS_V1');
+}
+
 function isTokenRevoked_(jti) {
   if (!jti) return false;
   if (CacheService.getScriptCache().get('rev_' + jti)) return true;
   try {
-    const raw = PropertiesService.getScriptProperties().getProperty('REVOKED_TOKENS_V1');
-    if (!raw) return false;
-    const list = JSON.parse(raw);
-    return Array.isArray(list) && list.some(function(x) { return x && x.jti === jti; });
-  } catch (_) {
+    const props = PropertiesService.getScriptProperties();
+    migrateLegacyRevokedTokens_(props);
+    const key = REVOKED_TOKEN_PROPERTY_PREFIX_ + String(jti);
+    const exp = Number(props.getProperty(key) || 0);
+    if (exp > Date.now()) return true;
+    if (exp) props.deleteProperty(key);
     return false;
+  } catch (_) {
+    // Fail closed: if durable revocation storage cannot be checked, do not trust the session.
+    return true;
   }
 }
 
 function revokeToken_(jti, exp) {
   if (!jti) return;
   CacheService.getScriptCache().put('rev_' + jti, '1', 21600);
-  try {
-    const props = PropertiesService.getScriptProperties();
-    const raw = props.getProperty('REVOKED_TOKENS_V1');
-    const now = Date.now();
-    let list = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(list)) list = [];
-    list = list.filter(function(x) { return x && x.exp > now && x.jti !== jti; });
-    list.push({ jti: jti, exp: Number(exp || now + SESSION_TTL_MS_) });
-    if (list.length > 100) list = list.slice(list.length - 100);
-    props.setProperty('REVOKED_TOKENS_V1', JSON.stringify(list));
-  } catch (_) {}
+  const props = PropertiesService.getScriptProperties();
+  migrateLegacyRevokedTokens_(props);
+  const now = Date.now();
+  const all = props.getProperties();
+  Object.keys(all).forEach(function(key) {
+    if (key.indexOf(REVOKED_TOKEN_PROPERTY_PREFIX_) === 0 && Number(all[key] || 0) <= now) props.deleteProperty(key);
+  });
+  // Propagate storage failures so logout cannot falsely report durable revocation.
+  props.setProperty(REVOKED_TOKEN_PROPERTY_PREFIX_ + String(jti), String(Number(exp || now + SESSION_TTL_MS_)));
 }
 
 function login_(b) {
@@ -485,6 +560,7 @@ function login_(b) {
 
 function logout_(b) {
   let u=null; try {u=auth_(b);} catch(_) {}
+  let revocationFailed = false;
   if (b.token) {
     const tok = String(b.token);
     try {
@@ -494,8 +570,9 @@ function logout_(b) {
     try {
       const parsed = verifyTokenSig_(tok);
       if (parsed && parsed.jti) revokeToken_(parsed.jti, parsed.exp);
-    } catch (_) {}
+    } catch (_) { if (tok.indexOf('v2.') === 0) revocationFailed = true; }
   }
+  if (revocationFailed) return {success:false,error:'ثبت امن خروج انجام نشد؛ اتصال را بررسی کنید و دوباره تلاش کنید.'};
   if(u) appendAuthActivity_(u, 'logout', 'خروج از سامانه');
   return {success:true};
 }
@@ -5076,4 +5153,3 @@ function userCanAccessSchool_(u,schoolId){
   if(!u || u.role==='senior' || u.role==='admin') return true;
   return userSchoolIds_(u).indexOf(String(schoolId))>=0;
 }
-
