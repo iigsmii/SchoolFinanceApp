@@ -33,10 +33,12 @@ class AndroidReleaseTests(unittest.TestCase):
             )
             subprocess.run([sys.executable, str(ROOT / "scripts" / "install-native-alerts.py")], cwd=temp_root, check=True, capture_output=True, text=True)
             worker = (main / "java" / "com" / "iigsmii" / "schoolfinance" / "AlertsWorker.java").read_text(encoding="utf-8")
+            plugin = (main / "java" / "com" / "iigsmii" / "schoolfinance" / "BackgroundAlertsPlugin.java").read_text(encoding="utf-8")
             self.assertIn("import android.Manifest;", worker)
             self.assertIn("import android.content.pm.PackageManager;", worker)
             self.assertIn("Manifest.permission.POST_NOTIFICATIONS", worker)
             self.assertIn("PackageManager.PERMISSION_GRANTED", worker)
+            self.assertIn("import androidx.core.app.NotificationManagerCompat;", plugin)
 
     def test_version_code_preserves_semver_order_and_bounds(self):
         self.assertEqual(android_build.android_version_code("2.17.603"), 21_700_603)
