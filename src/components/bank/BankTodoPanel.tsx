@@ -1,11 +1,20 @@
 import React, { useState } from 'react';
 import { AlertTriangle, BellRing, ChevronDown, ChevronUp, CreditCard, Eraser, Landmark, User } from 'lucide-react';
 import type { BankTransaction, School } from '../../types';
-import type { AccountReport, ResponsibleGroup } from '../../utils/bankReconcile';
+import { isShaparakAggregateRow, type AccountReport, type ResponsibleGroup } from '../../utils/bankReconcile';
 import { formatRial, jalaliFromGregorian } from '../../utils/jalali';
+
+export interface ShaparakSummary {
+  /** Aggregates fully explained by imported card-reader rows. */
+  settledCount: number;
+  settledTotal: number;
+  /** Aggregates whose card-reader rows were not imported (they cannot exist without them). */
+  missing: BankTransaction[];
+}
 
 interface Props {
   report: AccountReport;
+  shaparak?: ShaparakSummary;
   schools: School[];
   busy: boolean;
   isSenior: boolean;
@@ -64,9 +73,15 @@ const GroupCard: React.FC<{ group: ResponsibleGroup; onResolve: (row: BankTransa
                 </div>
                 {row.description && <div className="text-[11px] text-gray-400 truncate">{row.description}</div>}
               </div>
-              <button type="button" onClick={() => onResolve(row)} className="shrink-0 px-3 py-1.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold active:scale-95 transition-all">
-                ثبت
-              </button>
+              {isShaparakAggregateRow(row) ? (
+                <span className="shrink-0 max-w-[9rem] text-[11px] leading-snug font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5">
+                  ریز پوز وارد نشده
+                </span>
+              ) : (
+                <button type="button" onClick={() => onResolve(row)} className="shrink-0 px-3 py-1.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold active:scale-95 transition-all">
+                  ثبت
+                </button>
+              )}
             </div>
           ))}
           {rows.length > shown && (
@@ -106,7 +121,7 @@ const UnknownTerminalRow: React.FC<{ terminal: string; count: number; total: num
   );
 };
 
-export const BankTodoPanel: React.FC<Props> = ({ report, schools, busy, isSenior, onResolve, onNotify, onRegisterTerminal, onCleanTags }) => {
+export const BankTodoPanel: React.FC<Props> = ({ report, shaparak, schools, busy, isSenior, onResolve, onNotify, onRegisterTerminal, onCleanTags }) => {
   const schoolName = (id: number) => schools.find((s) => s.id === id)?.name || `مدرسه ${id}`;
   const notifiable = report.groups.filter((g) => g.kind !== 'unassigned').reduce((n, g) => n + g.rows.length, 0);
   const petty = report.groups.filter((g) => g.kind === 'petty');
@@ -140,6 +155,29 @@ export const BankTodoPanel: React.FC<Props> = ({ report, schools, busy, isSenior
           هر مدیر فقط ردیف‌های مدرسه‌ی خودش و برداشت‌های کارت تن‌خواه خودش را می‌بیند. با ثبت شهریه یا هزینه، ردیف خودکار از این فهرست خارج می‌شود. هنگام ورود اکسل نیز به‌صورت خودکار اطلاع داده می‌شود.
         </p>
       </div>
+
+      {shaparak && (shaparak.missing.length > 0 || shaparak.settledCount > 0) && (
+        <div className={`rounded-3xl border p-4 sm:p-5 space-y-2 ${shaparak.missing.length ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200'}`}>
+          <h3 className={`font-black text-sm ${shaparak.missing.length ? 'text-amber-950' : 'text-emerald-900'}`}>واریزهای «شاپرک تجمیعی»</h3>
+          {shaparak.settledCount > 0 && (
+            <p className="text-xs text-gray-700 leading-relaxed">
+              {shaparak.settledCount.toLocaleString('fa-IR')} واریز تجمیعی به مبلغ {formatRial(shaparak.settledTotal)} ریال با ریز تراکنش‌های کارتخوان خود وصل شد و نیازی به اقدام ندارد. این مبالغ دوباره در جمع‌ها نمی‌آیند.
+            </p>
+          )}
+          {shaparak.missing.length > 0 && (
+            <>
+              <p className="text-xs text-amber-900 leading-relaxed">
+                {shaparak.missing.length.toLocaleString('fa-IR')} واریز تجمیعی به مبلغ {formatRial(shaparak.missing.reduce((n, r) => n + Number(r.amount || 0), 0))} ریال ریز تراکنش ندارد. هر واریز تجمیعی جمع تراکنش‌های کارتخوان روزهای قبل است (در تعطیلی‌ها ممکن است دیرتر واریز شود)، پس ریز آن هنوز وارد نشده است. گزارش پوز این روزها را وارد کنید:
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {Array.from(new Set(shaparak.missing.map((r) => r.date))).sort().map((d) => (
+                  <span key={d} className="px-2 py-1 rounded-lg bg-white border border-amber-200 text-[11px] font-bold text-amber-900">{jalaliFromGregorian(d)}</span>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {report.unknownTerminals.length > 0 && (
         <div className="bg-amber-50 border border-amber-200 rounded-3xl p-4 sm:p-5 space-y-3">
