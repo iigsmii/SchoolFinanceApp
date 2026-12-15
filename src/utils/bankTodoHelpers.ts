@@ -1,5 +1,6 @@
-import type { BankAccount, BankTransaction, School, User } from '../types';
+import type { BankAccount, BankTransaction, School, Transaction, User } from '../types';
 import {
+  bankLineIdentity,
   buildTerminalRegistry,
   isBankFeeRow,
   isShaparakAggregateRow,
@@ -88,15 +89,24 @@ const firstNonEmpty = <T>(...vals: T[]): T | undefined => {
   return undefined;
 };
 
+const isStaleAutoAnnotation = (purpose: unknown): boolean => {
+  const clean = String(purpose ?? '').trim();
+  return clean === 'تطبیق خودکار' || clean.startsWith('شهریه دانش‌آموز:');
+};
+
 /**
  * Merges a `bank_todo` row from GAS with the corresponding local `BankTransaction`.
  * Crucial: never lets `bank.school_id === 0` or empty local fields clobber resolved values from `row`.
+ * Also suppresses stale auto-annotation student assignments when the bank row is still unmatched.
  */
 export function mergeTodoWithBank(row: TodoRow, bank?: Partial<BankTransaction> | null): TodoRow {
   const rowSchoolNum = Number(row.school_id || 0);
   const bankSchoolNum = Number(bank?.school_id || 0);
   const resolvedSchoolId = rowSchoolNum > 0 ? row.school_id : bankSchoolNum > 0 ? bankSchoolNum : '';
   const rowSchoolIds = Array.isArray(row.school_ids) && row.school_ids.length > 0 ? row.school_ids : undefined;
+  const rowPurpose = firstNonEmpty(row.assigned_purpose, bank?.assigned_purpose);
+  const bankIsMatched = Boolean(bank?.reconciled || (bank?.matched_transaction_id && Number(bank.matched_transaction_id) > 0));
+  const suppressStaleStudent = !bankIsMatched && isStaleAutoAnnotation(rowPurpose);
 
   return {
     ...row,
@@ -116,9 +126,9 @@ export function mergeTodoWithBank(row: TodoRow, bank?: Partial<BankTransaction> 
     balance: row.balance !== undefined && row.balance !== null ? row.balance : bank?.balance,
     settlement_date: firstNonEmpty(row.settlement_date, bank?.settlement_date),
     account_suffix: firstNonEmpty(row.account_suffix, bank?.account_suffix),
-    assigned_student_id: firstNonEmpty(row.assigned_student_id, bank?.assigned_student_id),
-    assigned_student_name: firstNonEmpty(row.assigned_student_name, bank?.assigned_student_name),
-    assigned_purpose: firstNonEmpty(row.assigned_purpose, bank?.assigned_purpose),
+    assigned_student_id: suppressStaleStudent ? undefined : firstNonEmpty(row.assigned_student_id, bank?.assigned_student_id),
+    assigned_student_name: suppressStaleStudent ? undefined : firstNonEmpty(row.assigned_student_name, bank?.assigned_student_name),
+    assigned_purpose: suppressStaleStudent ? undefined : rowPurpose,
     school_id: resolvedSchoolId,
     school_ids: rowSchoolIds,
     card: firstNonEmpty(row.card, normalizeCard(row.source_card || bank?.source_card_number || '')),
@@ -129,6 +139,69 @@ export function mergeTodoWithBank(row: TodoRow, bank?: Partial<BankTransaction> 
         direction: (firstNonEmpty(row.direction, bank?.direction) || 'unknown') as BankTransaction['direction'],
       }),
   };
+}
+
+/**
+ * Filters out any todo rows that have already been reconciled, matched to a non-rejected ledger transaction,
+ * share a strong line identity with an already-reconciled twin bank row, or represent settled Shaparak aggregates.
+ */
+export function filterActionableTodoRows(params: {
+  rows: TodoRow[];
+  bankTransactions: BankTransaction[];
+  transactions: Transaction[];
+  settledBankIds?: Set<number>;
+}): TodoRow[] {
+  const { rows, bankTransactions, transactions, settledBankIds } = params;
+  const bankById = new Map<number, BankTransaction>();
+  const matchedStrongKeys = new Set<string>();
+  const linkedBankIds = new Set<number>();
+
+  for (const t of transactions) {
+    if (t.review_status === 'rejected') continue;
+    const bid = Number(t.bank_transaction_id || 0);
+    if (bid > 0) linkedBankIds.add(bid);
+  }
+
+  for (const b of bankTransactions) {
+    const bid = Number(b.id || 0);
+    if (bid > 0) bankById.set(bid, b);
+    const isMatched =
+      Boolean(b.reconciled) ||
+      Boolean(b.matched_transaction_id && Number(b.matched_transaction_id) !== 0) ||
+      linkedBankIds.has(bid);
+    if (isMatched) {
+      const ident = bankLineIdentity(b);
+      if (ident.strong) matchedStrongKeys.add(ident.key);
+    }
+  }
+
+  return rows.filter((row) => {
+    const id = Number(row.id || 0);
+    if (!id) return false;
+    if (settledBankIds?.has(id) || linkedBankIds.has(id)) return false;
+    const bank = bankById.get(id);
+    if (bank) {
+      if (bank.reconciled || (bank.matched_transaction_id && Number(bank.matched_transaction_id) !== 0)) {
+        return false;
+      }
+      const ident = bankLineIdentity(bank);
+      if (ident.strong && matchedStrongKeys.has(ident.key)) return false;
+    } else if (row.bank_account && row.date && row.amount) {
+      const ident = bankLineIdentity({
+        bank_account: row.bank_account,
+        date: row.date,
+        amount: row.amount,
+        tracking_code: row.tracking_code || '',
+        reference_number: row.reference_number,
+        pos_reference_code: row.pos_reference_code,
+        description: row.description,
+        transaction_time: row.transaction_time,
+        card_number: row.card || row.source_card,
+      });
+      if (ident.strong && matchedStrongKeys.has(ident.key)) return false;
+    }
+    return true;
+  });
 }
 
 /**
@@ -423,12 +496,13 @@ export function synthesizeLocalTodoRows(params: {
           .filter((u) => userSchools(u).some((id) => owner.candidateSchoolIds.includes(id)))
           .map((u) => String(u.id));
       }
-    } else if (Number(b.school_id) > 0 && b.assigned_student_id) {
+    } else if (Number(b.school_id) > 0 && b.assigned_student_id && !isStaleAutoAnnotation(b.assigned_purpose)) {
       kind = 'school';
       schoolId = Number(b.school_id);
       managerIds = schoolManagers.filter((u) => userSchools(u).includes(Number(b.school_id))).map((u) => String(u.id));
     }
 
+    const cleanPurpose = isStaleAutoAnnotation(b.assigned_purpose) ? undefined : b.assigned_purpose;
     const row: TodoRow = {
       id: Number(b.id),
       date: String(b.date || ''),
@@ -446,9 +520,9 @@ export function synthesizeLocalTodoRows(params: {
       balance: b.balance,
       settlement_date: b.settlement_date,
       account_suffix: b.account_suffix,
-      assigned_student_id: b.assigned_student_id,
-      assigned_student_name: b.assigned_student_name,
-      assigned_purpose: b.assigned_purpose,
+      assigned_student_id: cleanPurpose === undefined && isStaleAutoAnnotation(b.assigned_purpose) ? undefined : b.assigned_student_id,
+      assigned_student_name: cleanPurpose === undefined && isStaleAutoAnnotation(b.assigned_purpose) ? undefined : b.assigned_student_name,
+      assigned_purpose: cleanPurpose,
       school_id: schoolId,
       school_ids: schoolIds,
       kind,

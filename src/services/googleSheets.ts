@@ -178,7 +178,7 @@ export const postToAppsScript = async (
 
     // Writes may legitimately wait for the server's write lock (up to 30 s) and can carry
     // images, so they get a generous limit; it only exists so a dead connection cannot hang forever.
-    const timeoutMs = READ_ONLY_ACTIONS.includes(action) ? 30000 : 90000;
+    const timeoutMs = action === 'bank_todo' ? 60000 : READ_ONLY_ACTIONS.includes(action) ? 30000 : 90000;
 
     // Retry once (same body/request_id) only after a FAST failure. After a timeout the first
     // request may still be running on the server; the outbox retries later with the same
@@ -354,6 +354,7 @@ export const buildTuitionPayload = (tx: Partial<Transaction> & { amount: number;
     installment_index: tx.installment_index,
     total_installments: tx.total_installments,
     pos_terminal_number: tx.pos_terminal_number || '',
+    ...(tx.bank_transaction_id !== undefined ? { bank_transaction_id: tx.bank_transaction_id } : {}),
     review_status: tx.review_status || (isDebt ? 'approved' : 'pending'),
     approved: isApproved,
     ...attachmentUploadFields(tx.attachment_url, `tuition_${tx.id || Date.now()}`),

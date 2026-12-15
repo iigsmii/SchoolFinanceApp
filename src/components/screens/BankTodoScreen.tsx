@@ -3,11 +3,14 @@ import {
   AlertCircle,
   ArrowLeftRight,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
   Download,
+  GraduationCap,
   Landmark,
+  Receipt,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -16,19 +19,22 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useApp } from '../../context/AppContext';
+import { useBackClose } from '../../hooks/useBackClose';
 import { Header } from '../Header';
 import SchoolSelect from '../SchoolSelect';
 import { JalaliDatePicker } from '../JalaliDatePicker';
 import { postToAppsScript } from '../../services/googleSheets';
-import { formatRial, jalaliFromGregorian, jalaliToIso, todayGregorian } from '../../utils/jalali';
+import { formatRial, jalaliFromGregorian, jalaliToIso, latinDigits, todayGregorian } from '../../utils/jalali';
 import { setNavHint } from '../../utils/alerts';
 import { userAssignedSchoolIds } from '../../utils/staffHelpers';
-import type { User } from '../../types';
+import type { Student, User } from '../../types';
 import { idbGet, idbSet } from '../../services/idb';
-import type { PettyCardRule, PosAccountRule, PosTerminalRule } from '../../utils/bankReconcile';
+import { normalizeCard, type PettyCardRule, type PosAccountRule, type PosTerminalRule } from '../../utils/bankReconcile';
+import { groupShaparakSettlements } from '../../utils/shaparakSettlement';
 import {
   buildManagerFilterOptions,
   DEFAULT_KNOWN_PETTY_CARDS,
+  filterActionableTodoRows,
   mergeTodoWithBank,
   normalizePersonName,
   resolveRowManagerNames,
@@ -80,9 +86,15 @@ export const BankTodoScreen: React.FC = () => {
     currentUser,
     schools,
     users,
+    students,
+    transactions,
+    categories,
     bankTransactions,
     bankAccounts,
     refreshBankData,
+    addTuitionPayment,
+    addExpense,
+    getStudentBalance,
     setCurrentScreen,
     accentColor,
   } = useApp();
@@ -107,6 +119,7 @@ export const BankTodoScreen: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [warning, setWarning] = useState('');
+  const [actionNotice, setActionNotice] = useState<{ text: string; type: 'success' | 'info' } | null>(null);
   const [selectedSchool, setSelectedSchool] = useState<number>(
     isSenior ? 0 : Number(currentUser?.school_id || allowedSchoolIds[0] || 0)
   );
@@ -123,6 +136,21 @@ export const BankTodoScreen: React.FC = () => {
   const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
+
+  // Direct inline registration modal state (allows managers & seniors to register Tuition/Expense without BankScreen)
+  const [registerRow, setRegisterRow] = useState<TodoRow | null>(null);
+  const [registerMode, setRegisterMode] = useState<'tuition' | 'expense'>('tuition');
+  const [registerSchoolId, setRegisterSchoolId] = useState<number>(0);
+  const [registerStudentSearch, setRegisterStudentSearch] = useState('');
+  const [registerStudent, setRegisterStudent] = useState<Student | null>(null);
+  const [registerPaymentMethod, setRegisterPaymentMethod] = useState<'کارت خوان' | 'کارت به کارت' | 'واریز بانکی'>('کارت به کارت');
+  const [registerCategoryId, setRegisterCategoryId] = useState<string>('');
+  const [registerPaymentSource, setRegisterPaymentSource] = useState<'bank' | 'petty_cash'>('bank');
+  const [registerTracking, setRegisterTracking] = useState('');
+  const [registerComment, setRegisterComment] = useState('');
+  const [registerError, setRegisterError] = useState('');
+  const [submittingRegister, setSubmittingRegister] = useState(false);
+  useBackClose(!!registerRow, () => setRegisterRow(null));
 
   const cacheKey = `bank_todo_rows_${String(currentUser?.id || 'unknown')}`;
 
@@ -154,12 +182,8 @@ export const BankTodoScreen: React.FC = () => {
         }
       }
 
-      // Refresh bank snapshot in background so local bankTransactions / details stay current too.
-      if (force || bankTransactions.length === 0) {
-        void refreshBankData({ force }).catch(() => false);
-      }
-
       // Fetch rules + managers in parallel so complete managers/card-owners are always loaded.
+      // Note: Do NOT trigger full `refreshBankData()` before `bank_todo` finishes, so GAS does not hit execution contention.
       const rulesPromise = isSenior
         ? postToAppsScript({ action: 'bank_rules_get' })
             .then((res) => {
@@ -263,12 +287,13 @@ export const BankTodoScreen: React.FC = () => {
             .catch(() => {})
         : Promise.resolve();
 
+      const allRows: TodoRow[] = [];
+      let partialNotice = '';
+
       try {
-        const allRows: TodoRow[] = [];
-        const pageSize = 500;
+        const pageSize = 2000;
         let offset = 0;
         let total = Number.POSITIVE_INFINITY;
-        let partialNotice = '';
 
         while (offset < total) {
           const result = (await withTimeout(
@@ -280,7 +305,7 @@ export const BankTodoScreen: React.FC = () => {
               has_more?: boolean;
               offset?: number;
             }>,
-            35000,
+            65000,
             {
               success: false,
               error: 'پاسخی از سرویس بانک دریافت نشد؛ اطلاعات ذخیره‌شده دستگاه نمایش داده می‌شود.',
@@ -288,6 +313,10 @@ export const BankTodoScreen: React.FC = () => {
           )) as any;
 
           if (!result?.success || !Array.isArray(result.data)) {
+            if (allRows.length > 0) {
+              partialNotice = 'ادامه دریافت صفحه‌بندی کامل نشد؛ ردیف‌های دریافت‌شده تا این لحظه نمایش داده می‌شوند.';
+              break;
+            }
             throw new Error(result?.error || 'دریافت فهرست زنده تراکنش‌ها ناموفق بود.');
           }
           if (result.offset !== undefined && Number(result.offset) !== offset) {
@@ -324,9 +353,19 @@ export const BankTodoScreen: React.FC = () => {
         void withTimeout(idbSet(cacheKey, { rows: allRows, savedAt: Date.now() }), 1500, false).catch(() => {});
       } catch (e) {
         await Promise.allSettled([rulesPromise, managersPromise]);
-        setError(e instanceof Error ? e.message : String(e));
+        if (allRows.length > 0) {
+          setRows(allRows);
+          setDataSource('live');
+          setWarning(e instanceof Error ? e.message : String(e));
+        } else {
+          setError(e instanceof Error ? e.message : String(e));
+        }
       } finally {
         setLoading(false);
+        // After primary bank_todo finishes, lazily populate bankTransactions if empty or explicitly forced
+        if (force || bankTransactions.length === 0) {
+          void refreshBankData({ force }).catch(() => false);
+        }
       }
     },
     [cacheKey, isSenior, currentUser?.id, currentUser?.name, bankTransactions.length, refreshBankData]
@@ -364,6 +403,18 @@ export const BankTodoScreen: React.FC = () => {
     [bankTransactions]
   );
 
+  const shaparakSettledBankIds = useMemo(() => {
+    const settled = new Set<number>();
+    if (bankTransactions.length === 0) return settled;
+    const res = groupShaparakSettlements(bankTransactions);
+    for (const b of bankTransactions) {
+      if (res.roleOf(b) === 'aggregate_settled') {
+        settled.add(Number(b.id));
+      }
+    }
+    return settled;
+  }, [bankTransactions]);
+
   const localFallbackRows = useMemo(
     () =>
       synthesizeLocalTodoRows({
@@ -393,10 +444,7 @@ export const BankTodoScreen: React.FC = () => {
   );
 
   const usingLocalFallback = useMemo(() => {
-    if (dataSource === 'live') {
-      // If server returned live rows, use server rows; if server had a partial/error, local fallback kicks in.
-      return false;
-    }
+    if (dataSource === 'live') return false;
     return rows.length === 0 && localFallbackRows.length > 0;
   }, [dataSource, rows.length, localFallbackRows.length]);
 
@@ -406,14 +454,18 @@ export const BankTodoScreen: React.FC = () => {
     return rows;
   }, [rows, dataSource, localFallbackRows]);
 
-  const enriched = useMemo(
-    () =>
-      effectiveRawRows.map((row) => {
-        const bank = bankById.get(Number(row.id));
-        return mergeTodoWithBank(row, bank);
-      }),
-    [effectiveRawRows, bankById]
-  );
+  const enriched = useMemo(() => {
+    const actionable = filterActionableTodoRows({
+      rows: effectiveRawRows,
+      bankTransactions,
+      transactions,
+      settledBankIds: shaparakSettledBankIds,
+    });
+    return actionable.map((row) => {
+      const bank = bankById.get(Number(row.id));
+      return mergeTodoWithBank(row, bank);
+    });
+  }, [effectiveRawRows, bankTransactions, transactions, shaparakSettledBankIds, bankById]);
 
   const managerOptions = useMemo(
     () =>
@@ -619,6 +671,159 @@ export const BankTodoScreen: React.FC = () => {
     setCurrentScreen('bank');
   };
 
+  const openRegisterModal = (row: TodoRow, mode: 'tuition' | 'expense') => {
+    setRegisterRow(row);
+    setRegisterMode(mode);
+    setRegisterError('');
+    setRegisterStudentSearch('');
+    setRegisterStudent(null);
+
+    const rowSchoolIds = Array.isArray(row.school_ids) && row.school_ids.length
+      ? row.school_ids.map(Number).filter((x) => x > 0)
+      : Number(row.school_id || 0) > 0
+      ? [Number(row.school_id)]
+      : [];
+    const accessibleRowSchools = isSenior
+      ? rowSchoolIds
+      : rowSchoolIds.filter((id) => allowedSchoolIds.includes(id));
+
+    const defaultSchool =
+      accessibleRowSchools.length === 1
+        ? accessibleRowSchools[0]
+        : !isSenior && allowedSchoolIds.length === 1
+        ? allowedSchoolIds[0]
+        : selectedSchool > 0
+        ? selectedSchool
+        : 0;
+    setRegisterSchoolId(defaultSchool);
+
+    if (row.direction === 'pos_sale') setRegisterPaymentMethod('کارت خوان');
+    else setRegisterPaymentMethod('کارت به کارت');
+
+    const activeCats = categories.filter((c) => c.active !== false);
+    const feeCat = activeCats.find((c) => c.id === '10' || c.name.includes('کارمزد'));
+    setRegisterCategoryId(
+      /کارمزد|ابونمان|آبونمان/i.test(String(row.description || '')) && feeCat
+        ? feeCat.id
+        : activeCats[0]?.id || categories[0]?.id || '1'
+    );
+    setRegisterPaymentSource(row.kind === 'petty' ? 'petty_cash' : 'bank');
+    setRegisterTracking(String(row.tracking_code || row.reference_number || row.pos_reference_code || '').trim());
+    setRegisterComment(String(row.description || '').trim());
+  };
+
+  const availableModalSchools = useMemo(() => {
+    const active = schools.filter((s) => s.active !== false);
+    if (isSenior) return active;
+    const mine = active.filter((s) => allowedSchoolIds.includes(Number(s.id)));
+    return mine.length > 0 ? mine : active;
+  }, [schools, isSenior, allowedSchoolIds]);
+
+  const registerStudents = useMemo(() => {
+    const active = students.filter((s) => s.active !== false);
+    const scoped = registerSchoolId > 0
+      ? active.filter((s) => Number(s.school_id) === Number(registerSchoolId))
+      : isSenior
+      ? active
+      : active.filter((s) => allowedSchoolIds.includes(Number(s.school_id)));
+    const q = latinDigits(registerStudentSearch).trim().toLowerCase();
+    const qNorm = normalizePersonName(q);
+    if (!q) return scoped.slice(0, 60);
+    return scoped
+      .filter((s) => {
+        const hay = `${s.name} ${s.grade || ''} ${s.national_id || ''} ${s.phone || ''} ${s.father_phone || ''}`.toLowerCase();
+        return hay.includes(q) || (qNorm.length >= 2 && normalizePersonName(s.name).includes(qNorm));
+      })
+      .slice(0, 60);
+  }, [students, registerSchoolId, isSenior, allowedSchoolIds, registerStudentSearch]);
+
+  const handleRegisterSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!registerRow || submittingRegister) return;
+    setRegisterError('');
+
+    const amt = Number(registerRow.amount || 0);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setRegisterError('مبلغ ردیف بانکی معتبر نیست.');
+      return;
+    }
+
+    const effectiveSchoolId =
+      registerSchoolId ||
+      (registerMode === 'tuition' && registerStudent ? Number(registerStudent.school_id) : 0) ||
+      (!isSenior && allowedSchoolIds.length === 1 ? allowedSchoolIds[0] : 0);
+
+    if (!effectiveSchoolId) {
+      setRegisterError('لطفاً مدرسه مربوط به این تراکنش را انتخاب کنید.');
+      return;
+    }
+
+    const tracking = registerTracking.trim() || String(registerRow.tracking_code || registerRow.reference_number || 'بانکی').trim() || 'بانکی';
+    const desc = registerComment.trim() || String(registerRow.description || (registerMode === 'tuition' ? 'پرداخت شهریه بانکی' : 'هزینه بانکی'));
+
+    try {
+      setSubmittingRegister(true);
+      if (registerMode === 'tuition') {
+        if (!registerStudent) {
+          setRegisterError('لطفاً دانش‌آموز مربوط به این واریزی را انتخاب کنید.');
+          setSubmittingRegister(false);
+          return;
+        }
+        if (Number(registerStudent.school_id) !== Number(effectiveSchoolId)) {
+          setRegisterError('مدرسه انتخاب‌شده با مدرسه دانش‌آموز یکسان نیست.');
+          setSubmittingRegister(false);
+          return;
+        }
+        addTuitionPayment({
+          student_id: registerStudent.id,
+          amount: amt,
+          date: registerRow.date || todayGregorian(),
+          description: desc,
+          payment_method: registerPaymentMethod,
+          tracking_code: tracking,
+          pos_terminal_number: registerRow.terminal || undefined,
+          bank_transaction_id: registerRow.id,
+          school_id: effectiveSchoolId,
+        });
+        setActionNotice({
+          type: 'success',
+          text: `شهریه به مبلغ ${formatRial(amt)} ریال برای «${registerStudent.name}» ثبت و با ردیف بانکی تطبیق داده شد.`,
+        });
+      } else {
+        const catId = registerCategoryId || categories[0]?.id || '1';
+        const catObj = categories.find((c) => String(c.id) === String(catId));
+        const card = normalizeCard(registerRow.card || registerRow.source_card || '');
+        addExpense({
+          category_id: catId,
+          amount: amt,
+          date: registerRow.date || todayGregorian(),
+          tracking_code: tracking,
+          payment_source: registerPaymentSource,
+          comment: desc,
+          school_id: effectiveSchoolId,
+          petty_cash_card: registerPaymentSource === 'petty_cash' && card ? card : undefined,
+          bank_transaction_id: registerRow.id,
+        });
+        setActionNotice({
+          type: 'success',
+          text: `هزینه «${catObj?.name || 'مدرسه'}» به مبلغ ${formatRial(amt)} ریال ثبت و با ردیف بانکی تطبیق داده شد.`,
+        });
+      }
+
+      const handledId = Number(registerRow.id);
+      setRows((prev) => {
+        const next = prev.filter((item) => Number(item.id) !== handledId);
+        void idbSet(cacheKey, { rows: next, savedAt: Date.now() }).catch(() => {});
+        return next;
+      });
+      setRegisterRow(null);
+    } catch (err) {
+      setRegisterError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmittingRegister(false);
+    }
+  };
+
   const toggle = (id: number) =>
     setExpanded((current) => (current.includes(id) ? current.filter((x) => x !== id) : [...current, id]));
 
@@ -708,6 +913,22 @@ export const BankTodoScreen: React.FC = () => {
     <div dir="rtl" className="min-h-screen bg-[#f8f5f9] pb-16">
       <Header title="تراکنش‌های بانکی در انتظار اقدام" />
       <main className="max-w-5xl mx-auto p-3 sm:p-4 space-y-4">
+        {actionNotice && (
+          <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-900 flex items-center justify-between gap-2 shadow-2xs">
+            <div className="flex items-center gap-2 font-bold">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{actionNotice.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActionNotice(null)}
+              className="p-1 rounded-lg hover:bg-emerald-100 text-emerald-800"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {/* Top Header & KPI Overview */}
         <section className="rounded-3xl bg-white border border-[#e5dde8] p-4 sm:p-5 space-y-4 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -717,16 +938,16 @@ export const BankTodoScreen: React.FC = () => {
               </span>
               <div className="min-w-0">
                 <h2 className="font-black text-[#341648] text-sm sm:text-base">
-                  پیگیری ردیف‌های بانکی ثبت‌نشده
+                  پیگیری و ثبت ردیف‌های بانکی ثبت‌نشده
                 </h2>
                 <p className="text-[11px] text-gray-500 mt-0.5">
                   {loading
-                    ? 'در حال همگام‌سازی زنده با گوگل شیت...'
+                    ? 'در حال دریافت فهرست زنده از گوگل شیت...'
                     : dataSource === 'live'
-                    ? 'فهرست زنده از گوگل شیت بارگذاری شده است.'
+                    ? 'فهرست زنده بارگذاری شده است؛ شهریه یا هزینه را همین‌جا ثبت کنید.'
                     : usingLocalFallback
-                    ? 'نمایش داده‌های ذخیره‌شده روی دستگاه تا تکمیل دریافت زنده.'
-                    : 'هر ردیف تا زمان ثبت یا تطبیق در این فهرست باقی می‌ماند.'}
+                    ? 'نمایش داده‌های ذخیره‌شده دستگاه؛ می‌توانید تراکنش‌ها را همین‌جا ثبت کنید.'
+                    : 'هر ردیف تا زمان ثبت شهریه یا هزینه در این فهرست باقی می‌ماند.'}
                 </p>
               </div>
             </div>
@@ -1048,14 +1269,24 @@ export const BankTodoScreen: React.FC = () => {
         )}
 
         {error && (
-          <div className="rounded-2xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-800 flex items-start justify-between gap-2">
+          <div
+            className={`rounded-2xl border p-3 text-xs flex items-start justify-between gap-2 ${
+              effectiveRawRows.length > 0
+                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : 'bg-rose-50 border-rose-200 text-rose-800'
+            }`}
+          >
             <div className="flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <div>
-                <div className="font-bold">{error}</div>
+                <div className="font-bold">
+                  {effectiveRawRows.length > 0
+                    ? 'دریافت زنده از سرور تکمیل نشد؛ آخرین اطلاعات ذخیره‌شده دستگاه نمایش داده می‌شود و امکان ثبت تراکنش فعال است.'
+                    : error}
+                </div>
                 {usingLocalFallback && (
-                  <div className="text-[11px] text-rose-700 mt-0.5">
-                    در حال نمایش {localFallbackRows.length.toLocaleString('fa-IR')} ردیف ذخیره‌شده روی گوشی هستید.
+                  <div className="text-[11px] opacity-85 mt-0.5">
+                    تعداد ردیف‌های آماده روی دستگاه: {localFallbackRows.length.toLocaleString('fa-IR')} مورد
                   </div>
                 )}
               </div>
@@ -1063,7 +1294,7 @@ export const BankTodoScreen: React.FC = () => {
             <button
               type="button"
               onClick={() => void load(true)}
-              className="shrink-0 px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-[11px] font-bold text-rose-800"
+              className="shrink-0 px-2.5 py-1 rounded-lg bg-white border border-amber-300/70 text-[11px] font-bold text-gray-800 hover:bg-gray-50"
             >
               تلاش مجدد
             </button>
@@ -1079,22 +1310,22 @@ export const BankTodoScreen: React.FC = () => {
         ) : filtered.length === 0 ? (
           <div className="rounded-2xl bg-white border border-gray-100 p-8 text-center space-y-2">
             <div className="text-sm font-black text-emerald-800">
-              {effectiveRawRows.length === 0
+              {effectiveRawRows.length === 0 || enriched.length === 0
                 ? 'تراکنش ثبت‌نشده‌ای در انتظار اقدام وجود ندارد.'
                 : 'موردی با این فیلترها پیدا نشد.'}
             </div>
-            {effectiveRawRows.length > 0 && (
+            {enriched.length > 0 && (
               <button
                 type="button"
                 onClick={resetFilters}
                 className="px-4 py-2 rounded-xl bg-purple-50 text-purple-800 text-xs font-bold"
               >
-                نمایش همه ردیف‌ها ({effectiveRawRows.length.toLocaleString('fa-IR')})
+                نمایش همه ردیف‌ها ({enriched.length.toLocaleString('fa-IR')})
               </button>
             )}
           </div>
         ) : (
-          <section className="space-y-2">
+          <section className="space-y-2.5">
             {shownRows.map((row) => {
               const bank = bankById.get(Number(row.id));
               const isOpen = expanded.includes(Number(row.id));
@@ -1106,6 +1337,7 @@ export const BankTodoScreen: React.FC = () => {
               const resolvedManagers = resolveRowManagerNames(row, managerOptions, pettyCards);
               const managerText = resolvedManagers.join('، ') || 'مسئول مشخص نشده';
               const trackOrCard = row.tracking_code || row.pos_reference_code || row.reference_number || '';
+              const isIncoming = row.direction === 'deposit' || row.direction === 'pos_sale';
 
               return (
                 <article
@@ -1162,10 +1394,61 @@ export const BankTodoScreen: React.FC = () => {
                     </div>
 
                     <span className="shrink-0 flex items-center gap-1 text-[11px] text-purple-700 font-bold pt-0.5">
-                      {isOpen ? 'بستن' : 'جزئیات'}
+                      {isOpen ? 'بستن' : 'جزئیات و ثبت'}
                       {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                     </span>
                   </button>
+
+                  {/* Quick inline action bar directly accessible without entering BankScreen */}
+                  <div className="px-3.5 pb-3 pt-0.5 flex flex-wrap items-center gap-2 border-t border-gray-50 bg-[#fcfbfd]/60">
+                    {!row.is_shaparak_aggregate ? (
+                      <>
+                        {row.direction !== 'withdrawal' && (
+                          <button
+                            type="button"
+                            onClick={() => openRegisterModal(row, 'tuition')}
+                            className={`flex-1 min-w-[140px] py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-colors ${
+                              isIncoming
+                                ? 'text-white shadow-2xs'
+                                : 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                            }`}
+                            style={isIncoming ? { backgroundColor: accentColor } : undefined}
+                          >
+                            <GraduationCap className="w-4 h-4" />
+                            <span>ثبت دریافت شهریه</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openRegisterModal(row, 'expense')}
+                          className={`flex-1 min-w-[130px] py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-colors ${
+                            row.direction === 'withdrawal'
+                              ? 'text-white shadow-2xs'
+                              : 'border border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                          }`}
+                          style={row.direction === 'withdrawal' ? { backgroundColor: accentColor } : undefined}
+                        >
+                          <Receipt className="w-4 h-4" />
+                          <span>{row.kind === 'petty' ? 'ثبت هزینه تن‌خواه' : 'ثبت هزینه'}</span>
+                        </button>
+                      </>
+                    ) : (
+                      <div className="flex-1 text-[11px] text-amber-800 font-semibold py-1">
+                        این ردیف جمع واریز شاپرک است؛ پس از ثبت ریز تراکنش‌های پوز خودکار تسویه می‌شود.
+                      </div>
+                    )}
+                    {isSenior && (
+                      <button
+                        type="button"
+                        onClick={() => openInBank(Number(row.id))}
+                        className="py-2 px-3 rounded-xl border border-purple-200 bg-purple-50 hover:bg-purple-100 text-[11px] font-bold text-purple-800 flex items-center gap-1"
+                        title="باز کردن در صفحه تطبیق بانک (مخصوص مدیر ارشد)"
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5" />
+                        <span>تطبیق پیشرفته</span>
+                      </button>
+                    )}
+                  </div>
 
                   {isOpen && (
                     <div className="border-t border-gray-100 p-3.5 sm:p-4 space-y-3 bg-[#fcfbfd]">
@@ -1192,8 +1475,10 @@ export const BankTodoScreen: React.FC = () => {
                           ['نوع انتساب', kindLabel(row.kind)],
                           ['مدیر / مسئول', managerText],
                           ['کارت تن‌خواه', row.card || '—'],
-                          ['دانش‌آموز مرتبط', row.assigned_student_name || bank?.assigned_student_name || 'تعیین نشده'],
-                          ['هدف / شرح انتساب', row.assigned_purpose || bank?.assigned_purpose || 'ثبت نشده'],
+                          ['وضعیت ثبت شهریه/سند', 'هنوز تراکنشی ثبت نشده است'],
+                          ...(row.assigned_purpose
+                            ? [['یادداشت قبلی (ثبت‌نشده)', row.assigned_purpose]]
+                            : []),
                         ]
                           .filter(([, v]) => v !== undefined && v !== null && v !== '')
                           .map(([label, value]) => (
@@ -1213,12 +1498,12 @@ export const BankTodoScreen: React.FC = () => {
                         </p>
                       </div>
 
-                      <div className="flex flex-wrap gap-2">
-                        {trackOrCard && (
+                      {trackOrCard && (
+                        <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
                             onClick={() => handleCopyValue(`trk_${row.id}`, String(trackOrCard))}
-                            className="px-3.5 py-2.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-700 flex items-center gap-1.5"
+                            className="px-3.5 py-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-700 flex items-center gap-1.5"
                           >
                             {copiedId === `trk_${row.id}` ? (
                               <Check className="w-4 h-4 text-emerald-600" />
@@ -1227,17 +1512,8 @@ export const BankTodoScreen: React.FC = () => {
                             )}
                             <span>{copiedId === `trk_${row.id}` ? 'کپی شد' : 'کپی کد پیگیری'}</span>
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => openInBank(Number(row.id))}
-                          className="flex-1 rounded-xl bg-purple-700 hover:bg-purple-800 text-white py-2.5 px-4 text-xs font-black flex items-center justify-center gap-2 transition-colors"
-                          style={{ backgroundColor: accentColor }}
-                        >
-                          <ArrowLeftRight className="w-4 h-4" />
-                          <span>رفتن به تطبیق بانک و ثبت این تراکنش</span>
-                        </button>
-                      </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </article>
@@ -1257,6 +1533,277 @@ export const BankTodoScreen: React.FC = () => {
           </section>
         )}
       </main>
+
+      {/* Inline Registration Modal: Register Tuition or Expense directly from BankTodoScreen */}
+      {registerRow && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setRegisterRow(null)}
+        >
+          <div
+            className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-3xl border border-[#e5dde8] shadow-2xl max-h-[92vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 bg-white/95 backdrop-blur-sm border-b border-gray-100 px-4 py-3.5 flex items-center justify-between gap-3 z-10">
+              <div className="min-w-0">
+                <h3 className="font-black text-sm text-[#341648]">
+                  {registerMode === 'tuition' ? 'ثبت دریافت شهریه از ردیف بانک' : 'ثبت هزینه از ردیف بانک'}
+                </h3>
+                <p className="text-[11px] text-gray-500 mt-0.5 tabular-nums">
+                  {formatRial(Number(registerRow.amount || 0))} ریال · {jalaliFromGregorian(registerRow.date)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRegisterRow(null)}
+                className="p-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRegisterSubmit} className="p-4 space-y-3.5">
+              {/* Mode switcher */}
+              {registerRow.direction !== 'withdrawal' && (
+                <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-gray-100">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRegisterMode('tuition');
+                      setRegisterError('');
+                    }}
+                    className={`py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
+                      registerMode === 'tuition' ? 'bg-white text-[#341648] shadow-xs' : 'text-gray-600'
+                    }`}
+                  >
+                    <GraduationCap className="w-4 h-4" />
+                    <span>دریافت شهریه</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRegisterMode('expense');
+                      setRegisterError('');
+                    }}
+                    className={`py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
+                      registerMode === 'expense' ? 'bg-white text-[#341648] shadow-xs' : 'text-gray-600'
+                    }`}
+                  >
+                    <Receipt className="w-4 h-4" />
+                    <span>ثبت هزینه</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Bank row overview */}
+              <div className="rounded-2xl bg-[#f8f5f9] border border-[#e5dde8] p-3 space-y-1 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-gray-500 font-bold">مبلغ تراکنش بانکی</span>
+                  <strong className="text-sm font-black text-[#341648] tabular-nums">
+                    {formatRial(Number(registerRow.amount || 0))} ریال
+                  </strong>
+                </div>
+                <div className="text-[11px] text-gray-600 leading-5 break-words">
+                  {registerRow.description || 'بدون شرح'}
+                </div>
+              </div>
+
+              {/* School selector */}
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-gray-700">مدرسه / مرکز</label>
+                <SchoolSelect
+                  schools={availableModalSchools}
+                  value={registerSchoolId}
+                  onChange={(v) => {
+                    const nextSid = Number(v);
+                    setRegisterSchoolId(nextSid);
+                    if (registerStudent && nextSid > 0 && Number(registerStudent.school_id) !== nextSid) {
+                      setRegisterStudent(null);
+                    }
+                  }}
+                  includeAll
+                  allValue={0}
+                  allLabel="انتخاب مدرسه..."
+                />
+              </div>
+
+              {registerMode === 'tuition' ? (
+                <>
+                  {/* Student picker */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold text-gray-700">انتخاب دانش‌آموز</label>
+                    {registerStudent ? (
+                      <div className="rounded-2xl border border-emerald-300 bg-emerald-50/70 p-3 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-emerald-950 truncate">{registerStudent.name}</div>
+                          <div className="text-[11px] text-emerald-800 mt-0.5 tabular-nums">
+                            {schoolName(registerStudent.school_id)} · {registerStudent.grade || 'پایه نامشخص'} · مانده بدهی:{' '}
+                            {formatRial(getStudentBalance(registerStudent.id).debt)} ریال
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setRegisterStudent(null)}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-[11px] font-bold text-emerald-900 shrink-0"
+                        >
+                          تغییر
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="relative">
+                          <Search className="absolute right-3 top-2.5 w-4 h-4 text-gray-400" />
+                          <input
+                            value={registerStudentSearch}
+                            onChange={(e) => setRegisterStudentSearch(e.target.value)}
+                            placeholder="جست‌وجوی نام دانش‌آموز، کدملی یا موبایل..."
+                            className="w-full rounded-xl border border-gray-200 pr-9 pl-3 py-2 text-xs outline-none focus:border-purple-400"
+                          />
+                        </div>
+                        <div className="max-h-44 overflow-y-auto rounded-2xl border border-gray-200 divide-y divide-gray-100 bg-white">
+                          {registerStudents.length === 0 ? (
+                            <div className="p-4 text-center text-xs text-gray-500">
+                              دانش‌آموزی با این مشخصات پیدا نشد.
+                            </div>
+                          ) : (
+                            registerStudents.map((s) => {
+                              const debt = getStudentBalance(s.id).debt;
+                              return (
+                                <button
+                                  key={s.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setRegisterStudent(s);
+                                    if (!registerSchoolId) setRegisterSchoolId(Number(s.school_id));
+                                  }}
+                                  className="w-full text-right px-3 py-2 hover:bg-purple-50/70 flex items-center justify-between gap-2 transition-colors"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-bold text-gray-800 truncate">{s.name}</div>
+                                    <div className="text-[10px] text-gray-500">
+                                      {schoolName(s.school_id)} · {s.grade || 'پایه نامشخص'}
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`text-[10px] font-black tabular-nums shrink-0 ${
+                                      debt > 0 ? 'text-rose-700' : 'text-emerald-700'
+                                    }`}
+                                  >
+                                    {debt > 0 ? `بدهی: ${formatRial(debt)}` : 'تسویه'}
+                                  </span>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Payment method */}
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-gray-700">روش پرداخت</label>
+                    <select
+                      value={registerPaymentMethod}
+                      onChange={(e) => setRegisterPaymentMethod(e.target.value as any)}
+                      className="w-full rounded-xl border border-gray-200 p-2.5 text-xs bg-white font-semibold"
+                    >
+                      <option value="کارت خوان">کارت خوان (POS)</option>
+                      <option value="کارت به کارت">کارت به کارت</option>
+                      <option value="واریز بانکی">واریز / حواله بانکی</option>
+                    </select>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Expense Category */}
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-gray-700">دسته‌بندی هزینه</label>
+                    <select
+                      value={registerCategoryId}
+                      onChange={(e) => setRegisterCategoryId(e.target.value)}
+                      className="w-full rounded-xl border border-gray-200 p-2.5 text-xs bg-white font-semibold"
+                    >
+                      {categories
+                        .filter((c) => c.active !== false)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  {/* Expense Payment Source */}
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-gray-700">منبع پرداخت</label>
+                    <select
+                      value={registerPaymentSource}
+                      onChange={(e) => setRegisterPaymentSource(e.target.value as any)}
+                      className="w-full rounded-xl border border-gray-200 p-2.5 text-xs bg-white font-semibold"
+                    >
+                      <option value="bank">حساب بانکی مدرسه</option>
+                      <option value="petty_cash">
+                        کارت تن‌خواه مدیر{registerRow.card ? ` (…${String(registerRow.card).slice(-4)})` : ''}
+                      </option>
+                    </select>
+                  </div>
+                </>
+              )}
+
+              {/* Tracking code & description */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-gray-700">شماره پیگیری / مرجع</label>
+                  <input
+                    value={registerTracking}
+                    onChange={(e) => setRegisterTracking(e.target.value)}
+                    placeholder="شماره پیگیری بانکی"
+                    className="w-full rounded-xl border border-gray-200 px-3 py-2 text-xs outline-none focus:border-purple-400 tabular-nums"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-gray-700">توضیحات</label>
+                  <input
+                    value={registerComment}
+                    onChange={(e) => setRegisterComment(e.target.value)}
+                    placeholder="شرح تراکنش"
+                    className="w-full rounded-xl border border-gray-200 px-3 py-2 text-xs outline-none focus:border-purple-400"
+                  />
+                </div>
+              </div>
+
+              {registerError && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 p-2.5 text-xs font-bold text-rose-800 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{registerError}</span>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setRegisterRow(null)}
+                  className="px-4 py-2.5 rounded-xl border border-gray-200 bg-white text-xs font-bold text-gray-700"
+                >
+                  انصراف
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingRegister}
+                  className="flex-1 py-2.5 rounded-xl text-white text-xs font-black flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    {registerMode === 'tuition' ? 'ثبت شهریه و تطبیق خودکار با بانک' : 'ثبت هزینه و تطبیق خودکار با بانک'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

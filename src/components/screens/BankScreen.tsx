@@ -857,24 +857,16 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
           return;
         }
 
-        const createdTuition = addTuitionPayment({
+        addTuitionPayment({
           student_id: resolveSelectedStudent.id,
           amount: amt,
           date,
           description: comment,
           payment_method: resolveRow.direction === 'pos_sale' ? 'کارت خوان' : 'کارت به کارت',
           tracking_code: tracking,
+          pos_terminal_number: resolveRow.terminal_number || undefined,
+          bank_transaction_id: resolveRow.id,
           school_id: resolveSchoolId || resolveSelectedStudent.school_id,
-        });
-
-        updateBankTransaction(resolveRow.id, {
-          reconciled: true,
-          matched_transaction_id: createdTuition?.id,
-          assigned_student_id: resolveSelectedStudent.id,
-          assigned_student_name: resolveSelectedStudent.name,
-          assigned_purpose: `شهریه دانش‌آموز: ${resolveSelectedStudent.name}`,
-          school_id: resolveSchoolId || resolveSelectedStudent.school_id,
-          school_name: schools.find((s) => s.id === (resolveSchoolId || resolveSelectedStudent.school_id))?.name,
         });
 
         setBannerNotice({
@@ -885,7 +877,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         const catObj = categories.find((c) => c.id === resolveCategoryId);
         const card = normalizeCard(resolveRow.source_card_number || resolveRow.card_number);
 
-        const newExpense = addExpense({
+        addExpense({
           category_id: resolveCategoryId,
           amount: amt,
           date,
@@ -895,14 +887,6 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
           school_id: resolveSchoolId,
           petty_cash_card: card || undefined,
           bank_transaction_id: resolveRow.id,
-        });
-
-        updateBankTransaction(resolveRow.id, {
-          reconciled: true,
-          matched_transaction_id: newExpense.id,
-          assigned_purpose: catObj?.name || comment,
-          school_id: resolveSchoolId,
-          school_name: schools.find((s) => s.id === resolveSchoolId)?.name,
         });
 
         setBannerNotice({

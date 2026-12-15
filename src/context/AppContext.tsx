@@ -249,6 +249,7 @@ interface AppContextType {
     payment_method: string;
     tracking_code?: string;
     pos_terminal_number?: string;
+    bank_transaction_id?: number;
     school_id?: number;
     cheque_data?: {
       sayad_id?: string;
@@ -1148,8 +1149,34 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         await remapQueuedEdits('student', tmp, real);
         break;
       }
-      case 'tuition': await remapTx(tmp, Number(res.id), { ...image, ...review }); break;
-      case 'expense': await remapTx(tmp, 100000 + Number(res.id), { ...image, ...review }); break;
+      case 'tuition': {
+        const real = Number(res.id);
+        await remapTx(tmp, real, { ...image, ...review, ...(res?.matched ? { reconciled: true } : {}) });
+        const linkedBankId = Number(res?.bank_transaction_id || entry.payload?.bank_transaction_id || 0);
+        if (linkedBankId > 0 && res?.matched) {
+          touchLocal('bank_txs', linkedBankId);
+          setBankTransactions((p) =>
+            p.map((b) =>
+              Number(b.id) === linkedBankId ? { ...b, reconciled: true, matched_transaction_id: real } : b
+            )
+          );
+        }
+        break;
+      }
+      case 'expense': {
+        const real = 100000 + Number(res.id);
+        await remapTx(tmp, real, { ...image, ...review, ...(res?.matched ? { reconciled: true } : {}) });
+        const linkedBankId = Number(entry.payload?.bank_transaction_id || 0);
+        if (linkedBankId > 0 && res?.matched) {
+          touchLocal('bank_txs', linkedBankId);
+          setBankTransactions((p) =>
+            p.map((b) =>
+              Number(b.id) === linkedBankId ? { ...b, reconciled: true, matched_transaction_id: real } : b
+            )
+          );
+        }
+        break;
+      }
       case 'petty_income': await remapTx(tmp, 200000000 + Number(res.id), review); break;
       case 'bulk_debt': {
         const pairs: Array<{ student_id: any; tmp: number }> = ent.extra?.pairs || [];
@@ -2047,6 +2074,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     description: string;
     payment_method: string;
     tracking_code?: string;
+    pos_terminal_number?: string;
+    bank_transaction_id?: number;
     school_id?: number;
     cheque_data?: {
       sayad_id?: string;
@@ -2159,14 +2188,36 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       credit: data.amount,
       payment_method: data.payment_method,
       tracking_code: data.tracking_code,
+      pos_terminal_number: data.pos_terminal_number,
+      bank_transaction_id: data.bank_transaction_id,
       description: data.description || `پرداخت شهریه (${data.payment_method})`,
-      reconciled: data.payment_method === 'پول نقد',
+      reconciled: data.payment_method === 'پول نقد' || Boolean(data.bank_transaction_id),
       review_status: initReviewStatus,
       registered_by: currentUser?.id,
       attachment_url: data.attachment_url,
     };
 
     commitTuitionTx(newTx);
+    if (data.bank_transaction_id) {
+      const bankId = Number(data.bank_transaction_id);
+      touchLocal('bank_txs', bankId);
+      setBankTransactions((prev) =>
+        prev.map((item) =>
+          Number(item.id) === bankId
+            ? {
+                ...item,
+                reconciled: true,
+                matched_transaction_id: newTxId,
+                assigned_student_id: data.student_id,
+                assigned_student_name: student?.name,
+                assigned_purpose: student?.name ? `شهریه دانش‌آموز: ${student.name}` : newTx.description,
+                school_id: schoolId,
+                school_name: schoolObj?.name || item.school_name,
+              }
+            : item
+        )
+      );
+    }
     playTransactionSound();
     logActivity(
       'ثبت دریافت شهریه',
@@ -2430,6 +2481,24 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     };
 
     setTransactions((prev) => [newTx, ...prev]);
+    if (data.bank_transaction_id) {
+      const bankId = Number(data.bank_transaction_id);
+      touchLocal('bank_txs', bankId);
+      setBankTransactions((prev) =>
+        prev.map((item) =>
+          Number(item.id) === bankId
+            ? {
+                ...item,
+                reconciled: true,
+                matched_transaction_id: newId,
+                assigned_purpose: cat?.name || data.comment,
+                school_id: schoolId,
+                school_name: schoolObj?.name || item.school_name,
+              }
+            : item
+        )
+      );
+    }
     playTransactionSound();
     logActivity(
       'ثبت هزینه',

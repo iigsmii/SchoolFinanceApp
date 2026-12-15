@@ -63,25 +63,63 @@ const pettyRow = {
 assert.equal(todoHelpers.rowMatchesManagerOption(pettyRow, hashemianOpt.key, options, todoHelpers.DEFAULT_KNOWN_PETTY_CARDS), true);
 assert.deepEqual(todoHelpers.resolveRowManagerNames(pettyRow, options, todoHelpers.DEFAULT_KNOWN_PETTY_CARDS), ['علی هاشمیان']);
 
-// 4) synthesizeLocalTodoRows builds fallback pending rows offline (excluding bank fees & excluded account 009)
-const fallback = todoHelpers.synthesizeLocalTodoRows({
-  bankTransactions: [
-    { id: 1, date: '2026-10-10', amount: 3000000, bank_account: '002', direction: 'withdrawal', source_card_number: '6037691263357089', tracking_code: '11', reconciled: false },
-    { id: 2, date: '2026-10-10', amount: 15000, bank_account: '002', direction: 'withdrawal', description: 'کارمزد انتقال وجه', tracking_code: '12', reconciled: false },
-    { id: 3, date: '2026-10-10', amount: 4000000, bank_account: '009', account_suffix: '009', direction: 'deposit', tracking_code: '13', reconciled: false },
+// 4b) mergeTodoWithBank must suppress stale auto-annotation student assignments on unmatched rows,
+// while preserving genuine non-stale notes.
+const mergedStale = todoHelpers.mergeTodoWithBank(
+  {
+    id: 102,
+    date: '2026-10-12',
+    amount: 4500000,
+    assigned_student_id: 99,
+    assigned_student_name: 'دانش‌آموز آزمایشی',
+    assigned_purpose: 'شهریه دانش‌آموز: دانش‌آموز آزمایشی',
+  },
+  { id: 102, date: '2026-10-12', amount: 4500000, reconciled: false }
+);
+assert.equal(mergedStale.assigned_student_id, undefined, 'Stale auto-annotation student_id must be suppressed when unmatched');
+assert.equal(mergedStale.assigned_student_name, undefined);
+assert.equal(mergedStale.assigned_purpose, undefined);
+
+const mergedManualNote = todoHelpers.mergeTodoWithBank(
+  {
+    id: 103,
+    date: '2026-10-12',
+    amount: 4500000,
+    assigned_student_id: 77,
+    assigned_student_name: 'مریم رضایی',
+    assigned_purpose: 'یادداشت دستی مدیر',
+  },
+  { id: 103, date: '2026-10-12', amount: 4500000, reconciled: false }
+);
+assert.equal(mergedManualNote.assigned_student_id, 77);
+assert.equal(mergedManualNote.assigned_purpose, 'یادداشت دستی مدیر');
+
+// 4c) filterActionableTodoRows must hide reconciled rows, ledger-linked rows, duplicate-import twins, and Shaparak aggregates
+const filteredTodos = todoHelpers.filterActionableTodoRows({
+  rows: [
+    { id: 10, date: '2026-10-12', amount: 5000000, bank_account: '002', tracking_code: 'TRK-RECONCILED' },
+    { id: 11, date: '2026-10-12', amount: 5000000, bank_account: '002', tracking_code: 'TRK-RECONCILED' }, // duplicate twin of #10
+    { id: 12, date: '2026-10-13', amount: 3000000, bank_account: '002', tracking_code: 'TRK-LEDGER' }, // linked via Transactions.bank_transaction_id
+    { id: 13, date: '2026-10-14', amount: 9000000, bank_account: '002', tracking_code: 'TRK-SHAPARAK' }, // settled shaparak aggregate
+    { id: 14, date: '2026-10-15', amount: 2100000, bank_account: '002', tracking_code: 'TRK-OPEN' }, // truly open
   ],
-  bankAccounts: [],
-  schools: [{ id: 1, name: 'نور ۱', code: 'NOOR1', active: true }],
-  users: sampleUsers,
-  pettyCards: todoHelpers.DEFAULT_KNOWN_PETTY_CARDS,
-  posTerminals: [],
-  posAccounts: [],
-  currentUser: sampleUsers[0],
-  allowedSchoolIds: [1],
+  bankTransactions: [
+    { id: 10, date: '2026-10-12', school_id: 1, amount: 5000000, description: 'واریز', tracking_code: 'TRK-RECONCILED', bank_account: '002', reconciled: true, matched_transaction_id: 9001 },
+    { id: 11, date: '2026-10-12', school_id: 1, amount: 5000000, description: 'واریز', tracking_code: 'TRK-RECONCILED', bank_account: '002', reconciled: false },
+    { id: 12, date: '2026-10-13', school_id: 1, amount: 3000000, description: 'واریز', tracking_code: 'TRK-LEDGER', bank_account: '002', reconciled: false },
+    { id: 13, date: '2026-10-14', school_id: 1, amount: 9000000, description: 'پایا شاپرک', tracking_code: 'TRK-SHAPARAK', bank_account: '002', reconciled: false },
+    { id: 14, date: '2026-10-15', school_id: 1, amount: 2100000, description: 'واریز', tracking_code: 'TRK-OPEN', bank_account: '002', reconciled: false },
+  ],
+  transactions: [
+    { id: 9002, date: '2026-10-13', school_id: 1, kind: 'شهریه', amount: 3000000, description: 'شهریه', tracking_code: 'TRK-LEDGER', reconciled: false, approved: true, bank_transaction_id: 12 },
+  ],
+  settledBankIds: new Set([13]),
 });
-assert.equal(fallback.length, 1);
-assert.equal(fallback[0].kind, 'petty');
-assert.equal(fallback[0].card_owner_name, 'سید محمدرضا گلزاری');
+assert.deepEqual(
+  filteredTodos.map((r) => r.id),
+  [14],
+  'filterActionableTodoRows must exclude reconciled, twin, ledger-linked, and Shaparak-settled rows'
+);
 
 // 5) Biometric preference default=true, toggling off disables login fail-closed
 const storeMap = new Map();
@@ -99,35 +137,64 @@ assert.equal(biometric.isBiometricEnabled(storage), false);
   assert.match(denied.error, /غیرفعال/);
 })();
 
-// 6) Verify GAS bankActionableRows_ resolves senior card owner (Golzari) & populates card_owner_name
+// 6) Verify GAS bankActionableRows_, weak-tracking annotation scoping, tuitionAdd_ with bank_transaction_id, and bankUnmatch_
 const gsSource = fs.readFileSync(path.join(__dirname, '..', 'SchoolFinanceApp_GoogleAppsScript_FINAL.gs'), 'utf8');
 class Sheet {
   constructor(name, headers) { this.name = name; this.cells = [headers.slice()]; }
-  getLastRow() { return this.cells.length; }
+  getLastRow() {
+    let n = this.cells.length;
+    while (n > 0 && this.cells[n - 1].every((v) => v === '' || v === undefined)) n--;
+    return n;
+  }
   getLastColumn() { return Math.max(1, ...this.cells.map((r) => r.length)); }
-  appendRow(row) { this.cells.push(row.slice()); return this; }
+  getMaxRows() { return 10000; }
+  appendRow(row) { this.cells[this.getLastRow()] = row.slice(); return this; }
+  setFrozenRows() {}
   getRange(r, c, n = 1, m = 1) {
     const sh = this;
     return {
-      getValues: () => Array.from({ length: n }, (_, i) => Array.from({ length: m }, (_, j) => sh.cells[r - 1 + i]?.[c - 1 + j] ?? '')),
+      getValues: () => Array.from({ length: n }, (_, i) => Array.from({ length: m }, (__, j) => sh.cells[r - 1 + i]?.[c - 1 + j] ?? '')),
       getDisplayValues() { return this.getValues().map((row) => row.map(String)); },
       getValue: () => sh.cells[r - 1]?.[c - 1] ?? '',
+      setValues(values) {
+        for (let i = 0; i < n; i++) {
+          for (let j = 0; j < m; j++) {
+            sh.cells[r - 1 + i] ??= [];
+            sh.cells[r - 1 + i][c - 1 + j] = values[i][j];
+          }
+        }
+        return this;
+      },
+      setValue(v) {
+        sh.cells[r - 1] ??= [];
+        sh.cells[r - 1][c - 1] = v;
+        return this;
+      },
+      setNumberFormat() { return this; },
+      clearContent() { return this.setValues(Array.from({ length: n }, () => Array(m).fill(''))); },
     };
   }
 }
 const sheets = {};
+const gsCache = new Map();
+const gsProps = new Map();
+let gsUuid = 0;
+let gsLocked = false;
 const gsCtx = vm.createContext({
   console, Date, JSON, Math,
   SpreadsheetApp: { openById: () => ({ getSheetByName: (n) => sheets[n], insertSheet: (n) => (sheets[n] = new Sheet(n, [])) }), flush() {} },
-  LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-  CacheService: { getScriptCache: () => ({ get: () => null, put() {}, remove() {} }) },
-  PropertiesService: { getScriptProperties: () => ({ getProperty: () => null, setProperty() {} }) },
+  LockService: { getScriptLock: () => ({ waitLock() { gsLocked = true; }, releaseLock() { gsLocked = false; } }) },
+  CacheService: { getScriptCache: () => ({ get: (k) => gsCache.get(k) || null, put: (k, v) => gsCache.set(k, v), remove: (k) => gsCache.delete(k) }) },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => gsProps.get(k) || null, setProperty: (k, v) => gsProps.set(k, v), deleteProperty: (k) => gsProps.delete(k) }) },
   Utilities: {
-    getUuid: () => '00000000-0000-4000-8000-000000000001',
+    getUuid: () => `00000000-0000-4000-8000-${String(++gsUuid).padStart(12, '0')}`,
     DigestAlgorithm: { SHA_256: 'sha256' },
     Charset: { UTF_8: 'utf8' },
     computeDigest: (_, s) => Array.from(crypto.createHash('sha256').update(String(s)).digest()),
     formatDate: () => '2026-10-15',
+    base64Decode: (s) => Array.from(Buffer.from(s, 'base64')),
+    base64Encode: (s) => Buffer.from(s).toString('base64'),
+    newBlob: () => ({}),
   },
   Session: { getScriptTimeZone: () => 'Asia/Tehran' },
   ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (s) => ({ setMimeType: () => s }) },
@@ -135,14 +202,81 @@ const gsCtx = vm.createContext({
 });
 vm.runInContext(gsSource, gsCtx);
 const hdrs = vm.runInContext('HEADERS', gsCtx);
+const rowOf = (name, obj) => hdrs[name].map((h) => (obj[h] === undefined ? '' : obj[h]));
 for (const [k, v] of Object.entries(hdrs)) sheets[k] = new Sheet(k, v);
-sheets.Managers.appendRow([10, 'سید محمدرضا گلزاری', 'golzari_sr', 'hash', '', 'senior', true, '']);
+sheets.Schools.appendRow([1, 'مدرسه نور', 'NOOR1', true, '']);
+sheets.Managers.appendRow([10, 'سید محمدرضا گلزاری', 'golzari_sr', vm.runInContext("sha256_('golzari-pass-123')", gsCtx), '', 'senior', true, '']);
+sheets.Managers.appendRow([11, 'مدیر نور', 'noor_mgr', vm.runInContext("sha256_('noor-pass-1234')", gsCtx), '1', 'manager', true, '']);
+sheets.Students.appendRow([42, 'زهرا کریمی', 'دوم', '09121112233', '1234567890', '1', '67', '3', '1234567890', true, '']);
 sheets.Bank.appendRow([501, '2026-10-15', '', '2500000', 'برداشت کارت تن‌خواه', 'T1', '001', '', '', false, '']);
 sheets.BankDetails.appendRow([501, '6037691263357089', '', '', 'withdrawal', '', '', '', '', '001', '', '']);
-const gasRows = vm.runInContext('bankActionableRows_()', gsCtx);
-assert.equal(gasRows.length, 1);
-assert.equal(gasRows[0].kind, 'petty');
-assert.deepEqual(Array.from(gasRows[0].manager_ids), ['10'], 'GAS must resolve senior petty-cash card owner to user id');
-assert.equal(gasRows[0].card_owner_name, 'سید محمدرضا گلزاری');
 
-console.log('PASS bankTodoHelpers, GAS senior card-owner resolution, and biometricAuth verification');
+// Deposit #502 (for school 1) with an orphan auto-annotation on same-amount weak tracking 'بانکی'
+sheets.Bank.appendRow([502, '2026-10-15', '1', '5000000', 'واریز شهریه', 'بانکی', '001', '', '', false, '']);
+sheets.BankDetails.appendRow([502, '', '', '', 'deposit', '', '', '', '', '001', '', '']);
+// Another unrelated row #503 on another date with weak tracking 'بانکی' & same amount 5000000
+sheets.Bank.appendRow([503, '2026-10-18', '1', '5000000', 'واریز شهریه جدید', 'بانکی', '001', '', '', false, '']);
+sheets.BankDetails.appendRow([503, '', '', '', 'deposit', '', '', '', '', '001', '', '']);
+sheets.BankAnnotations.appendRow(rowOf('BankAnnotations', {
+  date: '2026-10-15',
+  amount: 5000000,
+  tracking_code: 'بانکی',
+  bank_account: '001',
+  school_id: '1',
+  student_id: 42,
+  student_name: 'زهرا کریمی',
+  purpose: 'شهریه دانش‌آموز: زهرا کریمی',
+}));
+
+const gasRows = vm.runInContext('bankActionableRows_()', gsCtx);
+const r501 = gasRows.find((r) => Number(r.id) === 501);
+const r502 = gasRows.find((r) => Number(r.id) === 502);
+const r503 = gasRows.find((r) => Number(r.id) === 503);
+assert.ok(r501 && r502 && r503);
+assert.equal(r501.kind, 'petty');
+assert.deepEqual(Array.from(r501.manager_ids), ['10'], 'GAS must resolve senior petty-cash card owner to user id');
+assert.equal(r501.card_owner_name, 'سید محمدرضا گلزاری');
+assert.equal(r502.assigned_student_id, undefined, 'Orphan auto-annotation must NOT show student on unmatched row #502');
+assert.equal(r503.assigned_student_id, undefined, 'Weak tracking "بانکی" must NOT leak annotation across dates onto #503');
+assert.equal(r502.tracking_code, 'بانکی', 'bankActionableRows_ must include tracking_code');
+
+// School manager (non-senior) directly registers tuition linked to Bank #502 via tuition_add
+const mgrToken = vm.runInContext("login_({username:'noor_mgr',password:'noor-pass-1234'})", gsCtx).token;
+const postGs = (b) => JSON.parse(vm.runInContext('doPost(input)', Object.assign(gsCtx, { input: { postData: { contents: JSON.stringify(b) } } })));
+const tuitionLinked = postGs({
+  action: 'tuition_add',
+  token: mgrToken,
+  student_id: 42,
+  school_id: 1,
+  type: 'payment',
+  amount: 5000000,
+  date: '2026-10-15',
+  description: 'پرداخت شهریه مستقیم از لیست انتظار',
+  tracking_code: 'بانکی',
+  payment_method: 'کارت به کارت',
+  bank_transaction_id: 502,
+});
+assert.equal(tuitionLinked.success, true);
+assert.equal(tuitionLinked.matched, true, 'tuitionAdd_ with bank_transaction_id must immediately reconcile Bank row');
+
+// Duplicate twin bank row #504 (same account, date, amount, strong ref/pos code? No, test strong tracking twin separately!)
+sheets.Bank.appendRow([505, '2026-10-20', '1', '3200000', 'انتقال پایا', 'TRK-STRONG-99', '001', '', 999, true, true]);
+sheets.BankDetails.appendRow([505, '', '', '', 'deposit', '', '', '', '', '001', '', '']);
+sheets.Bank.appendRow([506, '2026-10-20', '1', '3200000', 'انتقال پایا', 'TRK-STRONG-99', '001', '', '', false, false]);
+sheets.BankDetails.appendRow([506, '', '', '', 'deposit', '', '', '', '', '001', '', '']);
+
+const todoAfter = postGs({ action: 'bank_todo', token: mgrToken });
+assert.equal(todoAfter.success, true);
+assert.equal(todoAfter.data.some((r) => Number(r.id) === 502), false, 'Reconciled #502 must disappear from bank_todo immediately');
+assert.equal(todoAfter.data.some((r) => Number(r.id) === 506), false, 'Duplicate-import twin #506 of matched #505 must be excluded from bank_todo');
+
+// bankUnmatch_ clears matched flag AND clears stale BankAnnotations student fields
+const seniorToken = vm.runInContext("login_({username:'golzari_sr',password:'golzari-pass-123'})", gsCtx).token;
+assert.ok(seniorToken, 'seniorToken must exist');
+const unmatch502 = postGs({ action: 'bank_unmatch', token: seniorToken, id: 502 });
+assert.equal(unmatch502.success, true, unmatch502.error || unmatch502.message || 'bank_unmatch must succeed');
+const annAfterUnmatch = vm.runInContext("rows_('BankAnnotations').find(x=>String(x.obj.student_id)==='42')", gsCtx);
+assert.equal(annAfterUnmatch, undefined, 'bankUnmatch_ must clear stale BankAnnotations student assignment');
+
+console.log('PASS bankTodoHelpers, GAS bank_todo/tuitionAdd_/bankUnmatch_, and biometricAuth verification');
+

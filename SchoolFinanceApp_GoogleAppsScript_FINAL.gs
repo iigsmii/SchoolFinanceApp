@@ -1456,15 +1456,54 @@ function tuitionAdd_(b) {
   }
 
   if(type==='payment' && !isDiscount && !String(b.tracking_code||'').trim() && paymentMethod!=='پول نقد') throw new Error('شماره پیگیری برای این روش پرداخت الزامی است.');
+  const bankId=String(type==='payment'&&!isDiscount&&b.bank_transaction_id!==undefined?b.bank_transaction_id:'').trim();
+  let bankHit=null;
+  if(bankId){
+    bankHit=findRow_('Bank',bankId);
+    if(!bankHit) throw new Error('ردیف بانکی انتخاب‌شده یافت نشد؛ ابتدا اطلاعات را همگام‌سازی کنید.');
+    const bankObj=bankHit.obj;
+    if(bankAmount_(bankObj.amount)!==bankAmount_(amount)) throw new Error('مبلغ شهریه با مبلغ ردیف صورتحساب بانک برابر نیست.');
+    if(String(bankObj.school_id||'').trim()!==''&&String(bankObj.school_id||'').trim()!=='0'&&String(bankObj.school_id)!==String(schoolId)){
+      if(!senior) throw new Error('مدرسه ردیف بانکی با مدرسه دانش‌آموز یکسان نیست.');
+    }
+    const bankDetail=rows_('BankDetails').find(x=>String(x.obj.bank_id)===bankId);
+    const direction=String(bankDetail&&bankDetail.obj.direction||'unknown');
+    if(direction==='withdrawal') throw new Error('ردیف برداشت بانکی را نمی‌توان به‌عنوان پرداخت شهریه ثبت کرد.');
+    const priorLedger=rows_('Transactions').find(x=>(String(x.obj.kind)==='payment'||String(x.obj.kind)==='debt')&&String(x.obj.bank_transaction_id||'')===bankId);
+    if(priorLedger){
+      const priorSource=String(priorLedger.obj.source_id||'');
+      const priorTuition=findRow_('Tuition',priorSource);
+      if(bankAmount_(priorLedger.obj.amount)!==bankAmount_(amount)||String(priorLedger.obj.school_id)!==String(schoolId))
+        throw new Error('برای این ردیف بانکی قبلاً شهریه‌ای با مبلغ یا مدرسه متفاوت ثبت شده است.');
+      if(String(bankObj.matched_transaction_id||'')!==''&&String(bankObj.matched_transaction_id)!==String(priorLedger.obj.id))
+        throw new Error('این ردیف بانکی قبلاً به سند دیگری متصل شده است.');
+      if(String(bankObj.matched_transaction_id||'')!==String(priorLedger.obj.id)||!truthy_(bankObj.matched)){
+        const keepBankSchool=(!String(bankObj.school_id||'').trim()||String(bankObj.school_id||'').trim()==='0')?schoolId:bankObj.school_id;
+        updateRow_('Bank',bankHit.row,[bankObj.id,bankObj.date,keepBankSchool,bankObj.amount,bankObj.description,bankObj.tracking_code,bankObj.bank_account,bankObj.created_at,priorLedger.obj.id,true,bankObj.approved]);
+      }
+      if(!truthy_(priorLedger.obj.reconciled)) patchRow_('Transactions',priorLedger.row,{reconciled:true,bank_transaction_id:bankId});
+      if(priorTuition&&!truthy_(priorTuition.obj.reconciled)) patchRow_('Tuition',priorTuition.row,{reconciled:true});
+      return {success:true,id:priorSource||Number(priorTuition&&priorTuition.obj.id)||0,transaction_id:priorLedger.obj.id,image_url:priorTuition&&priorTuition.obj.image_url||'',payment_method:paymentMethod,review_status:priorLedger.obj.review_status||'approved',duplicate:true,matched:true,bank_transaction_id:bankId};
+    }
+    if(String(bankObj.matched_transaction_id||'')!==''||truthy_(bankObj.matched))
+      throw new Error('این ردیف بانکی قبلاً تطبیق یافته است و به پرداخت جدید متصل نمی‌شود.');
+  }
   const id=nextId_('Tuition');
+  const ledgerId=nextId_('Transactions');
   const image=saveAttachmentIfAny_(b,'tuition',id,u.id);
   // Receipts registered by a senior user are approved immediately (the app shows them as approved).
   const approvedNow=type==='payment' && senior;
   const reviewStatus=(type==='debt'||approvedNow)?'approved':'pending';
+  const linked=!!bankHit;
   const tail=[reviewStatus,'',isDiscount?'تخفیف_شهریه':'',String(b.discount_reason||''),String(b.debt_item_type||''),b.installment_index===undefined?'':b.installment_index,b.total_installments===undefined?'':b.total_installments,String(b.pos_terminal_number||'')];
-  appendFinancialPair_('Tuition',[id,recordDate,String(b.student_id),String(schoolId),type,amount,String(b.description||''),String(b.tracking_code||''),image.url||'',u.id,now_(),false,approvedNow,paymentMethod].concat(tail),
-    [nextId_('Transactions'),recordDate,String(schoolId),type,amount,String(b.description||''),String(b.tracking_code||''),image.url||'',u.id,now_(),false,approvedNow,id,paymentMethod,reviewStatus,'','','','']);
-  return {success:true,id:id,image_url:image.url||'',payment_method:paymentMethod,review_status:reviewStatus};
+  appendFinancialPair_('Tuition',[id,recordDate,String(b.student_id),String(schoolId),type,amount,String(b.description||''),String(b.tracking_code||''),image.url||'',u.id,now_(),linked,approvedNow,paymentMethod].concat(tail),
+    [ledgerId,recordDate,String(schoolId),type,amount,String(b.description||''),String(b.tracking_code||''),image.url||'',u.id,now_(),linked,approvedNow,id,paymentMethod,reviewStatus,'','','',bankId]);
+  if(bankHit){
+    const z=bankHit.obj;
+    const keepBankSchool=(!String(z.school_id||'').trim()||String(z.school_id||'').trim()==='0')?schoolId:z.school_id;
+    updateRow_('Bank',bankHit.row,[z.id,z.date,keepBankSchool,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,ledgerId,true,z.approved]);
+  }
+  return {success:true,id:id,transaction_id:ledgerId,image_url:image.url||'',payment_method:paymentMethod,review_status:reviewStatus,matched:linked,bank_transaction_id:bankId||undefined};
 }
 
 function tuitionBulkDebt_(b) {
@@ -1554,7 +1593,7 @@ function expenses_(b) {
 function expenseAdd_(b) {
   const u=auth_(b);
   ensureCoreData_();
-  const schoolId=(u.role==='senior' || u.role==='admin') ? String(b.school_id||'') : String(u.school_id||'');
+  const schoolId=(u.role==='senior' || u.role==='admin') ? String(b.school_id||'') : String(userCanAccessSchool_(u,b.school_id)?b.school_id:(userSchoolIds_(u).length===1?userSchoolIds_(u)[0]:''));
   let category=String(b.category||'').trim();
   if(!category && b.category_id){
     const cat=findRow_('ExpenseCategories',b.category_id);
@@ -1571,13 +1610,13 @@ function expenseAdd_(b) {
   let bankHit=null;
   if(bankId){
     bankHit=findRow_('Bank',bankId);
-    if(!bankHit) throw new Error('ردیف بانکی مربوط به این کارمزد پیدا نشد؛ ابتدا صورتحساب را همگام‌سازی کنید.');
+    if(!bankHit) throw new Error('ردیف بانکی مربوط به این هزینه پیدا نشد؛ ابتدا صورتحساب را همگام‌سازی کنید.');
     const bankObj=bankHit.obj;
-    if(bankAmount_(bankObj.amount)!==bankAmount_(amount)) throw new Error('مبلغ هزینه کارمزد با ردیف صورتحساب بانک برابر نیست.');
-    if(String(bankObj.school_id||'').trim()!==''&&String(bankObj.school_id||'').trim()!=='0'&&String(bankObj.school_id)!==String(schoolId)) throw new Error('مدرسه ردیف بانکی با مدرسه هزینه یکسان نیست.');
+    if(bankAmount_(bankObj.amount)!==bankAmount_(amount)) throw new Error('مبلغ هزینه با ردیف صورتحساب بانک برابر نیست.');
+    if(String(bankObj.school_id||'').trim()!==''&&String(bankObj.school_id||'').trim()!=='0'&&String(bankObj.school_id)!==String(schoolId)&&!isSenior_(u)) throw new Error('مدرسه ردیف بانکی با مدرسه هزینه یکسان نیست.');
     const bankDetail=rows_('BankDetails').find(x=>String(x.obj.bank_id)===bankId);
     const direction=String(bankDetail&&bankDetail.obj.direction||'unknown');
-    if(direction==='deposit'||direction==='pos_sale') throw new Error('ردیف واریزی یا فروش پایانه را نمی‌توان به هزینه کارمزد متصل کرد.');
+    if(direction==='deposit'||direction==='pos_sale') throw new Error('ردیف واریزی یا فروش پایانه را نمی‌توان به هزینه متصل کرد.');
 
     // If this bank row already has an expense, repair its link and return it instead of creating another one.
     const priorLedger=rows_('Transactions').find(x=>String(x.obj.kind)==='expense'&&String(x.obj.bank_transaction_id||'')===bankId);
@@ -1844,18 +1883,33 @@ function transactionDelete_(b) {
 
 /* ---------- BANK ---------- */
 
+function bankStrongTracking_(v){
+  const t=String(v||'').trim();
+  if(!t||t==='بانکی'||t==='نامشخص'||t==='ندارد'||/^[-—.\s]+$/.test(t)||/^0+$/.test(t)) return '';
+  return t;
+}
 function bankAnnotationKey_(x){
-  const tracking=String(x.tracking_code||'').trim();
+  const tracking=bankStrongTracking_(x.tracking_code);
   const base=[String(x.school_id||''),String(Number(x.amount)||0)];
   // Prefer the bank's reference number because some Excel exports encode dates as serials.
   if(tracking) return base.concat([tracking]).join('|');
-  return base.concat([String(x.date||'').trim(),String(x.bank_account||'').replace(/\D/g,'')]).join('|');
+  return base.concat([String(x.date||'').trim().slice(0,10),String(x.bank_account||'').replace(/\D/g,'')]).join('|');
 }
 function bankAnnotationAltKey_(x){
-  const tracking=String(x.tracking_code||'').trim();
+  const tracking=bankStrongTracking_(x.tracking_code);
   const base=['',String(Number(x.amount)||0)];
   if(tracking) return base.concat([tracking]).join('|');
-  return base.concat([String(x.date||'').trim(),String(x.bank_account||'').replace(/\D/g,'')]).join('|');
+  return base.concat([String(x.date||'').trim().slice(0,10),String(x.bank_account||'').replace(/\D/g,'')]).join('|');
+}
+function bankLookupAnnotation_(o,byKey,byAltKey){
+  const exact=byKey[bankAnnotationKey_(o)];
+  if(exact) return exact;
+  const alt=byAltKey[bankAnnotationAltKey_(o)];
+  if(!alt) return null;
+  const os=String(o.school_id||'').trim(), as=String(alt.school_id||'').trim();
+  if(os && os!=='0' && as && as!=='0' && os!==as) return null;
+  if(!bankStrongTracking_(o.tracking_code) && String(o.date||'').slice(0,10)!==String(alt.date||'').slice(0,10)) return null;
+  return alt;
 }
 function bank_(b) {
   const u=auth_(b);
@@ -1883,7 +1937,7 @@ function bank_(b) {
     for(let i=0;i<bankRows.length;i++){
       const o=bankRows[i].obj;
       if(o.matched_transaction_id){
-        const ann=byKey[bankAnnotationKey_(o)]||byAltKey[bankAnnotationAltKey_(o)];
+        const ann=bankLookupAnnotation_(o,byKey,byAltKey);
         if(!(ann && ann.purpose)){needMatchEnrich=true;break;}
       }
     }
@@ -1902,7 +1956,7 @@ function bank_(b) {
       const effectiveSchoolId=(o.school_id && String(o.school_id)!=='0')?o.school_id:(tx&&tx.school_id?tx.school_id:o.school_id);
       if(!isSenior && !userCanAccessSchool_(u,effectiveSchoolId)) continue;
       const d=detailById[String(o.id)];
-      const a=byKey[bankAnnotationKey_(o)]||byAltKey[bankAnnotationAltKey_(o)];
+      const a=bankLookupAnnotation_(o,byKey,byAltKey);
       const row=Object.assign({},o,{
         school_id:effectiveSchoolId,
         reconciled:truthy_(o.matched),
@@ -1923,9 +1977,13 @@ function bank_(b) {
         row.settlement_date=d.settlement_date||'';
       }
       if(a){
-        if(a.student_id) row.assigned_student_id=Number(a.student_id);
-        if(a.student_name) row.assigned_student_name=a.student_name;
-        if(a.purpose && String(a.purpose).trim()!=='تطبیق خودکار') row.assigned_purpose=a.purpose;
+        const ap=String(a.purpose||'').trim();
+        const staleUnmatched=!row.reconciled&&!mid&&(ap==='تطبیق خودکار'||ap.indexOf('شهریه دانش‌آموز:')===0);
+        if(!staleUnmatched){
+          if(a.student_id) row.assigned_student_id=Number(a.student_id);
+          if(a.student_name) row.assigned_student_name=a.student_name;
+          if(ap && ap!=='تطبیق خودکار') row.assigned_purpose=a.purpose;
+        }
         row.annotation_updated_at=a.updated_at;
         if(a.direction && String(a.direction)!=='unknown') row.direction=a.direction;
         if(a.balance!==''&&a.balance!==undefined) row.balance=Number(a.balance);
@@ -2363,7 +2421,16 @@ function bankUnmatch_(b) {
       patchRow_('Expenses',ex.row,{reconciled:false,bank_transaction_id:''});
     }
   });
-  if(bankHit) patchRow_('Bank',bankHit.row,{matched_transaction_id:'',matched:false});
+  if(bankHit){
+    patchRow_('Bank',bankHit.row,{matched_transaction_id:'',matched:false});
+    const z=bankHit.obj,k1=bankAnnotationKey_(z),k2=bankAnnotationAltKey_(z);
+    rows_('BankAnnotations').forEach(ax=>{
+      const ao=ax.obj;
+      if(bankAnnotationKey_(ao)===k1||bankAnnotationAltKey_(ao)===k2){
+        patchRow_('BankAnnotations',ax.row,{student_id:'',student_name:'',purpose:''});
+      }
+    });
+  }
   return {success:true,unmatched:true,cleared_transactions:cleared,bank_id:bankId,bank_row_missing:!bankHit};
 }
 
@@ -3374,27 +3441,60 @@ function bankActionableRows_(onlyIds){
   const termMap=bankTerminalMap_(rules);
   const posAcc={};(Array.isArray(rules.posAccounts)?rules.posAccounts:[]).forEach(x=>{if(x&&Number(x.schoolId)>0&&Number(x.bankAccountId)>0)posAcc[String(x.schoolId)]=String(x.bankAccountId);});
   const detail={};rows_('BankDetails').forEach(x=>detail[String(x.obj.bank_id)]=x.obj);
-  const annotations={};rows_('BankAnnotations').forEach(x=>{annotations[bankAnnotationKey_(x.obj)]=x.obj;annotations[bankAnnotationAltKey_(x.obj)]=x.obj;});
+  const byKey={},byAltKey={};
+  rows_('BankAnnotations').forEach(x=>{
+    const a=x.obj;
+    byKey[bankAnnotationKey_(a)]=a;
+    byAltKey[bankAnnotationAltKey_(a)]=a;
+  });
+  const linkedBankIds={};
+  rows_('Transactions').forEach(x=>{
+    const t=x.obj;
+    if(String(t.review_status||'')==='rejected')return;
+    const bid=String(t.bank_transaction_id||'').trim();
+    if(bid) linkedBankIds[bid]=true;
+  });
+  rows_('Expenses').forEach(x=>{
+    const e=x.obj;
+    if(String(e.review_status||'')==='rejected')return;
+    const bid=String(e.bank_transaction_id||'').trim();
+    if(bid) linkedBankIds[bid]=true;
+  });
+  const allBankRows=rows_('Bank');
+  const matchedStrongIdentities={};
+  allBankRows.forEach(x=>{
+    const o=x.obj,bid=String(o.id);
+    if(truthy_(o.matched)||String(o.matched_transaction_id||'')!==''||linkedBankIds[bid]){
+      const ident=bankLineIdentity_(o,detail[bid]||{});
+      if(ident.strong) matchedStrongIdentities[ident.key]=bid;
+    }
+  });
   const studentNames={};rows_('Students').forEach(x=>{studentNames[String(x.obj.id)]=String(x.obj.name||'');});
   const out=[];
-  rows_('Bank').forEach(x=>{
-    const o=x.obj;
-    if(onlyIds&&!onlyIds[String(o.id)])return;
-    if(truthy_(o.matched)||String(o.matched_transaction_id||'')!=='')return;
-    const d=detail[String(o.id)]||{};
+  allBankRows.forEach(x=>{
+    const o=x.obj,bid=String(o.id);
+    if(onlyIds&&!onlyIds[bid])return;
+    if(truthy_(o.matched)||String(o.matched_transaction_id||'')!==''||linkedBankIds[bid])return;
+    const d=detail[bid]||{};
+    const ident=bankLineIdentity_(o,d);
+    if(ident.strong&&matchedStrongIdentities[ident.key]&&matchedStrongIdentities[ident.key]!==bid)return;
     const suffix=digits_(d.account_suffix||'');
     if(suffix&&excluded.indexOf(suffix)>=0)return;
     const direction=String(d.direction||'unknown');
     if(bankIsFeeRow_(o,d))return;
-    const annotation=annotations[bankAnnotationKey_(o)]||annotations[bankAnnotationAltKey_(o)]||{};
-    const assignedStudentId=Number(annotation.student_id||0);
+    const rawAnnotation=bankLookupAnnotation_(o,byKey,byAltKey)||{};
+    const rawPurpose=String(rawAnnotation.purpose||'').trim();
+    const isOrphanAutoAnnotation=rawPurpose==='تطبیق خودکار'||rawPurpose.indexOf('شهریه دانش‌آموز:')===0;
+    const assignedStudentId=isOrphanAutoAnnotation?0:Number(rawAnnotation.student_id||0);
+    const assignedStudentName=isOrphanAutoAnnotation?'':String(rawAnnotation.student_name||studentNames[String(assignedStudentId)]||'');
+    const assignedPurpose=isOrphanAutoAnnotation?'':rawPurpose;
     const rec={id:o.id,date:String(o.date||''),amount:bankAmount_(o.amount),description:String(o.description||''),direction:direction,
-      bank_account:String(o.bank_account||''),terminal:String(d.terminal_number||''),source_card:digits_(d.source_card_number||''),
+      bank_account:String(o.bank_account||''),tracking_code:String(o.tracking_code||''),terminal:String(d.terminal_number||''),source_card:digits_(d.source_card_number||''),
       reference_number:String(d.reference_number||''),pos_reference_code:String(d.pos_reference_code||''),transaction_time:String(d.transaction_time||''),
       balance:d.balance!==''&&d.balance!==undefined?Number(d.balance):undefined,settlement_date:String(d.settlement_date||''),account_suffix:String(d.account_suffix||''),
       destination_card:String(d.destination_card_number||''),assigned_student_id:assignedStudentId||undefined,
-      assigned_student_name:String(annotation.student_name||studentNames[String(assignedStudentId)]||''),
-      assigned_purpose:String(annotation.purpose||''),kind:'unassigned',manager_ids:[],card:'',card_owner_name:''};
+      assigned_student_name:assignedStudentName,
+      assigned_purpose:assignedPurpose,kind:'unassigned',manager_ids:[],card:'',card_owner_name:''};
     rec.school_id=String(o.school_id==null?'':o.school_id).trim();
     if(rec.school_id==='0')rec.school_id='';
     // A row with a POS terminal belongs only to the school that registered that terminal (stale tags are ignored).
@@ -3427,13 +3527,20 @@ function bankActionableRows_(onlyIds){
 }
 function bankTodo_(b){
   const u=auth_(b);
-  let rows=bankActionableRows_();
-  if(!isSenior_(u))rows=rows.filter(r=>r.manager_ids.indexOf(String(u.id))>=0);
-  const total=rows.length;
-  const offset=Math.max(0,Number(b&&b.offset)||0);
-  const requested=Number(b&&b.limit)||500;
-  const limit=Math.max(1,Math.min(500,requested));
-  return {success:true,data:rows.slice(offset,offset+limit),total:total,offset:offset,has_more:offset+limit<total};
+  const outerCache=syncRowsCacheEnabled_,outerCacheObj=syncRowsCache_;
+  if(!outerCache){syncRowsCache_=Object.create(null);syncRowsCacheEnabled_=true;}
+  try {
+    let rows=bankActionableRows_();
+    if(!isSenior_(u))rows=rows.filter(r=>r.manager_ids.indexOf(String(u.id))>=0);
+    const total=rows.length;
+    const offset=Math.max(0,Number(b&&b.offset)||0);
+    const requested=Number(b&&b.limit)||2000;
+    const limit=Math.max(1,Math.min(2500,requested));
+    return {success:true,data:rows.slice(offset,offset+limit),total:total,offset:offset,has_more:offset+limit<total};
+  } finally {
+    if(!outerCache){syncRowsCacheEnabled_=false;syncRowsCache_=Object.create(null);}
+    else{syncRowsCacheEnabled_=outerCache;syncRowsCache_=outerCacheObj;}
+  }
 }
 /** Sends ONE digest message per responsible manager (petty-card owner) or per school, only for rows that have not been
  *  announced before (the row ids are stored in the message marker). onlyIds limits it to freshly imported rows. */
