@@ -1,5 +1,4 @@
 import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
-import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
 import { Header } from '../Header';
@@ -29,6 +28,14 @@ import {
   Receipt,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+
+const bankAccountSchoolIds = (account: BankAccount): number[] => {
+  const raw: any = (account as any).school_ids;
+  const values = Array.isArray(raw) ? raw : String(raw || '').split(/[,،;؛\s]+/);
+  const ids = Array.from(new Set(values.map(Number).filter((id) => Number.isFinite(id) && id > 0)));
+  if (!ids.length && Number(account.school_id) > 0) ids.push(Number(account.school_id));
+  return ids;
+};
 
 const IRAN_BANKS = [
   'بانک ملی ایران',
@@ -96,8 +103,8 @@ export const BankAccountsScreen: React.FC = () => {
   const [formAccountNumber, setFormAccountNumber] = useState('');
   const [formCardNumber, setFormCardNumber] = useState('');
   const [formSheba, setFormSheba] = useState('');
-  const [formSchoolId, setFormSchoolId] = useState<number>(
-    isSenior ? schools[0]?.id || 1 : currentUser?.school_id || 1
+  const [formSchoolIds, setFormSchoolIds] = useState<number[]>(
+    [isSenior ? Number(schools[0]?.id || 1) : Number(currentUser?.school_id || 1)]
   );
   const [formPosTerminal, setFormPosTerminal] = useState('');
   const [formKolCode, setFormKolCode] = useState('10');
@@ -110,7 +117,7 @@ export const BankAccountsScreen: React.FC = () => {
   // Scoped bank accounts based on user role
   const scopedAccounts = useMemo(() => {
     if (isSenior) return bankAccounts;
-    return bankAccounts.filter((b) => b.school_id === currentUser?.school_id);
+    return bankAccounts.filter((b) => bankAccountSchoolIds(b).includes(Number(currentUser?.school_id || 0)));
   }, [bankAccounts, isSenior, currentUser]);
 
   const activeAccount = useMemo(() => {
@@ -331,7 +338,7 @@ export const BankAccountsScreen: React.FC = () => {
     setFormCardNumber('');
     setFormSheba('');
     const defaultSc = isSenior ? schools[0]?.id || 1 : currentUser?.school_id || 1;
-    setFormSchoolId(defaultSc);
+    setFormSchoolIds([Number(defaultSc)]);
     setFormPosTerminal('');
     setFormKolCode('10');
     setFormMoeenCode(String(defaultSc).padStart(2, '0'));
@@ -351,7 +358,7 @@ export const BankAccountsScreen: React.FC = () => {
     setFormAccountNumber(acc.account_number);
     setFormCardNumber(acc.card_number || '');
     setFormSheba(acc.sheba_number || '');
-    setFormSchoolId(acc.school_id);
+    setFormSchoolIds(bankAccountSchoolIds(acc));
     setFormPosTerminal(acc.pos_terminal_number || '');
     setFormKolCode(acc.kol_code || '10');
     setFormMoeenCode(acc.moeen_code || '01');
@@ -381,7 +388,14 @@ export const BankAccountsScreen: React.FC = () => {
     }
 
     const initAmt = Number(formInitialBalance.replace(/\D/g, '')) || 0;
-    const sc = schools.find((s) => s.id === formSchoolId);
+    const selectedSchoolIds = Array.from(new Set(formSchoolIds.map(Number).filter((id) => Number.isFinite(id) && id > 0)));
+    if (!selectedSchoolIds.length) {
+      setFormError('حداقل یک واحد آموزشی را انتخاب فرمایید.');
+      return;
+    }
+    const primarySchoolId = selectedSchoolIds[0];
+    const selectedSchoolNames = selectedSchoolIds.map((id) => schools.find((s) => Number(s.id) === id)?.name).filter(Boolean);
+    const schoolName = selectedSchoolNames.join('، ');
 
     if (editingAccount) {
       updateBankAccount(editingAccount.id, {
@@ -391,8 +405,9 @@ export const BankAccountsScreen: React.FC = () => {
         account_number: cleanAccountNo,
         card_number: formCardNumber.trim(), // Empty string explicitly clears the saved bank card number.
         sheba_number: formSheba.trim() || undefined,
-        school_id: formSchoolId,
-        school_name: sc?.name,
+        school_id: primarySchoolId,
+        school_ids: selectedSchoolIds,
+        school_name: schoolName,
         pos_terminal_number: formPosTerminal.trim() || undefined,
         kol_code: cleanKol,
         moeen_code: cleanMoeen,
@@ -408,8 +423,9 @@ export const BankAccountsScreen: React.FC = () => {
         account_number: cleanAccountNo,
         card_number: formCardNumber.trim() || undefined,
         sheba_number: formSheba.trim() || undefined,
-        school_id: formSchoolId,
-        school_name: sc?.name,
+        school_id: primarySchoolId,
+        school_ids: selectedSchoolIds,
+        school_name: schoolName,
         pos_terminal_number: formPosTerminal.trim() || undefined,
         kol_code: cleanKol,
         moeen_code: cleanMoeen,
@@ -1026,9 +1042,24 @@ export const BankAccountsScreen: React.FC = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {isSenior && (
-                    <div>
-                      <label className="block text-xs font-bold text-[#341648] mb-1.5">واحد آموزشی متصل</label>
-                      <SchoolSelect schools={schools} value={formSchoolId} onChange={(value) => setFormSchoolId(Number(value))} className="w-full px-3 py-2.5 bg-white rounded-xl border border-[#e5dde8] text-xs font-bold text-[#341648]" />
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-bold text-[#341648] mb-2">مراکز مجاز استفاده از این حساب</label>
+                      <div className="max-h-44 overflow-y-auto rounded-xl border border-[#e5dde8] bg-white p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {schools.filter((school) => school.active !== false).map((school) => (
+                          <label key={school.id} className="flex items-center gap-2 text-xs font-semibold text-[#341648] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={formSchoolIds.includes(Number(school.id))}
+                              onChange={(e) => setFormSchoolIds((prev) => e.target.checked
+                                ? Array.from(new Set([...prev, Number(school.id)]))
+                                : prev.filter((id) => id !== Number(school.id)))}
+                              className="h-4 w-4 accent-purple-700"
+                            />
+                            <span>{school.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                      <p className="mt-1 text-[10px] text-gray-500">یک حساب می‌تواند هم‌زمان به چند مرکز متصل باشد. تراکنش‌های بدون پایانه فقط با دریافت‌های همین مراکز تطبیق داده می‌شوند.</p>
                     </div>
                   )}
 
