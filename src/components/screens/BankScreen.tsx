@@ -122,6 +122,10 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   }) : [], [isSenior, managerTodoRows, currentUser]);
   const effectivePettyCashCards = isSenior ? pettyCashCards : managerCards;
   const effectivePosTerminals = isSenior ? posTerminals : managerTerminals;
+  const managerAllowedSchoolIds = useMemo(() => new Set<number>([
+    Number(currentUser?.school_id || 0),
+    ...managerTodoRows.flatMap((r) => [Number(r.school_id || 0), ...(Array.isArray(r.school_ids) ? r.school_ids.map(Number) : [])]),
+  ].filter((id) => id > 0)), [currentUser, managerTodoRows]);
 
   // Pull the bank lists on open so they never need a manual full sync.
   useEffect(() => {
@@ -767,7 +771,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     // Only a registered terminal / petty card decides the school. Otherwise the user must choose it.
     const todoRow = managerTodoRows.find((x) => Number(x.id) === Number(row.id));
     const todoSchools = Array.isArray(todoRow?.school_ids) ? todoRow.school_ids.map(Number) : [];
-    const scId = ownerOfRow(row, terminalRegistry, effectivePettyCashCards, selectedBankAccount).schoolId || Number(todoRow?.school_id || 0) || (todoSchools.includes(Number(currentUser?.school_id)) ? Number(currentUser?.school_id) : 0) || Number(row.assigned_student_id ? row.school_id : 0) || (!isSenior ? Number(currentUser?.school_id || 0) : 0);
+    const scId = ownerOfRow(row, terminalRegistry, effectivePettyCashCards, selectedBankAccount).schoolId || Number(todoRow?.school_id || 0) || (todoSchools.includes(Number(currentUser?.school_id)) ? Number(currentUser?.school_id) : todoSchools.length === 1 ? todoSchools[0] : 0) || Number(row.assigned_student_id ? row.school_id : 0) || (!isSenior && !todoRow ? Number(currentUser?.school_id || 0) : 0);
     setResolveSchoolId(scId);
 
     // Pick initial mode: deposit or POS -> tuition, withdrawal -> expense
@@ -2577,7 +2581,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                 <div className="space-y-3">
                   <div>
                     <label className="text-xs font-bold text-gray-700 block mb-1">مدرسه مربوطه</label>
-                    <SchoolSelect schools={isSenior ? schools : schools.filter((s) => Number(s.id) === Number(currentUser?.school_id))} value={resolveSchoolId} onChange={(value) => {
+                    <SchoolSelect schools={isSenior ? schools : schools.filter((s) => managerAllowedSchoolIds.has(Number(s.id)))} value={resolveSchoolId} onChange={(value) => {
                         setResolveSchoolId(Number(value));
                         setResolveSelectedStudent(null);
                       }} className="w-full text-xs p-2.5 rounded-xl border border-gray-200 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-purple-400" />
@@ -2638,7 +2642,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="text-xs font-bold text-gray-700 block mb-1">مدرسه</label>
-                      <SchoolSelect schools={isSenior ? schools : schools.filter((s) => Number(s.id) === Number(currentUser?.school_id))} value={resolveSchoolId} onChange={(value) => setResolveSchoolId(Number(value))} className="w-full text-xs p-2.5 rounded-xl border border-gray-200 bg-gray-50" />
+                      <SchoolSelect schools={isSenior ? schools : schools.filter((s) => managerAllowedSchoolIds.has(Number(s.id)))} value={resolveSchoolId} onChange={(value) => setResolveSchoolId(Number(value))} className="w-full text-xs p-2.5 rounded-xl border border-gray-200 bg-gray-50" />
                     </div>
 
                     <div>
