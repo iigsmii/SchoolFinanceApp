@@ -3177,7 +3177,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
               : hit?.expense_category_name
                 ? `${hit.expense_category_name}${hit.description && hit.description !== hit.expense_category_name ? ` — ${hit.description}` : ''}`
                 : (hit?.description || 'تطبیق خودکار')),
-          school_id: m.schoolId || row.school_id || hit?.school_id || 0,
+          // Once a shared-account row is matched, the transaction's school is the authoritative owner;
+          // never preserve an old default school tag from the bank import.
+          school_id: m.schoolId || hit?.school_id || row.school_id || 0,
         };
       })
     );
