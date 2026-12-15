@@ -2201,7 +2201,9 @@ function bankBatch_(b){
   return {success:true,results:results};
 }
 function bankMatch_(b) {
-  auth_(b,['senior','admin']);
+  const actor=auth_(b);
+  const senior=isSenior_(actor);
+  let managerOwnedRow=null;
   const bankAll=rows_('Bank'); // read once: each full-sheet read is slow and the script lock is held meanwhile
   const bx=bankBatchCtx_?bankBatchIndex_():null; // inside bank_batch: Map lookups instead of a full scan per item
   let hit=(bx?bx.bankById.get(String(b.id)):bankAll.find(x=>String(x.obj.id)===String(b.id)))||null;
@@ -2234,6 +2236,10 @@ function bankMatch_(b) {
     hit=cands[0]||null;
   }
   if(!hit) throw new Error('تراکنش بانکی با این مبلغ و کد پیگیری/مرجع در شیت «Bank» یافت نشد؛ صورتحساب بانک را دوباره وارد کنید یا کد را اصلاح کنید.');
+  if(!senior){
+    managerOwnedRow=bankActionableRows_().find(r=>String(r.id)===String(hit.obj.id)&&r.manager_ids.indexOf(String(actor.id))>=0)||null;
+    if(!managerOwnedRow)throw new Error('این ردیف بانکی در فهرست اقدام مجاز شما نیست؛ فقط تراکنش‌های مدرسه یا کارت تن‌خواه خودتان قابل ثبت است.');
+  }
   let transactionId=String(b.transaction_id||'');
   if(b.source_type && String(b.source_type)!=='ledger' && b.source_id!==undefined && String(b.source_id)!==''){
     const kinds=String(b.source_type)==='expense'?['expense']:String(b.source_type)==='claim_settlement'?['claim_settlement']:['payment','debt'];
@@ -2272,6 +2278,12 @@ function bankMatch_(b) {
     if(!chequeRow||String(chequeRow.obj.collection_status)!=='cleared') throw new Error('این چک هنوز توسط مدیر ارشد «وصول‌شده» تأیید نشده است؛ ابتدا چک را سرحساب و در سررسید وصول کنید.');
   }
   if(!bankEligible_(tx.obj))throw new Error('این تراکنش نقدی، بدهی یا هزینه شخصی قابل تطبیق بانکی نیست.');
+  if(!senior){
+    const allowedSchools=new Set(userSchoolIds_(actor).concat(managerOwnedRow.school_id?[String(managerOwnedRow.school_id)]:[],Array.isArray(managerOwnedRow.school_ids)?managerOwnedRow.school_ids.map(String):[]).filter(Boolean).map(String));
+    const txSchools=bankTxSchoolIds_(tx.obj).map(String);
+    if(!allowedSchools.size||!txSchools.length||!txSchools.every(id=>allowedSchools.has(id)))throw new Error('شما فقط مجاز به تطبیق اسناد مدرسه یا کارت تن‌خواه متعلق به خودتان هستید.');
+    if(b.school_id&&String(b.school_id)!=='0'&&!allowedSchools.has(String(b.school_id)))throw new Error('مدرسه انتخاب‌شده خارج از محدوده دسترسی شماست.');
+  }
   const linkedElsewhere=bx
     ?Array.from(bx.banksByTx.get(transactionId)||[]).some(x=>String(x.obj.id)!==String(hit.obj.id))
     :bankAll.some(x=>String(x.obj.matched_transaction_id||'')===transactionId&&String(x.obj.id)!==String(hit.obj.id));

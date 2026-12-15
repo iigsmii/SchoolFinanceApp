@@ -3137,7 +3137,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         card_number: merged.card_number || merged.source_card_number || merged.bank_account || '',
       }, { type: 'bank:edit', id });
     }
-    if (data.matched_transaction_id !== undefined && data.reconciled && (currentUser?.role === 'senior' || currentUser?.role === 'admin')) {
+    if (data.matched_transaction_id !== undefined && data.reconciled && currentUser) {
       const matchedTx = transactions.find((t) => t.id === data.matched_transaction_id);
       const route = matchedTx ? txRoute(matchedTx.id, matchedTx.kind) : undefined;
       if (matchedTx && route && !route.pending) {
