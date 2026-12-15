@@ -434,7 +434,10 @@ export const buildComplexContributionPayload = (
 export const buildBankAccountPayload = (a: Partial<BankAccount> & { id?: number }, action: 'add' | 'update' | 'delete') => ({
   action: action === 'add' ? 'bank_account_add' : action === 'delete' ? 'bank_account_delete' : 'bank_account_update',
   id: a.id, name: a.name, bank_name: a.bank_name, branch_name: a.branch_name, account_number: a.account_number,
-  card_number: a.card_number, sheba_number: a.sheba_number, school_id: a.school_id, pos_terminal_number: a.pos_terminal_number,
+  card_number: a.card_number, sheba_number: a.sheba_number,
+  school_id: (a.school_ids && a.school_ids.length ? a.school_ids[0] : a.school_id),
+  school_ids: Array.from(new Set((a.school_ids && a.school_ids.length ? a.school_ids : [a.school_id]).map(Number).filter((id) => Number.isFinite(id) && id > 0))).join(','),
+  pos_terminal_number: a.pos_terminal_number,
   kol_code: a.kol_code, moeen_code: a.moeen_code, tafsili_code: a.tafsili_code, initial_balance: a.initial_balance,
   is_active: a.is_active, notes: a.notes,
 });
