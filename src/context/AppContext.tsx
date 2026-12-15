@@ -3450,7 +3450,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const newAcc: BankAccount = {
       ...acc,
       id: newId,
-      school_name: schoolObj?.name || acc.school_name || 'مدرسه',
+      school_name: acc.school_name || schoolObj?.name || 'مدرسه',
       created_at: new Date().toISOString(),
     };
     setBankAccounts((prev) => [newAcc, ...prev]);
@@ -3464,7 +3464,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     setBankAccounts((prev) => prev.map((acc) => {
       if (acc.id !== id) return acc;
       const schoolObj = data.school_id ? schools.find((s) => s.id === data.school_id) : undefined;
-      return { ...acc, ...data, school_name: schoolObj?.name || data.school_name || acc.school_name };
+      return { ...acc, ...data, school_name: data.school_name || schoolObj?.name || acc.school_name };
     }));
     if (current) {
       const payload = buildBankAccountPayload({ ...current, ...data, id }, 'update');
