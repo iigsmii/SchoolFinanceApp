@@ -342,16 +342,19 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     return 0;
   }, [selectedBankAccount, selectedSchoolId, posAccounts, activeSchools]);
 
-  const [feeTargetSchoolId, setFeeTargetSchoolId] = useState<number>(
-    () => inferredAccountSchoolId || selectedSchoolId || Number(activeSchools[0]?.id || 0),
-  );
+  const [feeTargetSchoolId, setFeeTargetSchoolId] = useState<number>(() => {
+    const linked = bankAccountSchoolIds(selectedBankAccount);
+    if (linked.length > 1) return linked.includes(Number(selectedSchoolId)) ? Number(selectedSchoolId) : 0;
+    return inferredAccountSchoolId || selectedSchoolId || Number(activeSchools[0]?.id || 0);
+  });
 
   useEffect(() => {
     if (inferredAccountSchoolId > 0) setFeeTargetSchoolId(inferredAccountSchoolId);
     else if (selectedSchoolId > 0) setFeeTargetSchoolId(selectedSchoolId);
+    else if (bankAccountSchoolIds(selectedBankAccount).length > 1) setFeeTargetSchoolId(0);
     else if (!feeTargetSchoolId && activeSchools.length > 0) setFeeTargetSchoolId(Number(activeSchools[0].id));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inferredAccountSchoolId, selectedSchoolId, activeSchools]);
+  }, [inferredAccountSchoolId, selectedSchoolId, selectedBankAccount, activeSchools]);
 
   const effectiveFeeSchoolId = inferredAccountSchoolId || feeTargetSchoolId || 0;
 
