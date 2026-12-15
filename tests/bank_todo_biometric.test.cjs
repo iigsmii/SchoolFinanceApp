@@ -327,6 +327,24 @@ const contribRowInTxs = txsAfterContrib.data.find((r) => String(r.kind) === 'com
 assert.ok(contribRowInTxs, 'complex_contribution must appear in transactions_ list');
 assert.equal(contribRowInTxs.school_name, 'کل مجموعه');
 
+// Non-senior manager can also register a complex_contribution with school_id=0 and optional (empty) image
+const mgrContrib = postGs({
+  action: 'finance_transaction',
+  token: mgrToken,
+  kind: 'complex_contribution',
+  school_id: 0,
+  amount: 1500000,
+  date: '2026-10-19',
+  description: 'کمک بدون تصویر فیش',
+  payment_method: 'کارت به کارت',
+  tracking_code: 'TRK-MGR-1',
+});
+assert.equal(mgrContrib.success, true, mgrContrib.message || 'Manager complex_contribution with school_id=0 and no image must succeed');
+assert.equal(mgrContrib.image_url, '');
+const mgrTxs = postGs({ action: 'transactions', token: mgrToken });
+assert.equal(mgrTxs.success, true);
+assert.ok(mgrTxs.data.some((r) => String(r.id) === String(mgrContrib.id) && r.school_name === 'کل مجموعه'), 'Manager must see own complex_contribution for کل مجموعه');
+
 // 8) bankReconcile.ts + parsian.ts support for 'کمک به مجموعه'
 const bankReconcileMod = loadTsModule('src/utils/bankReconcile.ts');
 const parsianMod = loadTsModule('src/utils/parsian.ts');

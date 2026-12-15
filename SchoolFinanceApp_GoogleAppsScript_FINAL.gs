@@ -1729,10 +1729,10 @@ function financeTransactionAdd_(b) {
   const date=date_(b.date);
   const dueDate=cheque?date_(b.due_date):'';
   const senior=isSenior_(u);
-  const rawSchool=b.school_id===undefined||String(b.school_id).trim()===''?(senior?0:(Number(userSchoolIds_(u)[0])||0)):Number(b.school_id);
-  const schoolId=(isContribution&&senior&&rawSchool===0)?0:(senior?(rawSchool||Number(u.school_id)||0):(userCanAccessSchool_(u,rawSchool)?rawSchool:(Number(userSchoolIds_(u)[0])||0)));
+  const rawSchool=b.school_id===undefined||String(b.school_id).trim()===''?(isContribution?0:(senior?0:(Number(userSchoolIds_(u)[0])||0))):Number(b.school_id);
+  const schoolId=(isContribution&&rawSchool===0)?0:(senior?(rawSchool||Number(u.school_id)||0):(userCanAccessSchool_(u,rawSchool)?rawSchool:(Number(userSchoolIds_(u)[0])||0)));
   if(schoolId!==0) activeSchool_(schoolId);
-  else if(!isContribution||!senior) throw new Error('مدرسه فعال یافت نشد.');
+  else if(!isContribution) throw new Error('مدرسه فعال یافت نشد.');
 
   const bankId=String(b.bank_transaction_id===undefined?'':b.bank_transaction_id).trim();
   let bankHit=null;
@@ -1786,7 +1786,7 @@ function financeTransactionAdd_(b) {
 function transactions_(b) {
   const u=auth_(b);
   let data=rows_('Transactions').map(x=>x.obj);
-  if(u.role!=='senior' && u.role!=='admin') data=data.filter(x=>userCanAccessSchool_(u,x.school_id));
+  if(u.role!=='senior' && u.role!=='admin') data=data.filter(x=>userCanAccessSchool_(u,x.school_id)||(String(x.kind)==='complex_contribution'&&String(x.created_by||'')===String(u.id)));
   const students=rows_('Students').map(x=>x.obj);
   const tuition=rows_('Tuition').map(x=>x.obj);
   const expenses=rows_('Expenses').map(x=>x.obj);

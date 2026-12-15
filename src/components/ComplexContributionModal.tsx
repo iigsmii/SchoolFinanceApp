@@ -105,19 +105,7 @@ export const ComplexContributionModal: React.FC<ComplexContributionModalProps> =
     setDonorName('');
 
     if (bankRow) {
-      const rowSchools = Array.isArray(bankRow.school_ids) && bankRow.school_ids.length
-        ? bankRow.school_ids.map(Number).filter((id) => id > 0)
-        : Number(bankRow.school_id || 0) > 0
-        ? [Number(bankRow.school_id)]
-        : [];
-      const accessible = isSenior ? rowSchools : rowSchools.filter((id) => allowedSchoolIds.includes(id));
-      const initialSchool =
-        accessible.length === 1
-          ? accessible[0]
-          : isSenior
-          ? 0
-          : allowedSchoolIds[0] || activeSchools[0]?.id || 1;
-      setSchoolId(initialSchool);
+      setSchoolId(0);
       setAmountInput(Number(bankRow.amount || 0).toLocaleString('en-US'));
       setJalaliDate(bankRow.date ? jalaliFromGregorian(String(bankRow.date).slice(0, 10)) : todayJalali());
       setPaymentMethod(bankRow.direction === 'pos_sale' ? 'کارت خوان' : 'کارت به کارت');
@@ -126,14 +114,14 @@ export const ComplexContributionModal: React.FC<ComplexContributionModalProps> =
       );
       setDescription(String(bankRow.description || '').trim() || 'کمک به مجموعه');
     } else {
-      setSchoolId(isSenior ? 0 : (allowedSchoolIds[0] || activeSchools[0]?.id || 1));
+      setSchoolId(0);
       setAmountInput('');
       setJalaliDate(todayJalali());
       setPaymentMethod('کارت به کارت');
       setTrackingCode('');
       setDescription('کمک به مجموعه');
     }
-  }, [isOpen, bankRow, isSenior, allowedSchoolIds, activeSchools]);
+  }, [isOpen, bankRow]);
 
   if (!isOpen) return null;
 
@@ -152,22 +140,11 @@ export const ComplexContributionModal: React.FC<ComplexContributionModalProps> =
       return;
     }
 
-    const effectiveSchoolId = isSenior
-      ? Number(schoolId)
-      : Number(schoolId || allowedSchoolIds[0] || activeSchools[0]?.id || 0);
-    if (!isSenior && !effectiveSchoolId) {
-      setError('لطفاً مدرسه مربوطه را انتخاب کنید.');
-      return;
-    }
+    const effectiveSchoolId = Number.isFinite(Number(schoolId)) ? Number(schoolId) : 0;
 
     const cleanTracking = latinDigits(trackingCode).trim();
     if (paymentMethod !== 'پول نقد' && !cleanTracking && !bankRow) {
       setError('شماره پیگیری یا مرجع تراکنش را وارد کنید.');
-      return;
-    }
-
-    if (!attachmentUrl || !attachmentUrl.trim()) {
-      setError('ارسال تصویر فیش یا رسید پرداخت الزامی است.');
       return;
     }
 
@@ -182,7 +159,7 @@ export const ComplexContributionModal: React.FC<ComplexContributionModalProps> =
         payment_method: paymentMethod,
         tracking_code: cleanTracking || (bankRow ? String(bankRow.tracking_code || bankRow.reference_number || 'بانکی').trim() : ''),
         description: description.trim() || 'کمک به مجموعه',
-        attachment_url: attachmentUrl,
+        attachment_url: attachmentUrl.trim() || undefined,
         bank_transaction_id: bankRow ? Number(bankRow.id) : undefined,
         linked_account_name: bankRow?.bank_account || undefined,
       });
@@ -251,16 +228,15 @@ export const ComplexContributionModal: React.FC<ComplexContributionModalProps> =
 
           <div>
             <label className="block text-xs font-bold text-[#341648] mb-1.5">
-              واحد / مدرسه بهره‌بردار {isSenior ? '(یا کل مجموعه)' : ''}
+              واحد بهره‌بردار (پیش‌فرض: کل مجموعه)
             </label>
             <SchoolSelect
               schools={activeSchools}
               value={schoolId}
               onChange={(v) => setSchoolId(Number(v))}
-              includeAll={isSenior}
+              includeAll={true}
               allValue={0}
               allLabel="کل مجموعه (ستاد / مشترک)"
-              disabled={!isSenior && activeSchools.length <= 1}
             />
           </div>
 
@@ -364,9 +340,9 @@ export const ComplexContributionModal: React.FC<ComplexContributionModalProps> =
           <ReceiptImageUploader
             value={attachmentUrl}
             onChange={setAttachmentUrl}
-            required={true}
-            label="تصویر فیش بانکی / رسید کمک"
-            helperText="ارسال تصویر رسید الزامی است؛ تصویر با کیفیت مناسب و حجم کم ذخیره می‌شود."
+            required={false}
+            label="تصویر فیش بانکی / رسید کمک (اختیاری)"
+            helperText="ارسال تصویر اختیاری است؛ در صورت بارگذاری، تصویر با حجم کم ذخیره می‌شود."
           />
 
           <div className="flex items-center gap-2.5 pt-2">

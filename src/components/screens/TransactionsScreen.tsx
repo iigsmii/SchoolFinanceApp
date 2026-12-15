@@ -106,12 +106,15 @@ export const TransactionsScreen: React.FC = () => {
   // مدیر ارشد می‌تواند همه مدارس یا یک مدرسه مشخص را ببیند؛ سایر کاربران همیشه فقط مدرسه خودشان را می‌بینند.
   const scopedTxs = useMemo(() => {
     if (!isSenior) {
-      return transactions.filter((t) => Number(t.school_id) === Number(currentUser?.school_id));
+      return transactions.filter((t) =>
+        Number(t.school_id) === Number(currentUser?.school_id) ||
+        (t.kind === 'کمک به مجموعه' && Number(t.school_id || 0) === 0 && String(t.registered_by ?? '') === String(currentUser?.id ?? ''))
+      );
     }
     return selectedSchool > 0
       ? transactions.filter((t) => Number(t.school_id) === selectedSchool)
       : transactions;
-  }, [transactions, isSenior, currentUser?.school_id, selectedSchool]);
+  }, [transactions, isSenior, currentUser?.school_id, currentUser?.id, selectedSchool]);
 
   const { bankById, reconciledBankByTxId } = useMemo(() => {
     const byId = new Map<number, BankTransaction>();
