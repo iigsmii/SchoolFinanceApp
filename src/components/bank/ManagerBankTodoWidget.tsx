@@ -9,6 +9,7 @@ interface TodoRow { id: number; date: string; amount: number; description?: stri
 
 export const ManagerBankTodoWidget: React.FC = () => {
   const { currentUser, setCurrentScreen } = useApp();
+  const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
   const [rows, setRows] = useState<TodoRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -33,7 +34,7 @@ export const ManagerBankTodoWidget: React.FC = () => {
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-10 h-10 rounded-2xl bg-purple-50 border border-purple-100 text-purple-700 flex items-center justify-center shrink-0"><Landmark className="w-5 h-5" /></div>
-          <div className="min-w-0"><h3 className="text-sm font-black text-[#341648]">تراکنش‌های در انتظار اقدام من</h3><p className="text-[11px] text-gray-500 mt-0.5">فقط تراکنش‌های مدرسه یا کارت تن‌خواه متصل به حساب شما</p></div>
+          <div className="min-w-0"><h3 className="text-sm font-black text-[#341648]">{isSenior ? 'تراکنش‌های بانکی در انتظار اقدام مدیران' : 'تراکنش‌های در انتظار اقدام من'}</h3><p className="text-[11px] text-gray-500 mt-0.5">{isSenior ? 'فهرست ردیف‌های بانکی ثبت‌نشده برای پیگیری و ارجاع به مدیران' : 'فقط تراکنش‌های مدرسه یا کارت تن‌خواه متصل به حساب شما'}</p></div>
         </div>
         <button type="button" onClick={() => void load()} disabled={loading} className="p-2 rounded-xl bg-gray-50 border border-gray-200 text-gray-600 disabled:opacity-50" aria-label="تازه‌سازی"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /></button>
       </div>
