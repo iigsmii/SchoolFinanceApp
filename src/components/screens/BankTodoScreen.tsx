@@ -57,26 +57,43 @@ export const BankTodoScreen: React.FC = () => {
   const [expanded, setExpanded] = useState<number[]>([]);
   const cacheKey = `bank_todo_rows_${String(currentUser?.id || 'unknown')}`;
   const load = useCallback(async (force = false) => {
+    setLoading(true);
+    setError('');
+
+    // IndexedDB is only an optional cache. Some Android WebViews leave an open/get
+    // request pending indefinitely; never let cache I/O block the live server request.
+    const withTimeout = <T,>(promise: Promise<T>, ms: number, fallback: T) =>
+      Promise.race<T>([
+        promise,
+        new Promise<T>((resolve) => window.setTimeout(() => resolve(fallback), ms)),
+      ]);
+
     if (!force) {
       try {
-        const cached = await idbGet<{ rows: TodoRow[]; savedAt: number }>(cacheKey);
-        if (cached && Array.isArray(cached.rows)) {
-          // Show the last saved copy immediately, but ALWAYS continue to the server.
-          // Returning here made an empty/stale cache permanent across app launches.
-          setRows(cached.rows);
-          setLoading(false);
-        }
+        const cached = await withTimeout(
+          idbGet<{ rows: TodoRow[]; savedAt: number }>(cacheKey),
+          1500,
+          undefined,
+        );
+        if (cached && Array.isArray(cached.rows)) setRows(cached.rows);
       } catch (e) { console.warn('Could not read bank todo cache', e); }
     }
-    setLoading(true); setError('');
+
     try {
       const allRows: TodoRow[] = [];
       const pageSize = 500;
       let offset = 0;
       let total = Number.POSITIVE_INFINITY;
       while (offset < total) {
-        const result = await postToAppsScript({ action: 'bank_todo', limit: pageSize, offset }) as { success?: boolean; data?: TodoRow[]; error?: string; total?: number; has_more?: boolean; offset?: number };
+        const result = await withTimeout(
+          postToAppsScript({ action: 'bank_todo', limit: pageSize, offset }) as Promise<{ success?: boolean; data?: TodoRow[]; error?: string; total?: number; has_more?: boolean; offset?: number }>,
+          35000,
+          { success: false, error: 'پاسخی از سرویس بانک دریافت نشد؛ اتصال یا پاسخ Google Apps Script بیش از ۳۵ ثانیه طول کشید.' },
+        );
         if (!result?.success || !Array.isArray(result.data)) throw new Error(result?.error || 'دریافت فهرست تراکنش‌ها ناموفق بود.');
+        if (result.offset !== undefined && Number(result.offset) !== offset) {
+          throw new Error('پاسخ صفحه‌بندی تراکنش‌های بانکی نامعتبر است؛ لطفاً دوباره به‌روزرسانی کنید.');
+        }
         if (offset === 0 && Number(result.total ?? 0) > result.data.length && result.has_more === undefined && result.offset === undefined) {
           throw new Error('برای دریافت همه ردیف‌ها، نسخه جدید سرویس Google Apps Script باید منتشر شود؛ فعلاً اطلاعات قبلی گوشی حفظ شده است.');
         }
@@ -87,7 +104,12 @@ export const BankTodoScreen: React.FC = () => {
         if (result.has_more === undefined && offset >= total) break;
       }
       setRows(allRows);
-      const saved = await idbSet(cacheKey, { rows: allRows, savedAt: Date.now() });
+      // Persist best-effort only; a stalled IndexedDB write must not keep the screen loading.
+      const saved = await withTimeout(
+        idbSet(cacheKey, { rows: allRows, savedAt: Date.now() }),
+        1500,
+        false,
+      );
       if (!saved) console.warn('Bank todo list could not be persisted to IndexedDB.');
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setLoading(false); }
