@@ -75,7 +75,7 @@ export const BankTodoScreen: React.FC = () => {
       let offset = 0;
       let total = Number.POSITIVE_INFINITY;
       while (offset < total) {
-        const result = await postToAppsScript({ action: 'bank_todo', limit: pageSize, offset });
+        const result = await postToAppsScript({ action: 'bank_todo', limit: pageSize, offset }) as { success?: boolean; data?: TodoRow[]; error?: string; total?: number; has_more?: boolean; offset?: number };
         if (!result?.success || !Array.isArray(result.data)) throw new Error(result?.error || 'دریافت فهرست تراکنش‌ها ناموفق بود.');
         if (offset === 0 && result.total > result.data.length && result.has_more === undefined && result.offset === undefined) {
           throw new Error('برای دریافت همه ردیف‌ها، نسخه جدید سرویس Google Apps Script باید منتشر شود؛ فعلاً اطلاعات قبلی گوشی حفظ شده است.');
