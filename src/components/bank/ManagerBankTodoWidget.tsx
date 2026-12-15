@@ -3,6 +3,7 @@ import { ArrowLeftRight, Landmark, RefreshCw } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { postToAppsScript } from '../../services/googleSheets';
 import { formatRial, jalaliFromGregorian } from '../../utils/jalali';
+import { setNavHint } from '../../utils/alerts';
 
 interface TodoRow { id: number; date: string; amount: number; description?: string; direction?: string; bank_account?: string; terminal?: string; source_card?: string; }
 
@@ -23,7 +24,10 @@ export const ManagerBankTodoWidget: React.FC = () => {
   useEffect(() => { void load(); }, [load]);
   if (!currentUser) return null;
   const total = rows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
-  const openBank = () => setCurrentScreen('bank');
+  const openBank = (rowId?: number) => {
+    if (rowId) setNavHint('bank', `row:${rowId}`);
+    setCurrentScreen('bank');
+  };
   return (
     <section className="rounded-3xl bg-white border border-purple-100 shadow-sm p-4 sm:p-5 space-y-3" dir="rtl">
       <div className="flex items-center justify-between gap-3">
@@ -43,7 +47,7 @@ export const ManagerBankTodoWidget: React.FC = () => {
             <div className="min-w-0"><div className="text-xs font-black text-gray-900">{formatRial(Number(row.amount || 0))} ریال<span className={`mr-2 text-[10px] ${row.direction === 'withdrawal' ? 'text-rose-600' : 'text-emerald-700'}`}>{row.direction === 'withdrawal' ? 'برداشت' : row.direction === 'pos_sale' ? 'پوز' : 'واریز'}</span></div>
               <div className="text-[10px] text-gray-500 truncate">{jalaliFromGregorian(row.date)}{row.terminal ? ` · پایانه ${row.terminal}` : ''}{row.source_card ? ` · کارت …${String(row.source_card).slice(-4)}` : ''}</div>
               {row.description && <div className="text-[10px] text-gray-400 truncate">{row.description}</div>}
-            </div><button type="button" onClick={openBank} className="shrink-0 inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-purple-700 text-white text-[11px] font-black active:scale-95"><ArrowLeftRight className="w-3.5 h-3.5" /> ثبت</button>
+            </div><button type="button" onClick={() => openBank(Number(row.id))} className="shrink-0 inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-purple-700 text-white text-[11px] font-black active:scale-95"><ArrowLeftRight className="w-3.5 h-3.5" /> ثبت</button>
           </div>)}
         </div>
         {rows.length > 5 && <p className="text-[10px] text-gray-500 text-center">{(rows.length - 5).toLocaleString('fa-IR')} مورد دیگر در صفحه تطبیق بانکی</p>}

@@ -60,7 +60,7 @@ import {
 import { parseBankExcel, sameAccountNumber, type BankExcelKind } from '../../utils/bankExcel';
 import { groupShaparakSettlements } from '../../utils/shaparakSettlement';
 import { BankTodoPanel } from '../bank/BankTodoPanel';
-import { setNavHint } from '../../utils/alerts';
+import { setNavHint, takeNavHint } from '../../utils/alerts';
 
 // POS terminals must be explicitly registered by the senior manager.
 // Never pre-assign terminals to schools: school IDs/order can differ between deployments.
@@ -89,7 +89,7 @@ const normalizeDigits = (value: string) =>
 // assigned cards to school 1 and wrongly tagged bank rows, so nothing is pre-filled any more.
 export const DEFAULT_SADERAT_CARDS: Array<{ card: string; managerName: string; managerId?: string | number; schoolId: number; accountSuffix: string; bankAccountId: number; active: boolean }> = [];
 
-export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => void; managerTodoRows?: any[] }> = ({ account, onBack, managerTodoRows = [] }) => {
+export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => void; managerTodoRows?: any[]; initialRowId?: number | null }> = ({ account, onBack, managerTodoRows = [], initialRowId = null }) => {
   const {
     transactions,
     cheques,
@@ -118,6 +118,11 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
   // Pull the bank lists on open so they never need a manual full sync.
   useEffect(() => {
+    const hint = takeNavHint('bank');
+    if (hint?.startsWith('row:')) {
+      const id = Number(hint.slice(4));
+      if (Number.isFinite(id) && id > 0) setInitialRowId(id);
+    }
     void refreshBankData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSenior]);
@@ -148,6 +153,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
   // Resolution Modal State (Unified for Student Tuition / Expense / Manual Match)
   const [resolveRow, setResolveRow] = useState<BankTransaction | null>(null);
+  const [initialRowHandled, setInitialRowHandled] = useState(false);
   useBackClose(!!resolveRow, () => setResolveRow(null));
   const [resolveMode, setResolveMode] = useState<'tuition' | 'expense' | 'link'>('tuition');
   const [resolveSchoolId, setResolveSchoolId] = useState<number>(0);
@@ -789,6 +795,15 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
       setResolveCategoryId(categories[0]?.id || '1');
     }
   };
+
+  useEffect(() => {
+    if (!initialRowId || initialRowHandled) return;
+    const row = bankTransactions.find((item) => Number(item.id) === Number(initialRowId));
+    if (!row) return;
+    if (!isSenior && !managerTodoRows.some((item) => Number(item.id) === Number(initialRowId))) return;
+    setInitialRowHandled(true);
+    openResolveModal(row);
+  }, [initialRowId, initialRowHandled, bankTransactions, managerTodoRows, isSenior]);
 
   // SUBMIT UNIFIED RESOLVE ACTION
   const handleResolveSubmit = () => {
@@ -2781,6 +2796,7 @@ export const BankScreen: React.FC = () => {
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
   const [accountId, setAccountId] = useState<number | null>(null);
   const [managerTodoRows, setManagerTodoRows] = useState<any[]>([]);
+  const [initialRowId, setInitialRowId] = useState<number | null>(null);
 
   useEffect(() => {
     void refreshBankData();
@@ -2794,9 +2810,17 @@ export const BankScreen: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSenior]);
 
+  useEffect(() => {
+    if (!initialRowId || !managerTodoRows.length || !bankAccounts.length) return;
+    const row = managerTodoRows.find((item) => Number(item.id) === Number(initialRowId));
+    if (!row) return;
+    const target = bankAccounts.find((item) => String(row.bank_account || '') === String(item.account_number || '') || String(row.bank_account || '') === String(item.name || ''));
+    if (target) setAccountId(Number(target.id));
+  }, [initialRowId, managerTodoRows, bankAccounts]);
+
   const account = accountId === null ? null : bankAccounts.find((a) => Number(a.id) === accountId) || null;
   useBackClose(!!account, () => setAccountId(null));
-  if (account) return <BankAccountPage key={account.id} account={account} onBack={() => setAccountId(null)} managerTodoRows={managerTodoRows} />;
+  if (account) return <BankAccountPage key={account.id} account={account} onBack={() => setAccountId(null)} managerTodoRows={managerTodoRows} initialRowId={initialRowId} />;
 
   const accountHasManagerTodo = (a: BankAccount) => managerTodoRows.some((r) => String(r.bank_account || '') === String(a.account_number || '') || String(r.bank_account || '') === String(a.name || ''));
   const active = bankAccounts.filter((a) => a.is_active !== false && (isSenior || accountHasManagerTodo(a)));
