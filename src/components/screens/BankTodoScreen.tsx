@@ -61,10 +61,10 @@ export const BankTodoScreen: React.FC = () => {
       try {
         const cached = await idbGet<{ rows: TodoRow[]; savedAt: number }>(cacheKey);
         if (cached && Array.isArray(cached.rows)) {
+          // Show the last saved copy immediately, but ALWAYS continue to the server.
+          // Returning here made an empty/stale cache permanent across app launches.
           setRows(cached.rows);
           setLoading(false);
-          setError('');
-          return;
         }
       } catch (e) { console.warn('Could not read bank todo cache', e); }
     }
@@ -112,8 +112,10 @@ export const BankTodoScreen: React.FC = () => {
   const accounts = useMemo(() => Array.from(new Set(enriched.map(r => String(r.bank_account || '')).filter(Boolean))).sort(), [enriched]);
   const filtered = useMemo(() => enriched.filter(r => {
     const ids = Array.isArray(r.school_ids) && r.school_ids.length ? r.school_ids.map(Number) : [Number(r.school_id || 0)];
-    if (!isSenior && !ids.some(id => allowedSchoolIds.includes(id))) return false;
-    if (selectedSchool > 0 && !ids.includes(selectedSchool)) return false;
+    const responsiblePettyCard = r.kind === 'petty' && (r.manager_ids || []).includes(String(currentUser?.id || ''));
+    // A manager-owned petty-cash withdrawal can legitimately have no school tag.
+    if (!isSenior && !ids.some(id => allowedSchoolIds.includes(id)) && !responsiblePettyCard) return false;
+    if (selectedSchool > 0 && !ids.includes(selectedSchool) && !(responsiblePettyCard && ids.length === 0)) return false;
     if (selectedManager !== 'all' && !(r.manager_ids || []).includes(selectedManager)) return false;
     if (kind !== 'all' && (r.kind || 'unassigned') !== kind) return false;
     if (direction !== 'all' && r.direction !== direction) return false;
