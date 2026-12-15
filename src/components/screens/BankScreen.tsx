@@ -363,6 +363,42 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     [bankTransactions, selectedBankAccount],
   );
 
+  // For managers, bank_todo is the authoritative, permission-scoped list. Keep those
+  // rows visible even if the separate bank refresh request returned an empty/partial list.
+  const bankRowsForView = useMemo(() => {
+    if (isSenior || !managerTodoRows.length) return bankTransactions;
+    const byId = new Map<number, (typeof bankTransactions)[number]>();
+    bankTransactions.forEach((row) => byId.set(Number(row.id), row));
+    managerTodoRows.forEach((todo: any) => {
+      const id = Number(todo.id);
+      if (!Number.isFinite(id) || id <= 0 || byId.has(id)) return;
+      byId.set(id, {
+        id,
+        date: String(todo.date || ''),
+        school_id: Number(todo.school_id || 0),
+        amount: Number(todo.amount || 0),
+        tracking_code: String(todo.tracking_code || todo.reference_number || todo.pos_reference_code || ''),
+        bank_account: String(todo.bank_account || ''),
+        description: String(todo.description || ''),
+        reconciled: false,
+        direction: todo.direction || 'unknown',
+        balance: todo.balance === undefined ? undefined : Number(todo.balance),
+        source_card_number: String(todo.source_card || ''),
+        destination_card_number: String(todo.destination_card || ''),
+        terminal_number: String(todo.terminal || ''),
+        reference_number: String(todo.reference_number || ''),
+        pos_reference_code: String(todo.pos_reference_code || ''),
+        account_suffix: String(todo.account_suffix || ''),
+        transaction_time: String(todo.transaction_time || ''),
+        settlement_date: String(todo.settlement_date || ''),
+        assigned_student_id: Number(todo.assigned_student_id || 0) || undefined,
+        assigned_student_name: String(todo.assigned_student_name || ''),
+        assigned_purpose: String(todo.assigned_purpose || ''),
+      });
+    });
+    return Array.from(byId.values());
+  }, [bankTransactions, managerTodoRows, isSenior]);
+
   const enrichedBankRows = useMemo(() => {
     const txById = new Map<number, Transaction>();
     const txByBankId = new Map<number, Transaction>();
@@ -379,7 +415,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     });
     const studentById = new Map(students.map((s) => [s.id, s]));
 
-    return bankTransactions.map((row) => {
+    return bankRowsForView.map((row) => {
       const owner = ownerOfRow(row, terminalRegistry, effectivePettyCashCards, selectedBankAccount);
       let matchedTx = (row.matched_transaction_id ? txById.get(row.matched_transaction_id) : undefined) || txByBankId.get(row.id);
       if (row.reconciled && !matchedTx && !row.assigned_purpose) {
@@ -434,7 +470,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         resolvedPurpose: resolvedPurpose || undefined,
       };
     });
-  }, [bankTransactions, transactions, students, terminalRegistry, effectivePettyCashCards, schools, selectedBankAccount, shaparak]);
+  }, [bankRowsForView, transactions, students, terminalRegistry, effectivePettyCashCards, schools, selectedBankAccount, shaparak]);
 
   // Role-based visibility filter. The server's bank_todo endpoint is the source of truth for managers.
   const visibleBankRows = useMemo(() => {
