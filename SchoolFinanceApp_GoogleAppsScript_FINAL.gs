@@ -2778,7 +2778,7 @@ function bankReconcile_(b){
       if(!res&&rowAcc){
         const rawSchoolIds=String(rowAcc.school_ids||'').trim()||String(rowAcc.school_id||'');
         const seenAccountSchools={};
-        const accountSchoolIds=rawSchoolIds.split(/[,،;؛\\s]+/).map(normSchool).filter(sid=>sid&&activeSchoolMap[sid]&&!seenAccountSchools[sid]&&(seenAccountSchools[sid]=true));
+        const accountSchoolIds=rawSchoolIds.split(/[,،;؛\s]+/).map(normSchool).filter(sid=>sid&&activeSchoolMap[sid]&&!seenAccountSchools[sid]&&(seenAccountSchools[sid]=true));
         const legacySchool=normSchool(rowAcc.school_id);
         if(!accountSchoolIds.length&&legacySchool&&activeSchoolMap[legacySchool])accountSchoolIds.push(legacySchool);
         const multiPos=posSchoolByAcc[String(rowAcc.id)]&&posSchoolByAcc[String(rowAcc.id)].length>1;
@@ -4458,7 +4458,7 @@ function bankAccounts_(b){
     x.id=Number(x.id);
     const raw=String(x.school_ids||'').trim()||String(x.school_id||'');
     const seen={};
-    x.school_ids=raw.split(/[,،;؛\\s]+/).map(v=>Number(String(v||'').trim())).filter(v=>Number.isFinite(v)&&v>0).filter(v=>{if(seen[v])return false;seen[v]=true;return true;});
+    x.school_ids=raw.split(/[,،;؛\s]+/).map(v=>Number(String(v||'').trim())).filter(v=>Number.isFinite(v)&&v>0).filter(v=>{if(seen[v])return false;seen[v]=true;return true;});
     if(!x.school_ids.length&&Number(x.school_id)>0)x.school_ids=[Number(x.school_id)];
     x.school_id=Number(x.school_ids[0]||x.school_id||0);
     x.school_name=x.school_ids.map(schoolName_).filter(Boolean).join('، ')||String(x.school_name||'');
@@ -4471,7 +4471,7 @@ function bankAccountFields_(b){
   ['name','bank_name','branch_name','account_number','card_number','sheba_number','pos_terminal_number','kol_code','moeen_code','tafsili_code','notes'].forEach(k=>{ if(b[k]!==undefined) f[k]=String(b[k]===null?'':b[k]); });
   if(b.school_ids!==undefined||b.school_id!==undefined){
     const raw=b.school_ids!==undefined?b.school_ids:[b.school_id];
-    const values=Array.isArray(raw)?raw:String(raw||'').split(/[,،;؛\\s]+/);
+    const values=Array.isArray(raw)?raw:String(raw||'').split(/[,،;؛\s]+/);
     const seen={};
     const ids=values.map(v=>Number(String(v==null?'':v).trim())).filter(v=>Number.isFinite(v)&&v>0).filter(v=>{if(seen[v])return false;seen[v]=true;return true;});
     f.school_ids=ids.join(',');
