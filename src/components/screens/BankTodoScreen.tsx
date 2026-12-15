@@ -6,6 +6,7 @@ import SchoolSelect from '../SchoolSelect';
 import { postToAppsScript } from '../../services/googleSheets';
 import { formatRial, jalaliFromGregorian } from '../../utils/jalali';
 import { setNavHint } from '../../utils/alerts';
+import { userAssignedSchoolIds } from '../../utils/staffHelpers';
 import type { BankTransaction } from '../../types';
 
 interface TodoRow {
@@ -40,7 +41,8 @@ export const BankTodoScreen: React.FC = () => {
   const [rows, setRows] = useState<TodoRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [selectedSchool, setSelectedSchool] = useState<number>(isSenior ? 0 : Number(currentUser?.school_id || 0));
+  const allowedSchoolIds = useMemo(() => userAssignedSchoolIds(currentUser, schools), [currentUser, schools]);
+  const [selectedSchool, setSelectedSchool] = useState<number>(isSenior ? 0 : Number(currentUser?.school_id || allowedSchoolIds[0] || 0));
   const [selectedManager, setSelectedManager] = useState('all');
   const [kind, setKind] = useState('all');
   const [direction, setDirection] = useState('all');
@@ -78,6 +80,7 @@ export const BankTodoScreen: React.FC = () => {
   const accounts = useMemo(() => Array.from(new Set(enriched.map(r => String(r.bank_account || '')).filter(Boolean))).sort(), [enriched]);
   const filtered = useMemo(() => enriched.filter(r => {
     const ids = Array.isArray(r.school_ids) && r.school_ids.length ? r.school_ids.map(Number) : [Number(r.school_id || 0)];
+    if (!isSenior && !ids.some(id => allowedSchoolIds.includes(id))) return false;
     if (selectedSchool > 0 && !ids.includes(selectedSchool)) return false;
     if (selectedManager !== 'all' && !(r.manager_ids || []).includes(selectedManager)) return false;
     if (kind !== 'all' && (r.kind || 'unassigned') !== kind) return false;
@@ -92,7 +95,7 @@ export const BankTodoScreen: React.FC = () => {
       if (!haystack.includes(query.trim().toLocaleLowerCase('fa'))) return false;
     }
     return true;
-  }).sort((a,b) => String(b.date || '').localeCompare(String(a.date || '')) || Number(b.id)-Number(a.id)), [enriched,selectedSchool,selectedManager,kind,direction,account,fromDate,toDate,query]);
+  }).sort((a,b) => String(b.date || '').localeCompare(String(a.date || '')) || Number(b.id)-Number(a.id)), [enriched,selectedSchool,selectedManager,kind,direction,account,fromDate,toDate,query,isSenior,allowedSchoolIds]);
   const totalAmount = filtered.reduce((sum,r) => sum + Number(r.amount || 0), 0);
   const managerNames = (ids?: string[]) => (ids || []).map(id => managers.find(m => String(m.id) === String(id))?.name).filter(Boolean).join('، ') || 'مسئول مشخص نشده';
   const openInBank = (id: number) => { setNavHint('bank', `row:${id}`); setCurrentScreen('bank'); };
@@ -106,7 +109,7 @@ export const BankTodoScreen: React.FC = () => {
           <div className="flex items-center gap-2"><span className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center"><Landmark className="w-5 h-5"/></span><div><h2 className="font-black text-[#341648]">پیگیری ردیف‌های بانکی ثبت‌نشده</h2><p className="text-[11px] text-gray-500 mt-1">هر ردیف تا زمان ثبت یا تطبیق در این فهرست باقی می‌ماند.</p></div></div>
           <button onClick={() => void load()} disabled={loading} className="p-2.5 rounded-xl border border-gray-200 text-gray-600 disabled:opacity-50" title="به‌روزرسانی"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`}/></button>
         </div>
-        {isSenior ? <div className="space-y-2"><label className="text-xs font-bold text-gray-600">انتخاب مدرسه یا مرکز</label><SchoolSelect schools={schools} value={selectedSchool} onChange={v=>setSelectedSchool(Number(v))} includeAll allValue={0} allLabel="همه مدارس و مراکز"/></div> :
+        {isSenior ? <div className="space-y-2"><label className="text-xs font-bold text-gray-600">انتخاب مدرسه یا مرکز</label><SchoolSelect schools={schools} value={selectedSchool} onChange={v=>setSelectedSchool(Number(v))} includeAll allValue={0} allLabel="همه مدارس و مراکز"/></div> : allowedSchoolIds.length > 1 ? <div className="space-y-2"><label className="text-xs font-bold text-gray-600">مدرسه مجاز</label><SchoolSelect schools={schools.filter(s=>allowedSchoolIds.includes(Number(s.id)))} value={selectedSchool} onChange={v=>setSelectedSchool(Number(v))}/></div> :
           <div className="rounded-xl bg-purple-50 border border-purple-100 px-3 py-2 text-xs font-bold text-purple-800">{currentUser?.school_name || 'مدرسه شما'}</div>}
         {isSenior && selectedSchool === 0 && <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{schoolCounts.map(([id,count])=><button key={id} onClick={()=>setSelectedSchool(id)} className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-right hover:border-purple-300"><span className="block text-[11px] text-gray-500">{schoolName(id)}</span><strong className="text-lg text-[#341648]">{count.toLocaleString('fa-IR')}</strong><span className="mr-1 text-[10px] text-gray-500">تراکنش در انتظار</span></button>)}</div>}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
