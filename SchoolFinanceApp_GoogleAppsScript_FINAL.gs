@@ -1969,8 +1969,12 @@ function bank_(b) {
 function bankAnnotationSave_(b){
   const u=auth_(b);
   const schoolId=String(b.school_id||(userSchoolIds_(u).length===1?userSchoolIds_(u)[0]:''));
-  if(u.role!=='senior' && u.role!=='admin' && !userCanAccessSchool_(u,schoolId)) throw new Error('دسترسی به این مدرسه مجاز نیست.');
   const date=String(b.date||'').trim(), amount=Number(b.amount||0), tracking=String(b.tracking_code||'').trim(), account=String(b.bank_account||'').trim();
+  if(u.role!=='senior' && u.role!=='admin' && !userCanAccessSchool_(u,schoolId)){
+    const card=digits_(b.card_number||'');
+    const ownsPetty=card&&bankActionableRows_().some(r=>r.kind==='petty'&&r.manager_ids.indexOf(String(u.id))>=0&&String(r.school_id||'')===schoolId&&bankAmount_(r.amount)===amount&&bankToIsoDate_(r.date)===bankToIsoDate_(date)&&digits_(r.card||'')===card&&(!account||!r.bank_account||String(r.bank_account)===account));
+    if(!ownsPetty)throw new Error('دسترسی به این مدرسه مجاز نیست.');
+  }
   if(!date || !amount) throw new Error('تاریخ و مبلغ تراکنش برای ثبت تخصیص الزامی است.');
   const key=bankAnnotationKey_({school_id:schoolId,date:date,amount:amount,tracking_code:tracking,bank_account:account});
   // Inside bank_batch (bankBatchCtx_ set) the annotations are looked up in a per-batch Map and NEW rows are queued
