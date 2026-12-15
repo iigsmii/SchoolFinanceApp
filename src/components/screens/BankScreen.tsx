@@ -114,18 +114,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
-  const managerCards = useMemo(() => !isSenior ? managerTodoRows.filter((r) => r.kind === 'petty' && r.card).map((r) => ({ card: String(r.card), managerName: currentUser?.name || '', managerId: currentUser?.id, schoolId: Number(r.school_id || currentUser?.school_id || 0), active: true })) : [], [isSenior, managerTodoRows, currentUser]);
-  const managerTerminals = useMemo(() => !isSenior ? managerTodoRows.flatMap((r) => {
-    const terminal = String(r.terminal || '').trim();
-    const ids = Array.isArray(r.school_ids) && r.school_ids.length ? r.school_ids.map(Number) : [Number(r.school_id || currentUser?.school_id || 0)];
-    return terminal ? ids.filter((id) => id > 0).map((schoolId) => ({ terminal, schoolId })) : [];
-  }) : [], [isSenior, managerTodoRows, currentUser]);
-  const effectivePettyCashCards = isSenior ? pettyCashCards : managerCards;
-  const effectivePosTerminals = isSenior ? posTerminals : managerTerminals;
-  const managerAllowedSchoolIds = useMemo(() => new Set<number>([
-    ...String(currentUser?.school_id || '').split(/[,،;؛]/).map((id) => Number(id.trim())),
-    ...managerTodoRows.filter((r) => r.kind === 'petty').map((r) => Number(r.school_id || 0)),
-  ].filter((id) => Number.isFinite(id) && id > 0)), [currentUser, managerTodoRows]);
+
 
   // Pull the bank lists on open so they never need a manual full sync.
   useEffect(() => {
@@ -175,6 +164,19 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   const [pettyCashCards, setPettyCashCards] = useState(DEFAULT_SADERAT_CARDS);
   // Which bank account receives each school's POS money (0 / missing = not specified).
   const [posAccounts, setPosAccounts] = useState<PosAccountRule[]>([]);
+
+  const managerCards = useMemo(() => !isSenior ? managerTodoRows.filter((r) => r.kind === 'petty' && r.card).map((r) => ({ card: String(r.card), managerName: currentUser?.name || '', managerId: currentUser?.id, schoolId: Number(r.school_id || currentUser?.school_id || 0), active: true })) : [], [isSenior, managerTodoRows, currentUser]);
+  const managerTerminals = useMemo(() => !isSenior ? managerTodoRows.flatMap((r) => {
+    const terminal = String(r.terminal || '').trim();
+    const ids: number[] = Array.isArray(r.school_ids) && r.school_ids.length ? r.school_ids.map((schoolId: any) => Number(schoolId)) : [Number(r.school_id || currentUser?.school_id || 0)];
+    return terminal ? ids.filter((id: number) => id > 0).map((schoolId: number) => ({ terminal, schoolId })) : [];
+  }) : [], [isSenior, managerTodoRows, currentUser]);
+  const effectivePettyCashCards = isSenior ? pettyCashCards : managerCards;
+  const reportPosTerminals = isSenior ? posTerminals : managerTerminals;
+  const managerAllowedSchoolIds = useMemo(() => new Set<number>([
+    ...String(currentUser?.school_id || '').split(/[,،;؛]/).map((id: string) => Number(id.trim())),
+    ...managerTodoRows.filter((r) => r.kind === 'petty').map((r) => Number(r.school_id || 0)),
+  ].filter((id) => Number.isFinite(id) && id > 0)), [currentUser, managerTodoRows]);
 
   // Google Sheets is the shared source of truth; local storage is an offline fallback.
   useEffect(() => {
@@ -312,8 +314,8 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
   // Terminals the user explicitly registered (school record, rules). Nothing is guessed; a terminal may belong to several schools.
   const terminalRegistry = useMemo(
-    () => buildTerminalRegistry(effectivePosTerminals, schools, posAccounts),
-    [effectivePosTerminals, schools, posAccounts],
+    () => buildTerminalRegistry(reportPosTerminals, schools, posAccounts),
+    [reportPosTerminals, schools, posAccounts],
   );
 
   const activeSchools = useMemo(() => schools.filter((s) => s.active !== false), [schools]);
@@ -763,7 +765,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     const stream = getTransactionStream(row);
     // Only a registered terminal / petty card decides the school. Otherwise the user must choose it.
     const todoRow = managerTodoRows.find((x) => Number(x.id) === Number(row.id));
-    const todoSchools = Array.isArray(todoRow?.school_ids) ? todoRow.school_ids.map(Number) : [];
+    const todoSchools: number[] = Array.isArray(todoRow?.school_ids) ? todoRow.school_ids.map((id: any) => Number(id)) : [];
     const allowedTodoSchools = todoSchools.filter((id) => managerAllowedSchoolIds.has(id));
     const managerDefaultSchool = allowedTodoSchools.length === 1 ? allowedTodoSchools[0] : 0;
     const scId = ownerOfRow(row, terminalRegistry, effectivePettyCashCards, selectedBankAccount).schoolId || Number(todoRow?.school_id || 0) || managerDefaultSchool || Number(row.assigned_student_id ? row.school_id : 0) || (!isSenior && !todoRow ? Number(String(currentUser?.school_id || '').split(/[,،;؛]/)[0] || 0) : 0);
