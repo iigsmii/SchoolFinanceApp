@@ -354,6 +354,7 @@ export type ScreenType =
   | 'outbox'
   | 'google_settings'
   | 'bank'
+  | 'bank_todo'
   | 'bank_accounts'
   | 'managers'
   | 'schools'
