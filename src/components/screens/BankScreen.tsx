@@ -420,7 +420,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
       return {
         ...row,
-        stream: classifyStream(row, terminalRegistry, pettyCashCards, selectedBankAccount),
+        stream: classifyStream(row, terminalRegistry, effectivePettyCashCards, selectedBankAccount),
         shaparak: shaparak.roleOf(row),
         matchedSchoolId,
         matchedSchoolName,
@@ -431,25 +431,18 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         resolvedPurpose: resolvedPurpose || undefined,
       };
     });
-  }, [bankTransactions, transactions, students, terminalRegistry, pettyCashCards, schools, selectedBankAccount, shaparak]);
+  }, [bankTransactions, transactions, students, terminalRegistry, effectivePettyCashCards, schools, selectedBankAccount, shaparak]);
 
-  // Role-based visibility filter
+  // Role-based visibility filter. The server's bank_todo endpoint is the source of truth for managers.
   const visibleBankRows = useMemo(() => {
     return enrichedBankRows.filter((b) => {
-      // School role constraint: non-seniors only see their own school's records or their own cards
-      if (!isSenior && currentUser?.school_id) {
-        const userCard = normalizeCard(currentUser.petty_cash_card);
-        const rowCard = normalizeCard(b.source_card_number || b.card_number || b.destination_card_number);
-        const matchesSchool = b.matchedSchoolId === currentUser.school_id;
-        const matchesCard = Boolean(userCard && rowCard && userCard === rowCard);
-        if (!matchesSchool && !matchesCard) return false;
-      }
+      if (!isSenior && !managerTodoRows.some((row) => Number(row.id) === Number(b.id))) return false;
 
       // Bank-account scope: each account has an independent reconciliation view.
       if (!rowBelongsToAccount(b, selectedBankAccount)) return false;
 
-      // School filter dropdown
-      if (selectedSchoolId !== 0 && b.matchedSchoolId !== selectedSchoolId) return false;
+      // Only senior users can apply a school-wide filter; manager scope comes from the server.
+      if (isSenior && selectedSchoolId !== 0 && b.matchedSchoolId !== selectedSchoolId) return false;
 
       // Stream filter
       if (streamFilter !== 'all' && b.stream !== streamFilter) return false;
