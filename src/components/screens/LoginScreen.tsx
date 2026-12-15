@@ -1,11 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Lock, User, Eye, EyeOff, ShieldCheck, Loader2, CheckCircle2, WifiOff } from 'lucide-react';
+import { Lock, User, Eye, EyeOff, ShieldCheck, Loader2, CheckCircle2, WifiOff, Fingerprint } from 'lucide-react';
 import { toPersianDigits } from '../../utils/jalali';
 import { playSuccessSound } from '../../utils/soundEffects';
+import {
+  detectBiometricSupport,
+  listBiometricProfiles,
+  type BiometricProfile,
+  type BiometricSupport,
+} from '../../utils/biometricAuth';
 
 export const LoginScreen: React.FC = () => {
-  const { login, accentColor } = useApp();
+  const { login, loginWithBiometric, biometricEnabled, accentColor } = useApp();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
@@ -17,18 +23,32 @@ export const LoginScreen: React.FC = () => {
 
   // Live percentage progress & stage feedback
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [isBiometricBusy, setIsBiometricBusy] = useState(false);
   const [loginProgress, setLoginProgress] = useState(0);
   const [loginStage, setLoginStage] = useState('');
   const [isSuccess, setIsSuccess] = useState(false);
   const [isExiting, setIsExiting] = useState(false);
 
+  const [biometricSupport, setBiometricSupport] = useState<BiometricSupport>({ supported: false, mode: 'none', label: '' });
+  const [enrolledProfiles, setEnrolledProfiles] = useState<BiometricProfile[]>([]);
+
   useEffect(() => {
     try {
+      const profiles = listBiometricProfiles();
+      setEnrolledProfiles(profiles);
       if (localStorage.getItem('schoolfinance_remember_login') === '1') {
         setUsername(localStorage.getItem('schoolfinance_saved_username') || '');
+      } else if (profiles.length === 1) {
+        setUsername(profiles[0].username);
       }
       localStorage.removeItem('schoolfinance_saved_password');
     } catch {}
+
+    let cancelled = false;
+    void detectBiometricSupport().then((support) => {
+      if (!cancelled) setBiometricSupport(support);
+    });
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -99,6 +119,51 @@ export const LoginScreen: React.FC = () => {
       setLoginStage('');
       setIsConnectionError(['offline', 'timeout', 'network', 'server'].includes(err?.kind));
       setError(err?.message || 'ورود انجام نشد. اینترنت را بررسی کنید و دوباره تلاش کنید.');
+    }
+  };
+
+  const targetBiometricProfile = useMemo(() => {
+    const clean = username.trim();
+    if (clean) {
+      const hit = enrolledProfiles.find((p) => p.username === clean);
+      if (hit) return hit;
+    }
+    return enrolledProfiles[0] || null;
+  }, [username, enrolledProfiles]);
+
+  const handleBiometricLogin = async (forcedUsername?: string) => {
+    if (isLoggingIn || isBiometricBusy) return;
+    const targetUsername = (forcedUsername || targetBiometricProfile?.username || username).trim();
+    if (!targetUsername) {
+      setError('ابتدا نام کاربری خود را انتخاب یا وارد کنید.');
+      return;
+    }
+
+    setError('');
+    setIsConnectionError(false);
+    setIsBiometricBusy(true);
+
+    try {
+      const res = await loginWithBiometric(targetUsername);
+      if (!res.ok) {
+        setError(res.error || 'تأیید اثر انگشت انجام نشد.');
+        return;
+      }
+      setIsSuccess(true);
+      setLoginProgress(100);
+      setLoginStage('ورود با اثر انگشت انجام شد! خوش آمدید...');
+      playSuccessSound();
+      try {
+        if (remember) {
+          localStorage.setItem('schoolfinance_remember_login', '1');
+          localStorage.setItem('schoolfinance_saved_username', targetUsername);
+        }
+      } catch {}
+      setTimeout(() => {
+        setIsExiting(true);
+      }, 350);
+    } finally {
+      setIsBiometricBusy(false);
     }
   };
 
@@ -243,7 +308,7 @@ export const LoginScreen: React.FC = () => {
 
             <button
               type="submit"
-              disabled={isLoggingIn}
+              disabled={isLoggingIn || isBiometricBusy}
               className={`w-full py-3.5 px-4 rounded-xl text-white font-bold text-sm transition-all shadow-md mt-2 flex items-center justify-center gap-2 ${
                 isLoggingIn ? 'opacity-90 cursor-wait' : 'hover:opacity-95 active:scale-98'
               }`}
@@ -266,6 +331,59 @@ export const LoginScreen: React.FC = () => {
                 </>
               )}
             </button>
+
+            {biometricEnabled && biometricSupport.supported && (
+              <div className="pt-2 border-t border-[#f0eaf3] space-y-2">
+                {enrolledProfiles.length > 0 ? (
+                  <>
+                    {enrolledProfiles.length > 1 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {enrolledProfiles.map((p) => (
+                          <button
+                            key={p.username}
+                            type="button"
+                            onClick={() => setUsername(p.username)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                              targetBiometricProfile?.username === p.username
+                                ? 'bg-purple-50 border-purple-400 text-[#341648]'
+                                : 'bg-gray-50 border-gray-200 text-gray-600'
+                            }`}
+                          >
+                            {p.user.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleBiometricLogin()}
+                      disabled={isLoggingIn || isBiometricBusy}
+                      className="w-full py-3 px-4 rounded-xl border-2 border-[#e5dde8] hover:border-[#62205f] bg-[#fcfaff] text-[#341648] font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-98 disabled:opacity-60"
+                    >
+                      {isBiometricBusy ? (
+                        <Loader2 className="w-5 h-5 animate-spin text-[#62205f]" style={{ color: accentColor }} />
+                      ) : (
+                        <Fingerprint className="w-5 h-5 text-[#62205f]" style={{ color: accentColor }} />
+                      )}
+                      <span>
+                        {isBiometricBusy
+                          ? 'در انتظار تأیید اثر انگشت...'
+                          : targetBiometricProfile
+                          ? `ورود سریع با اثر انگشت (${targetBiometricProfile.user.name})`
+                          : 'ورود سریع با اثر انگشت'}
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <div className="rounded-xl bg-[#fcfaff] border border-[#e5dde8] p-2.5 text-[11px] text-gray-600 flex items-center gap-2">
+                    <Fingerprint className="w-4 h-4 shrink-0 text-[#62205f]" style={{ color: accentColor }} />
+                    <span>
+                      ورود با اثر انگشت فعال است؛ پس از یک‌بار ورود با رمز عبور روی این دستگاه، دکمه اثر انگشت آماده استفاده می‌شود.
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
           </form>
         </div>
 

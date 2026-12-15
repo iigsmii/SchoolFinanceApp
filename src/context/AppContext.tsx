@@ -128,6 +128,12 @@ import {
   verifyOfflineCredential,
   removeOfflineCredential,
 } from '../utils/offlineAuth';
+import {
+  isBiometricEnabled,
+  setBiometricEnabledPref,
+  syncBiometricProfileOnPasswordLogin,
+  verifyBiometricLogin,
+} from '../utils/biometricAuth';
 
 export interface BankUploadReport {
   at: number;
@@ -349,12 +355,15 @@ interface AppContextType {
 
   // Auth
   isOfflineSession: boolean;
+  biometricEnabled: boolean;
+  setBiometricEnabled: (en: boolean) => void;
   login: (
     username: string,
     pass?: string,
     onProgress?: (percent: number, stage: string) => void,
     options?: { offlineOnly?: boolean; signal?: AbortSignal }
   ) => Promise<boolean>;
+  loginWithBiometric: (username: string) => Promise<{ ok: boolean; error?: string }>;
   reauthenticateOnline: (password: string) => Promise<{ success: boolean; error?: string; kind?: string }>;
   logout: () => void;
 }
@@ -631,6 +640,13 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const setSoundEnabled = (en: boolean) => {
     setSoundEnabledState(en);
     persistSoundEnabled(en);
+  };
+
+  // Biometric / Fingerprint login setting (defaults to enabled when supported)
+  const [biometricEnabled, setBiometricEnabledState] = useState<boolean>(() => isBiometricEnabled());
+  const setBiometricEnabled = (en: boolean) => {
+    setBiometricEnabledState(en);
+    setBiometricEnabledPref(en);
   };
 
   const normalizeSchoolName = (name: string): string => {
@@ -3793,6 +3809,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           if (bgRes.success && bgRes.user) {
             const freshUser = normalizeAuthenticatedUser(bgRes.user as User);
             await saveOfflineCredential(freshUser, rawPassword);
+            try { localStorage.setItem('school_finance_auth_token_owner', expectedUsername); } catch {}
+            void syncBiometricProfileOnPasswordLogin(freshUser);
             lastSessionAuthErrorRef.current = null;
             setIsOfflineSession(false);
             try { localStorage.removeItem('school_finance_offline_session'); } catch {}
@@ -3844,6 +3862,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         setCurrentUser(authenticatedUser);
         setCurrentScreen('dashboard');
         logActivity('ورود به سیستم', `ورود کاربر ${authenticatedUser.name}`);
+        void syncBiometricProfileOnPasswordLogin(authenticatedUser);
         refreshSessionInBackground(cleanUsername, pass);
         return true;
       }
@@ -3911,6 +3930,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       onProgress?.(90, 'ذخیره اطلاعات ورود روی دستگاه و آماده‌سازی میز کار...');
       const authenticatedUser = normalizeAuthenticatedUser(result.user as User);
       await saveOfflineCredential(authenticatedUser, pass);
+      try { localStorage.setItem('school_finance_auth_token_owner', cleanUsername); } catch {}
+      void syncBiometricProfileOnPasswordLogin(authenticatedUser);
       sessionCredRef.current = { username: cleanUsername, password: pass };
       lastSessionAuthErrorRef.current = null;
       setIsOfflineSession(false);
@@ -3943,6 +3964,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     }
     const authenticatedUser = normalizeAuthenticatedUser(result.user as User);
     await saveOfflineCredential(authenticatedUser, password);
+    try { localStorage.setItem('school_finance_auth_token_owner', cleanUsername); } catch {}
+    void syncBiometricProfileOnPasswordLogin(authenticatedUser);
     sessionCredRef.current = { username: cleanUsername, password };
     lastSessionAuthErrorRef.current = null;
     setCurrentUser(authenticatedUser);
@@ -3951,6 +3974,46 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     setSyncError(null);
     void syncWithGoogleSheets(spreadsheetId).catch((err) => console.warn('Re-auth sync failed:', err));
     return { success: true };
+  };
+
+  const loginWithBiometric = async (username: string): Promise<{ ok: boolean; error?: string }> => {
+    if (!biometricEnabled) {
+      return { ok: false, error: 'ورود با اثر انگشت در تنظیمات غیرفعال است.' };
+    }
+    const cleanUsername = username.trim();
+    const res = await verifyBiometricLogin(cleanUsername);
+    if (!res.ok) {
+      return { ok: false, error: res.error };
+    }
+    const authenticatedUser = normalizeAuthenticatedUser(res.user);
+    let hasValidToken = false;
+    try {
+      const tok = localStorage.getItem('school_finance_auth_token') || '';
+      const owner = localStorage.getItem('school_finance_auth_token_owner') || '';
+      if (tok && owner && owner !== authenticatedUser.username) {
+        localStorage.removeItem('school_finance_auth_token');
+        localStorage.removeItem('school_finance_auth_token_owner');
+      } else {
+        hasValidToken = !!tok;
+      }
+    } catch {}
+
+    sessionCredRef.current = null;
+    lastSessionAuthErrorRef.current = null;
+    setIsOfflineSession(!hasValidToken);
+    try {
+      if (!hasValidToken) localStorage.setItem('school_finance_offline_session', '1');
+      else localStorage.removeItem('school_finance_offline_session');
+    } catch {}
+    setSyncError(null);
+    setSyncStatus('idle');
+    setCurrentUser(authenticatedUser);
+    setCurrentScreen('dashboard');
+    logActivity('ورود با اثر انگشت', `ورود کاربر ${authenticatedUser.name} با حسگر اثر انگشت`);
+    if (hasValidToken) {
+      void syncWithGoogleSheets(spreadsheetId).catch((err) => console.warn('Biometric post-login sync failed:', err));
+    }
+    return { ok: true };
   };
 
   const logout = () => {
@@ -3965,6 +4028,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     lastSessionAuthErrorRef.current = null;
     try {
       localStorage.removeItem('school_finance_auth_token');
+      localStorage.removeItem('school_finance_auth_token_owner');
       localStorage.removeItem('school_finance_offline_session');
     } catch {}
     setIsOfflineSession(false);
@@ -4107,7 +4171,10 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         deletePayrollPayment,
         calculateStaffPayroll,
         isOfflineSession,
+        biometricEnabled,
+        setBiometricEnabled,
         login,
+        loginWithBiometric,
         reauthenticateOnline,
         logout,
       }}

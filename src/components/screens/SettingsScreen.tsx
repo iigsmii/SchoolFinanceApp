@@ -17,12 +17,23 @@ import {
   Users,
   CreditCard,
   Receipt,
+  Fingerprint,
+  Trash2,
 } from 'lucide-react';
 import { DEFAULT_SPREADSHEET_ID, postToAppsScript } from '../../services/googleSheets';
 import { toPersianDigits } from '../../utils/jalali';
 import packageJson from '../../../package.json';
 import { UpdateOverlay, UpdateInfo } from '../AppUpdatePrompt';
 import { BackgroundAlertsCard } from '../BackgroundAlertsCard';
+import {
+  detectBiometricSupport,
+  enrollBiometricUser,
+  hasBiometricEnrollment,
+  listBiometricProfiles,
+  removeBiometricEnrollment,
+  type BiometricProfile,
+  type BiometricSupport,
+} from '../../utils/biometricAuth';
 
 const THEME_NAMES = [
   { name: 'بنفش سلطنتی (اصلی)', color: '#62205f' },
@@ -57,6 +68,8 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
     disconnectGoogle,
     syncWithGoogleSheets,
     syncStats,
+    biometricEnabled,
+    setBiometricEnabled,
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
@@ -72,6 +85,54 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
   const [releaseForce, setReleaseForce] = useState(false);
   const [manualUpdate, setManualUpdate] = useState<UpdateInfo | null>(null);
   const [releaseBusy, setReleaseBusy] = useState(false);
+
+  const [biometricSupport, setBiometricSupport] = useState<BiometricSupport>({ supported: false, mode: 'none', label: '' });
+  const [biometricProfiles, setBiometricProfiles] = useState<BiometricProfile[]>(() => listBiometricProfiles());
+  const [biometricBusy, setBiometricBusy] = useState(false);
+  const [biometricMsg, setBiometricMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void detectBiometricSupport().then((s) => {
+      if (!cancelled) setBiometricSupport(s);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  const currentUserEnrolled = currentUser ? hasBiometricEnrollment(currentUser.username) : false;
+
+  const handleToggleBiometric = () => {
+    const next = !biometricEnabled;
+    setBiometricEnabled(next);
+    setBiometricMsg({
+      text: next ? 'ورود با اثر انگشت در صفحه ورود فعال شد.' : 'ورود با اثر انگشت غیرفعال شد.',
+      type: 'success',
+    });
+  };
+
+  const handleEnrollCurrentUser = async () => {
+    if (!currentUser || biometricBusy) return;
+    setBiometricBusy(true);
+    setBiometricMsg(null);
+    try {
+      const res = await enrollBiometricUser(currentUser);
+      setBiometricProfiles(listBiometricProfiles());
+      if (res.ok) {
+        if (!biometricEnabled) setBiometricEnabled(true);
+        setBiometricMsg({ text: `اثر انگشت برای حساب «${currentUser.name}» روی این دستگاه ثبت و تأیید شد.`, type: 'success' });
+      } else {
+        setBiometricMsg({ text: res.error, type: 'error' });
+      }
+    } finally {
+      setBiometricBusy(false);
+    }
+  };
+
+  const handleClearBiometrics = () => {
+    removeBiometricEnrollment();
+    setBiometricProfiles(listBiometricProfiles());
+    setBiometricMsg({ text: 'اثر انگشت‌های ذخیره‌شده روی این دستگاه پاک شدند.', type: 'success' });
+  };
   // Each build is stored as its own GitHub Release; typing the version fills that exact APK link
   // (only when the link is still one of this repository's release links, never a custom one).
   const handleReleaseVersionChange = (value: string) => {
@@ -200,6 +261,96 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
             {checkingUpdate ? 'در حال بررسی بروزرسانی...' : 'بررسی بروزرسانی'}
           </button>
           {updateMsg && <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 text-xs leading-6">{updateMsg}</div>}
+        </section>
+
+        {/* Biometric / Fingerprint Login Toggle & Enrollment */}
+        <section className="bg-white rounded-3xl p-5 sm:p-6 border border-[#e5dde8] shadow-xs space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-purple-50 text-[#62205f] flex items-center justify-center shrink-0">
+                <Fingerprint className="w-5 h-5" style={{ color: accentColor }} />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[#341648]">ورود با اثر انگشت (قفل زیست‌سنجی)</h3>
+                <p className="text-xs text-gray-500 mt-1 leading-relaxed">
+                  {biometricSupport.supported
+                    ? `سنسور شناسایی‌شده: ${biometricSupport.label}`
+                    : 'سنسور اثر انگشت در این مرورگر/پنجره شناسایی نشد یا هنوز تنظیم نشده است.'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={biometricEnabled}
+              onClick={handleToggleBiometric}
+              className={`shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all ${
+                biometricEnabled
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : 'bg-gray-100 border-gray-300 text-gray-600'
+              }`}
+            >
+              {biometricEnabled ? 'فعال است' : 'غیرفعال است'}
+            </button>
+          </div>
+
+          {biometricEnabled && biometricSupport.supported && currentUser && (
+            <div className="rounded-2xl bg-[#fcfaff] border border-[#ede5ef] p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-[#341648]">وضعیت حساب فعلی ({currentUser.name}):</span>
+                <span
+                  className={`px-2.5 py-1 rounded-lg font-bold ${
+                    currentUserEnrolled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {currentUserEnrolled ? 'اثر انگشت ثبت شده است' : 'هنوز روی این دستگاه ثبت نشده'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleEnrollCurrentUser()}
+                  disabled={biometricBusy}
+                  className="flex-1 min-w-[180px] px-4 py-2.5 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-2 transition-all active:scale-98 disabled:opacity-60"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  <Fingerprint className="w-4 h-4" />
+                  <span>
+                    {biometricBusy
+                      ? 'در انتظار تأیید اثر انگشت...'
+                      : currentUserEnrolled
+                      ? 'تأیید و ثبت مجدد اثر انگشت'
+                      : 'فعال‌سازی و ثبت اثر انگشت همین حساب'}
+                  </span>
+                </button>
+
+                {biometricProfiles.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearBiometrics}
+                    className="px-3.5 py-2.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>حذف اثر انگشت‌های دستگاه</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {biometricMsg && (
+            <div
+              className={`p-3 rounded-xl text-xs font-semibold border ${
+                biometricMsg.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              {biometricMsg.text}
+            </div>
+          )}
         </section>
 
         </>}

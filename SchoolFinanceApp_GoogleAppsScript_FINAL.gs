@@ -3348,23 +3348,25 @@ function bankUntag_(b){
 function bankActionableRows_(onlyIds){
   const rules=bankRulesLoad_();
   const excluded=(Array.isArray(rules.excludedAccountSuffixes)?rules.excludedAccountSuffixes:[]).map(String);
-  const managers=rows_('Managers').filter(x=>String(x.obj.role)==='manager'&&String(x.obj.active).toLowerCase()!=='false');
+  const allActiveUsers=rows_('Managers').filter(x=>String(x.obj.active).toLowerCase()!=='false');
+  const managers=allActiveUsers.filter(x=>String(x.obj.role)==='manager');
+  const cardUsers=allActiveUsers.filter(x=>['manager','senior','admin'].indexOf(String(x.obj.role||'').toLowerCase())>=0);
   const nm=v=>String(v||'').replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[ً-ٰٟ]/g,'').replace(/[\s‌‏\-_.،,:;()]+/g,'').toLowerCase();
   const cardOwners=card=>{
     // A saved manager ID can become stale after manager records are migrated/recreated.
     // Do not stop at an unmatched ID: resolve the owner by the saved manager name as fallback.
     const managerId=card.managerId!==undefined?card.managerId:(card.manager_id!==undefined?card.manager_id:'');
     if(String(managerId||'')!==''){
-      const m=managers.find(x=>String(x.obj.id)===String(managerId));
+      const m=cardUsers.find(x=>String(x.obj.id)===String(managerId));
       if(m)return [String(m.obj.id)];
     }
     const own=nm(card.managerName||card.manager_name);if(!own)return [];
-    const exact=managers.filter(x=>nm(x.obj.name)===own);
+    const exact=cardUsers.filter(x=>nm(x.obj.name)===own);
     if(exact.length===1)return [String(exact[0].obj.id)];
     if(exact.length>1)return [];
     // Permit a unique shortened/expanded name match (e.g. "هاشمیان" vs "علی هاشمیان"),
     // but never assign a card ambiguously to multiple managers.
-    const partial=managers.filter(x=>{const n=nm(x.obj.name);return n&&n.length>=4&&own.length>=4&&(own.indexOf(n)>=0||n.indexOf(own)>=0);});
+    const partial=cardUsers.filter(x=>{const n=nm(x.obj.name);return n&&n.length>=4&&own.length>=4&&(own.indexOf(n)>=0||n.indexOf(own)>=0);});
     return partial.length===1?[String(partial[0].obj.id)]:[];
   };
   const cards=(Array.isArray(rules.pettyCashCards)?rules.pettyCashCards:[]).filter(c=>c&&c.active!==false&&String(c.active).toLowerCase()!=='false');
@@ -3392,7 +3394,7 @@ function bankActionableRows_(onlyIds){
       balance:d.balance!==''&&d.balance!==undefined?Number(d.balance):undefined,settlement_date:String(d.settlement_date||''),account_suffix:String(d.account_suffix||''),
       destination_card:String(d.destination_card_number||''),assigned_student_id:assignedStudentId||undefined,
       assigned_student_name:String(annotation.student_name||studentNames[String(assignedStudentId)]||''),
-      assigned_purpose:String(annotation.purpose||''),kind:'unassigned',manager_ids:[],card:''};
+      assigned_purpose:String(annotation.purpose||''),kind:'unassigned',manager_ids:[],card:'',card_owner_name:''};
     rec.school_id=String(o.school_id==null?'':o.school_id).trim();
     if(rec.school_id==='0')rec.school_id='';
     // A row with a POS terminal belongs only to the school that registered that terminal (stale tags are ignored).
@@ -3412,6 +3414,7 @@ function bankActionableRows_(onlyIds){
       if(card&&Number(card.bankAccountId)>0){const acc=accounts[String(card.bankAccountId)];if(acc)linkedOk=rec.bank_account===String(acc.account_number||'')||rec.bank_account===String(acc.name||'');}
       if(card&&linkedOk){
         rec.kind='petty';rec.card=rec.source_card;rec.manager_ids=cardOwners(card);
+        rec.card_owner_name=String(card.managerName||card.manager_name||'');
         if(!rec.school_id&&Number(card.schoolId)>0)rec.school_id=String(card.schoolId);
         out.push(rec);return;
       }
