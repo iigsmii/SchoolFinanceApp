@@ -10,6 +10,8 @@ export interface ShaparakSummary {
   settledTotal: number;
   /** Aggregates whose card-reader rows were not imported (they cannot exist without them). */
   missing: BankTransaction[];
+  /** Card-reader rows whose settlement day already passed but that no aggregate deposit explains. */
+  unmatchedDetails?: { day: string; terminal: string; gross: number; count: number }[];
 }
 
 interface Props {
@@ -170,10 +172,26 @@ export const BankTodoPanel: React.FC<Props> = ({ report, shaparak, schools, busy
                 {shaparak.missing.length.toLocaleString('fa-IR')} واریز تجمیعی به مبلغ {formatRial(shaparak.missing.reduce((n, r) => n + Number(r.amount || 0), 0))} ریال ریز تراکنش ندارد. هر واریز تجمیعی جمع تراکنش‌های کارتخوان روزهای قبل است (در تعطیلی‌ها ممکن است دیرتر واریز شود)، پس ریز آن هنوز وارد نشده است. گزارش پوز این روزها را وارد کنید:
               </p>
               <div className="flex flex-wrap gap-1.5">
-                {Array.from(new Set(shaparak.missing.map((r) => r.date))).sort().map((d) => (
-                  <span key={d} className="px-2 py-1 rounded-lg bg-white border border-amber-200 text-[11px] font-bold text-amber-900">{jalaliFromGregorian(d)}</span>
+                {Object.entries(
+                  shaparak.missing.reduce<Record<string, { total: number; count: number }>>((acc, r) => {
+                    const day = acc[r.date] || { total: 0, count: 0 };
+                    day.total += Number(r.amount || 0);
+                    day.count += 1;
+                    acc[r.date] = day;
+                    return acc;
+                  }, {}),
+                ).sort(([a], [b]) => a.localeCompare(b)).map(([d, v]) => (
+                  <span key={d} className="px-2 py-1 rounded-lg bg-white border border-amber-200 text-[11px] font-bold text-amber-900">
+                    {jalaliFromGregorian(d)} · {formatRial(v.total)}
+                    {v.count > 1 ? ` (${v.count.toLocaleString('fa-IR')} واریز)` : ''}
+                  </span>
                 ))}
               </div>
+              {shaparak.unmatchedDetails && shaparak.unmatchedDetails.length > 0 && (
+                <p className="text-[11px] text-amber-900/80 leading-relaxed">
+                  برعکسِ آن: {shaparak.unmatchedDetails.reduce((n, g) => n + g.count, 0).toLocaleString('fa-IR')} تراکنش کارتخوان به مبلغ {formatRial(shaparak.unmatchedDetails.reduce((n, g) => n + g.gross, 0))} ریال هم هست که تاریخ واریزشان گذشته ولی هیچ تجمیعی با مبلغ برابر ندارند. اگر مبلغ واریزهای بالا از این بیشتر است، فقط به همان اندازه ریز پوز کم است.
+                </p>
+              )}
             </>
           )}
         </div>

@@ -72,6 +72,7 @@ try {
     const detailTotal = rows.filter((x) => r.coveredDetailIds.has(x.id)).reduce((s, x) => s + x.amount, 0);
     const aggTotal = rows.filter((x) => r.settledAggregateIds.has(x.id)).reduce((s, x) => s + x.amount, 0);
     assert.equal(detailTotal, 161850000);
+    assert.deepEqual(r.unmatchedDetails, [], 'every imported card-reader row is explained by an aggregate');
     assert.equal(aggTotal, detailTotal);
   }
 
@@ -153,6 +154,19 @@ try {
     assert.ok(Date.now() - t < 5000, `search took ${Date.now() - t}ms`);
     assert.equal(r.settledAggregateIds.size, 0);
     assert.equal(r.missingAggregateIds.size, 200);
+  }
+
+  // --- card-reader rows that no aggregate explains are reported (the opposite gap) --------------
+  {
+    const rows = [
+      agg(1, '2026-11-01', 60000000),
+      pos(10, '2026-10-31', 60000000, '111', '2026-11-01', 0),
+      pos(11, '2026-10-31', 80000000, '222', '2026-11-01', 0),
+      pos(12, '2026-10-31', 20000000, '222', '2026-11-01', 0),
+    ];
+    const r = groupShaparakSettlements(rows);
+    assert.deepEqual([...r.settledAggregateIds], [1]);
+    assert.deepEqual(r.unmatchedDetails, [{ day: '2026-11-01', terminal: '222', gross: 100000000, count: 2 }]);
   }
 
   // --- empty / junk input is safe ----------------------------------------------------------------

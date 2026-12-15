@@ -42,8 +42,18 @@ export interface ShaparakAggregateMatch {
   lastSettlementDay: string;
 }
 
+/** Card-reader rows of one terminal and settlement day that no aggregate deposit accounts for (yet). */
+export interface ShaparakUnmatchedDetails {
+  day: string;
+  terminal: string;
+  gross: number;
+  count: number;
+}
+
 export interface ShaparakSettlementResult {
   matches: Map<number, ShaparakAggregateMatch>;
+  /** Detail groups left over after matching, oldest first. */
+  unmatchedDetails: ShaparakUnmatchedDetails[];
   settledAggregateIds: Set<number>;
   missingAggregateIds: Set<number>;
   coveredDetailIds: Set<number>;
@@ -167,8 +177,14 @@ export function groupShaparakSettlements(rows: readonly Row[]): ShaparakSettleme
     });
   });
 
+  const unmatchedDetails: ShaparakUnmatchedDetails[] = Array.from(free)
+    .map((key) => groups.get(key)!)
+    .sort((a, b) => (a.day - b.day) || a.terminal.localeCompare(b.terminal))
+    .map((g) => ({ day: dayText(g.day), terminal: g.terminal, gross: g.gross, count: g.rows.length }));
+
   return {
     matches,
+    unmatchedDetails,
     settledAggregateIds,
     missingAggregateIds,
     coveredDetailIds,
