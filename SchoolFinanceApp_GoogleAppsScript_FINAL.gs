@@ -1969,8 +1969,12 @@ function bank_(b) {
 function bankAnnotationSave_(b){
   const u=auth_(b);
   const schoolId=String(b.school_id||(userSchoolIds_(u).length===1?userSchoolIds_(u)[0]:''));
-  if(u.role!=='senior' && u.role!=='admin' && !userCanAccessSchool_(u,schoolId)) throw new Error('دسترسی به این مدرسه مجاز نیست.');
   const date=String(b.date||'').trim(), amount=Number(b.amount||0), tracking=String(b.tracking_code||'').trim(), account=String(b.bank_account||'').trim();
+  if(u.role!=='senior' && u.role!=='admin' && !userCanAccessSchool_(u,schoolId)){
+    const card=digits_(b.card_number||'');
+    const ownsPetty=card&&bankActionableRows_().some(r=>r.kind==='petty'&&r.manager_ids.indexOf(String(u.id))>=0&&String(r.school_id||'')===schoolId&&bankAmount_(r.amount)===amount&&bankToIsoDate_(r.date)===bankToIsoDate_(date)&&digits_(r.card||'')===card&&(!account||!r.bank_account||String(r.bank_account)===account));
+    if(!ownsPetty)throw new Error('دسترسی به این مدرسه مجاز نیست.');
+  }
   if(!date || !amount) throw new Error('تاریخ و مبلغ تراکنش برای ثبت تخصیص الزامی است.');
   const key=bankAnnotationKey_({school_id:schoolId,date:date,amount:amount,tracking_code:tracking,bank_account:account});
   // Inside bank_batch (bankBatchCtx_ set) the annotations are looked up in a per-batch Map and NEW rows are queued
@@ -2201,7 +2205,9 @@ function bankBatch_(b){
   return {success:true,results:results};
 }
 function bankMatch_(b) {
-  auth_(b,['senior','admin']);
+  const actor=auth_(b);
+  const senior=isSenior_(actor);
+  let managerOwnedRow=null;
   const bankAll=rows_('Bank'); // read once: each full-sheet read is slow and the script lock is held meanwhile
   const bx=bankBatchCtx_?bankBatchIndex_():null; // inside bank_batch: Map lookups instead of a full scan per item
   let hit=(bx?bx.bankById.get(String(b.id)):bankAll.find(x=>String(x.obj.id)===String(b.id)))||null;
@@ -2234,6 +2240,10 @@ function bankMatch_(b) {
     hit=cands[0]||null;
   }
   if(!hit) throw new Error('تراکنش بانکی با این مبلغ و کد پیگیری/مرجع در شیت «Bank» یافت نشد؛ صورتحساب بانک را دوباره وارد کنید یا کد را اصلاح کنید.');
+  if(!senior){
+    managerOwnedRow=bankActionableRows_().find(r=>String(r.id)===String(hit.obj.id)&&r.manager_ids.indexOf(String(actor.id))>=0)||null;
+    if(!managerOwnedRow)throw new Error('این ردیف بانکی در فهرست اقدام مجاز شما نیست؛ فقط تراکنش‌های مدرسه یا کارت تن‌خواه خودتان قابل ثبت است.');
+  }
   let transactionId=String(b.transaction_id||'');
   if(b.source_type && String(b.source_type)!=='ledger' && b.source_id!==undefined && String(b.source_id)!==''){
     const kinds=String(b.source_type)==='expense'?['expense']:String(b.source_type)==='claim_settlement'?['claim_settlement']:['payment','debt'];
@@ -2272,13 +2282,20 @@ function bankMatch_(b) {
     if(!chequeRow||String(chequeRow.obj.collection_status)!=='cleared') throw new Error('این چک هنوز توسط مدیر ارشد «وصول‌شده» تأیید نشده است؛ ابتدا چک را سرحساب و در سررسید وصول کنید.');
   }
   if(!bankEligible_(tx.obj))throw new Error('این تراکنش نقدی، بدهی یا هزینه شخصی قابل تطبیق بانکی نیست.');
+  if(!senior){
+    const allowedSchools=new Set(userSchoolIds_(actor).map(String));
+    if(managerOwnedRow.kind==='petty'&&managerOwnedRow.school_id)allowedSchools.add(String(managerOwnedRow.school_id));
+    const txSchools=bankTxSchoolIds_(tx.obj).map(String);
+    if(!allowedSchools.size||!txSchools.length||!txSchools.every(id=>allowedSchools.has(id)))throw new Error('شما فقط مجاز به تطبیق اسناد مدرسه یا کارت تن‌خواه متعلق به خودتان هستید.');
+    if(b.school_id&&String(b.school_id)!=='0'&&!allowedSchools.has(String(b.school_id)))throw new Error('مدرسه انتخاب‌شده خارج از محدوده دسترسی شماست.');
+  }
   const linkedElsewhere=bx
     ?Array.from(bx.banksByTx.get(transactionId)||[]).some(x=>String(x.obj.id)!==String(hit.obj.id))
     :bankAll.some(x=>String(x.obj.matched_transaction_id||'')===transactionId&&String(x.obj.id)!==String(hit.obj.id));
   if(linkedElsewhere)
     throw new Error('این تراکنش به ردیف بانکی دیگری متصل است.');
   if(String(tx.obj.kind)==='debt') throw new Error('بدهی دانش‌آموز قابل تطبیق با بانک نیست.');
-  const bankSid=String(hit.obj.school_id||'').trim();
+  const bankSid=String(!senior&&managerOwnedRow?managerOwnedRow.school_id||'':hit.obj.school_id||'').trim();
   if(bankSid!==''&&bankSid!=='0'&&bankTxSchoolIds_(tx.obj).indexOf(bankSid)<0) throw new Error('تراکنش بانکی و تراکنش نرم‌افزار باید متعلق به یک مدرسه باشند.');
   const bankAmount=Number(hit.obj.amount);
   const txAmount=Number(tx.obj.amount);
@@ -2289,7 +2306,7 @@ function bankMatch_(b) {
   if(String(hit.obj.matched_transaction_id||'')!==transactionId && truthy_(hit.obj.matched) && existingBankLink!==transactionId) throw new Error('وضعیت این ردیف بانکی قبلاً تطبیق‌شده است اما شناسه سند آن مشخص نیست؛ بررسی دستی لازم است.');
   if(truthy_(tx.obj.reconciled) && truthy_(tx.obj.approved) && String(hit.obj.matched_transaction_id)!==transactionId) throw new Error('این تراکنش قبلاً تطبیق و تأیید شده است.');
   const prevLinkedTx=String(hit.obj.matched_transaction_id||'');
-  const keepSchool=(!bankSid||bankSid==='0')?tx.obj.school_id:hit.obj.school_id;
+  const keepSchool=(!bankSid||bankSid==='0')?tx.obj.school_id:(!senior&&managerOwnedRow&&managerOwnedRow.school_id?managerOwnedRow.school_id:hit.obj.school_id);
   updateRow_('Bank',hit.row,[
     hit.obj.id,hit.obj.date,keepSchool,hit.obj.amount,hit.obj.description,
     hit.obj.tracking_code,hit.obj.bank_account,hit.obj.created_at,transactionId,

@@ -142,7 +142,7 @@ export const App: React.FC = () => {
       case 'report':
         return <ReportScreen />;
       case 'bank':
-        return isSenior ? <BankScreen /> : <DashboardScreen />;
+        return <BankScreen />;
       case 'bank_accounts':
         return isSenior ? <BankAccountsScreen /> : <DashboardScreen />;
       case 'managers':
