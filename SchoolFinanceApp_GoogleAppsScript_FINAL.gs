@@ -3360,6 +3360,8 @@ function bankActionableRows_(onlyIds){
   const termMap=bankTerminalMap_(rules);
   const posAcc={};(Array.isArray(rules.posAccounts)?rules.posAccounts:[]).forEach(x=>{if(x&&Number(x.schoolId)>0&&Number(x.bankAccountId)>0)posAcc[String(x.schoolId)]=String(x.bankAccountId);});
   const detail={};rows_('BankDetails').forEach(x=>detail[String(x.obj.bank_id)]=x.obj);
+  const annotations={};rows_('BankAnnotations').forEach(x=>{annotations[bankAnnotationKey_(x.obj)]=x.obj;annotations[bankAnnotationAltKey_(x.obj)]=x.obj;});
+  const studentNames={};rows_('Students').forEach(x=>{studentNames[String(x.obj.id)]=String(x.obj.name||'');});
   const out=[];
   rows_('Bank').forEach(x=>{
     const o=x.obj;
@@ -3370,9 +3372,16 @@ function bankActionableRows_(onlyIds){
     if(suffix&&excluded.indexOf(suffix)>=0)return;
     const direction=String(d.direction||'unknown');
     if(bankIsFeeRow_(o,d))return;
+    const annotation=annotations[bankAnnotationKey_(o)]||annotations[bankAnnotationAltKey_(o)]||{};
+    const assignedStudentId=Number(annotation.student_id||0);
     const rec={id:o.id,date:String(o.date||''),amount:bankAmount_(o.amount),description:String(o.description||''),direction:direction,
-      school_id:String(o.school_id==null?'':o.school_id).trim(),bank_account:String(o.bank_account||''),terminal:String(d.terminal_number||''),
-      source_card:digits_(d.source_card_number||''),kind:'unassigned',manager_ids:[],card:''};
+      bank_account:String(o.bank_account||''),terminal:String(d.terminal_number||''),source_card:digits_(d.source_card_number||''),
+      reference_number:String(d.reference_number||''),pos_reference_code:String(d.pos_reference_code||''),transaction_time:String(d.transaction_time||''),
+      balance:d.balance!==''&&d.balance!==undefined?Number(d.balance):undefined,settlement_date:String(d.settlement_date||''),account_suffix:String(d.account_suffix||''),
+      destination_card:String(d.destination_card_number||''),assigned_student_id:assignedStudentId||undefined,
+      assigned_student_name:String(annotation.student_name||studentNames[String(assignedStudentId)]||''),
+      assigned_purpose:String(annotation.purpose||''),kind:'unassigned',manager_ids:[],card:''};
+    rec.school_id=String(o.school_id==null?'':o.school_id).trim();
     if(rec.school_id==='0')rec.school_id='';
     // A row with a POS terminal belongs only to the school that registered that terminal (stale tags are ignored).
     rec.school_ids=[];
@@ -3405,7 +3414,11 @@ function bankTodo_(b){
   const u=auth_(b);
   let rows=bankActionableRows_();
   if(!isSenior_(u))rows=rows.filter(r=>r.manager_ids.indexOf(String(u.id))>=0);
-  return {success:true,data:rows.slice(0,500),total:rows.length};
+  const total=rows.length;
+  const offset=Math.max(0,Number(b&&b.offset)||0);
+  const requested=Number(b&&b.limit)||500;
+  const limit=Math.max(1,Math.min(500,requested));
+  return {success:true,data:rows.slice(offset,offset+limit),total:total,offset:offset,has_more:offset+limit<total};
 }
 /** Sends ONE digest message per responsible manager (petty-card owner) or per school, only for rows that have not been
  *  announced before (the row ids are stored in the message marker). onlyIds limits it to freshly imported rows. */

@@ -8,6 +8,7 @@ import { formatRial, jalaliFromGregorian } from '../../utils/jalali';
 import { setNavHint } from '../../utils/alerts';
 import { userAssignedSchoolIds } from '../../utils/staffHelpers';
 import type { BankTransaction } from '../../types';
+import { idbGet, idbSet } from '../../services/idb';
 
 interface TodoRow {
   id: number;
@@ -31,6 +32,9 @@ interface TodoRow {
   settlement_date?: string;
   account_suffix?: string;
   destination_card?: string;
+  assigned_student_id?: number;
+  assigned_student_name?: string;
+  assigned_purpose?: string;
 }
 const directionLabel = (v?: string) => v === 'withdrawal' ? 'برداشت' : v === 'pos_sale' ? 'فروش پایانه' : v === 'deposit' ? 'واریز' : 'نامشخص';
 const kindLabel = (v?: string) => v === 'petty' ? 'کارت تن‌خواه' : v === 'shared' ? 'پایانه مشترک' : v === 'school' ? 'مدرسه' : 'بدون مسئول مشخص';
@@ -51,16 +55,44 @@ export const BankTodoScreen: React.FC = () => {
   const [toDate, setToDate] = useState('');
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<number[]>([]);
-  const load = useCallback(async () => {
+  const cacheKey = `bank_todo_rows_${String(currentUser?.id || 'unknown')}`;
+  const load = useCallback(async (force = false) => {
+    if (!force) {
+      try {
+        const cached = await idbGet<{ rows: TodoRow[]; savedAt: number }>(cacheKey);
+        if (cached && Array.isArray(cached.rows)) {
+          setRows(cached.rows);
+          setLoading(false);
+          setError('');
+          return;
+        }
+      } catch (e) { console.warn('Could not read bank todo cache', e); }
+    }
     setLoading(true); setError('');
     try {
-      const result = await postToAppsScript({ action: 'bank_todo' });
-      if (!result?.success || !Array.isArray(result.data)) throw new Error(result?.error || 'دریافت فهرست تراکنش‌ها ناموفق بود.');
-      setRows(result.data);
+      const allRows: TodoRow[] = [];
+      const pageSize = 500;
+      let offset = 0;
+      let total = Number.POSITIVE_INFINITY;
+      while (offset < total) {
+        const result = await postToAppsScript({ action: 'bank_todo', limit: pageSize, offset });
+        if (!result?.success || !Array.isArray(result.data)) throw new Error(result?.error || 'دریافت فهرست تراکنش‌ها ناموفق بود.');
+        if (offset === 0 && result.total > result.data.length && result.has_more === undefined && result.offset === undefined) {
+          throw new Error('برای دریافت همه ردیف‌ها، نسخه جدید سرویس Google Apps Script باید منتشر شود؛ فعلاً اطلاعات قبلی گوشی حفظ شده است.');
+        }
+        allRows.push(...result.data);
+        total = Number(result.total ?? allRows.length);
+        if (result.has_more === false || result.data.length === 0) break;
+        offset += result.data.length;
+        if (result.has_more === undefined && offset >= total) break;
+      }
+      setRows(allRows);
+      const saved = await idbSet(cacheKey, { rows: allRows, savedAt: Date.now() });
+      if (!saved) console.warn('Bank todo list could not be persisted to IndexedDB.');
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setLoading(false); }
-  }, []);
-  useEffect(() => { void load(); }, [load]);
+  }, [cacheKey]);
+  useEffect(() => { void load(false); }, [load]);
 
   const schoolName = (id: number) => schools.find(s => Number(s.id) === id)?.name || `مدرسه ${id}`;
   const managers = useMemo(() => users.filter(u => u.role === 'manager'), [users]);
@@ -107,7 +139,7 @@ export const BankTodoScreen: React.FC = () => {
       <section className="rounded-3xl bg-white border border-[#e5dde8] p-4 sm:p-5 space-y-3 shadow-sm">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2"><span className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center"><Landmark className="w-5 h-5"/></span><div><h2 className="font-black text-[#341648]">پیگیری ردیف‌های بانکی ثبت‌نشده</h2><p className="text-[11px] text-gray-500 mt-1">هر ردیف تا زمان ثبت یا تطبیق در این فهرست باقی می‌ماند.</p></div></div>
-          <button onClick={() => void load()} disabled={loading} className="p-2.5 rounded-xl border border-gray-200 text-gray-600 disabled:opacity-50" title="به‌روزرسانی"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`}/></button>
+          <button onClick={() => void load(true)} disabled={loading} className="p-2.5 rounded-xl border border-gray-200 text-gray-600 disabled:opacity-50" title="به‌روزرسانی"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`}/></button>
         </div>
         {isSenior ? <div className="space-y-2"><label className="text-xs font-bold text-gray-600">انتخاب مدرسه یا مرکز</label><SchoolSelect schools={schools} value={selectedSchool} onChange={v=>setSelectedSchool(Number(v))} includeAll allValue={0} allLabel="همه مدارس و مراکز"/></div> : allowedSchoolIds.length > 1 ? <div className="space-y-2"><label className="text-xs font-bold text-gray-600">مدرسه مجاز</label><SchoolSelect schools={schools.filter(s=>allowedSchoolIds.includes(Number(s.id)))} value={selectedSchool} onChange={v=>setSelectedSchool(Number(v))}/></div> :
           <div className="rounded-xl bg-purple-50 border border-purple-100 px-3 py-2 text-xs font-bold text-purple-800">{currentUser?.school_name || 'مدرسه شما'}</div>}
@@ -147,14 +179,13 @@ export const BankTodoScreen: React.FC = () => {
            </button>
            {isOpen && <div className="border-t border-gray-100 p-3 sm:p-4 space-y-3">
              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{[
-               ['شناسه ردیف بانکی',row.id],['تاریخ میلادی',row.date],['مبلغ',formatRial(Number(row.amount||0))+' ریال'],['جهت',directionLabel(row.direction)],['حساب بانکی',row.bank_account],['شماره پایانه',row.terminal || bank?.terminal_number],['کارت مبدأ',row.source_card || bank?.source_card_number],['کارت مقصد',bank?.destination_card_number || row.destination_card],['شماره پیگیری',bank?.tracking_code || row.tracking_code],['شماره مرجع',bank?.reference_number || row.reference_number],['کد مرجع پوز',bank?.pos_reference_code || row.pos_reference_code],['ساعت تراکنش',bank?.transaction_time || row.transaction_time],['موجودی پس از تراکنش',bank?.balance==null?'':formatRial(Number(bank.balance))+' ریال'],['تاریخ تسویه',bank?.settlement_date || row.settlement_date],['شناسه حساب',bank?.account_suffix || row.account_suffix],['نوع انتساب',kindLabel(row.kind)],['مدیران مسئول',managerNames(row.manager_ids)],['کارت تن‌خواه',row.card || '—'],['دانش‌آموز مرتبط',bank?.assigned_student_name || '—'],['هدف/شرح انتساب',bank?.assigned_purpose || '—']
+               ['شناسه ردیف بانکی',row.id],['تاریخ میلادی',row.date],['مبلغ',formatRial(Number(row.amount||0))+' ریال'],['جهت',directionLabel(row.direction)],['حساب بانکی',row.bank_account],['شماره پایانه',row.terminal || bank?.terminal_number],['کارت مبدأ',row.source_card || bank?.source_card_number],['کارت مقصد',bank?.destination_card_number || row.destination_card],['شماره پیگیری',bank?.tracking_code || row.tracking_code],['شماره مرجع',bank?.reference_number || row.reference_number],['کد مرجع پوز',bank?.pos_reference_code || row.pos_reference_code],['ساعت تراکنش',bank?.transaction_time || row.transaction_time],['موجودی پس از تراکنش',bank?.balance==null?'':formatRial(Number(bank.balance))+' ریال'],['تاریخ تسویه',bank?.settlement_date || row.settlement_date],['شناسه حساب',bank?.account_suffix || row.account_suffix],['نوع انتساب',kindLabel(row.kind)],['مدیران مسئول',managerNames(row.manager_ids)],['کارت تن‌خواه',row.card || '—'],['دانش‌آموز مرتبط',row.assigned_student_name || bank?.assigned_student_name || 'هنوز تعیین نشده؛ نیازمند انتساب'],['هدف/شرح انتساب',row.assigned_purpose || bank?.assigned_purpose || 'هنوز ثبت نشده']
              ].filter(([,v])=>v!==undefined&&v!==null&&v!=='').map(([label,value])=><div key={String(label)} className="rounded-xl bg-gray-50 p-2"><div className="text-[10px] text-gray-500">{label}</div><div className="mt-1 text-[11px] font-bold text-gray-800 break-words">{String(value)}</div></div>)}</div>
              <div className="rounded-xl bg-slate-50 p-3"><div className="text-[10px] text-gray-500 mb-1">شرح کامل ردیف</div><p className="text-xs leading-6 text-gray-800 break-words">{row.description || 'شرحی ثبت نشده است.'}</p></div>
              <button onClick={()=>openInBank(Number(row.id))} className="w-full rounded-xl bg-purple-700 text-white py-3 text-xs font-black flex items-center justify-center gap-2"><ArrowLeftRight className="w-4 h-4"/> رفتن به تطبیق بانک و ثبت این تراکنش</button>
            </div>}
          </article>;
        })}</section>}
-      {rows.length >= 500 && <p className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">سرور حداکثر ۵۰۰ ردیف اخیر را در پاسخ این درخواست برمی‌گرداند؛ برای نمایش همه سوابق، باید محدودیت خروجی سرویس نیز افزایش یابد.</p>}
     </main>
   </div>;
 };
