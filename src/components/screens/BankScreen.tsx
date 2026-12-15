@@ -349,7 +349,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   const effectiveFeeSchoolId = inferredAccountSchoolId || feeTargetSchoolId || 0;
 
   // Stream of a bank row: pos / petty / fees / other
-  const getTransactionStream = (row: BankTransaction) => classifyStream(row, terminalRegistry, pettyCashCards, selectedBankAccount);
+  const getTransactionStream = (row: BankTransaction) => classifyStream(row, terminalRegistry, effectivePettyCashCards, selectedBankAccount);
 
   // Stream, matched book transaction, and responsible school/manager for every bank row.
   // A row without a registered terminal or card stays unassigned (school 0) until matched.
@@ -498,7 +498,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
       return true;
     });
-  }, [enrichedBankRows, isSenior, currentUser, selectedSchoolId, selectedBankAccount, streamFilter, statusFilter, dateFilter, deferredSearchQuery]);
+  }, [enrichedBankRows, isSenior, currentUser, managerTodoRows, selectedSchoolId, selectedBankAccount, streamFilter, statusFilter, dateFilter, deferredSearchQuery]);
 
   // Subsets
   const unmatchedRows = useMemo(() => visibleBankRows.filter((r) => !r.reconciled && r.shaparak !== 'aggregate_settled'), [visibleBankRows]);
