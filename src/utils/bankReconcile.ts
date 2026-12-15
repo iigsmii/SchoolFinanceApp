@@ -199,7 +199,7 @@ export function classifyStream(row: BankTransaction, registry: TerminalRegistry,
 export const bankAccountSchoolIds = (account: Pick<BankAccount, 'school_id' | 'school_ids'> | null | undefined): number[] => {
   if (!account) return [];
   const raw: any = account.school_ids;
-  const values = Array.isArray(raw) ? raw : String(raw || '').split(/[,،;؛\\s]+/);
+  const values = Array.isArray(raw) ? raw : String(raw || '').split(/[,،;؛\s]+/);
   const ids = Array.from(new Set(values.map(Number).filter((id) => Number.isFinite(id) && id > 0)));
   if (!ids.length && Number(account.school_id) > 0) ids.push(Number(account.school_id));
   return ids;
