@@ -2808,8 +2808,9 @@ function bankReconcile_(b){
       const z=bankRec.obj,zid=String(z.id),t=txRec.obj,tIdStr=String(t.id);
       usedBankIds[zid]=true;usedTxIds[tIdStr]=true;
       bankByMatchedTx[tIdStr]=bankRec;
-      const keepSid=normSchool(z.school_id)||String(t.school_id||'');
-      if(!truthy_(z.matched)||String(z.matched_transaction_id||'')!==tIdStr||normSchool(z.school_id)===''){
+      const rowOwner=bankOwnerOf(z,bankDetailById[zid]||{});
+      const keepSid=rowOwner.schoolIds.length>1?String(t.school_id||''):(normSchool(z.school_id)||String(t.school_id||''));
+      if(!truthy_(z.matched)||String(z.matched_transaction_id||'')!==tIdStr||normSchool(z.school_id)===''||String(z.school_id)!==String(keepSid)){
         updateRow_('Bank',bankRec.row,[z.id,z.date,keepSid,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,tIdStr,true,z.approved]);
       }
       if(!truthy_(t.reconciled)){
