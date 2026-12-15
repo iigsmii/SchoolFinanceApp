@@ -118,11 +118,6 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
   // Pull the bank lists on open so they never need a manual full sync.
   useEffect(() => {
-    const hint = takeNavHint('bank');
-    if (hint?.startsWith('row:')) {
-      const id = Number(hint.slice(4));
-      if (Number.isFinite(id) && id > 0) setInitialRowId(id);
-    }
     void refreshBankData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSenior]);
@@ -2799,6 +2794,11 @@ export const BankScreen: React.FC = () => {
   const [initialRowId, setInitialRowId] = useState<number | null>(null);
 
   useEffect(() => {
+    const hint = takeNavHint('bank');
+    if (hint?.startsWith('row:')) {
+      const id = Number(hint.slice(4));
+      if (Number.isFinite(id) && id > 0) setInitialRowId(id);
+    }
     void refreshBankData();
     if (!isSenior) {
       let cancelled = false;

@@ -51,7 +51,7 @@ export const ManagerBankTodoWidget: React.FC = () => {
           </div>)}
         </div>
         {rows.length > 5 && <p className="text-[10px] text-gray-500 text-center">{(rows.length - 5).toLocaleString('fa-IR')} مورد دیگر در صفحه تطبیق بانکی</p>}
-        <button type="button" onClick={openBank} className="w-full py-2.5 rounded-xl border border-purple-200 bg-purple-50 text-purple-800 text-xs font-black">مشاهده و ثبت همه تراکنش‌ها</button>
+        <button type="button" onClick={() => openBank()} className="w-full py-2.5 rounded-xl border border-purple-200 bg-purple-50 text-purple-800 text-xs font-black">مشاهده و ثبت همه تراکنش‌ها</button>
       </>}
     </section>
   );
