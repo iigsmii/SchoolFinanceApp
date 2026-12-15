@@ -2279,7 +2279,8 @@ function bankMatch_(b) {
   }
   if(!bankEligible_(tx.obj))throw new Error('این تراکنش نقدی، بدهی یا هزینه شخصی قابل تطبیق بانکی نیست.');
   if(!senior){
-    const allowedSchools=new Set(userSchoolIds_(actor).concat(managerOwnedRow.school_id?[String(managerOwnedRow.school_id)]:[],Array.isArray(managerOwnedRow.school_ids)?managerOwnedRow.school_ids.map(String):[]).filter(Boolean).map(String));
+    const allowedSchools=new Set(userSchoolIds_(actor).map(String));
+    if(managerOwnedRow.kind==='petty'&&managerOwnedRow.school_id)allowedSchools.add(String(managerOwnedRow.school_id));
     const txSchools=bankTxSchoolIds_(tx.obj).map(String);
     if(!allowedSchools.size||!txSchools.length||!txSchools.every(id=>allowedSchools.has(id)))throw new Error('شما فقط مجاز به تطبیق اسناد مدرسه یا کارت تن‌خواه متعلق به خودتان هستید.');
     if(b.school_id&&String(b.school_id)!=='0'&&!allowedSchools.has(String(b.school_id)))throw new Error('مدرسه انتخاب‌شده خارج از محدوده دسترسی شماست.');

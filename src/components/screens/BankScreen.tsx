@@ -123,9 +123,9 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   const effectivePettyCashCards = isSenior ? pettyCashCards : managerCards;
   const effectivePosTerminals = isSenior ? posTerminals : managerTerminals;
   const managerAllowedSchoolIds = useMemo(() => new Set<number>([
-    Number(currentUser?.school_id || 0),
-    ...managerTodoRows.flatMap((r) => [Number(r.school_id || 0), ...(Array.isArray(r.school_ids) ? r.school_ids.map(Number) : [])]),
-  ].filter((id) => id > 0)), [currentUser, managerTodoRows]);
+    ...String(currentUser?.school_id || '').split(/[,،;؛]/).map((id) => Number(id.trim())),
+    ...managerTodoRows.filter((r) => r.kind === 'petty').map((r) => Number(r.school_id || 0)),
+  ].filter((id) => Number.isFinite(id) && id > 0)), [currentUser, managerTodoRows]);
 
   // Pull the bank lists on open so they never need a manual full sync.
   useEffect(() => {
@@ -764,7 +764,9 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     // Only a registered terminal / petty card decides the school. Otherwise the user must choose it.
     const todoRow = managerTodoRows.find((x) => Number(x.id) === Number(row.id));
     const todoSchools = Array.isArray(todoRow?.school_ids) ? todoRow.school_ids.map(Number) : [];
-    const scId = ownerOfRow(row, terminalRegistry, effectivePettyCashCards, selectedBankAccount).schoolId || Number(todoRow?.school_id || 0) || (todoSchools.includes(Number(currentUser?.school_id)) ? Number(currentUser?.school_id) : todoSchools.length === 1 ? todoSchools[0] : 0) || Number(row.assigned_student_id ? row.school_id : 0) || (!isSenior && !todoRow ? Number(currentUser?.school_id || 0) : 0);
+    const allowedTodoSchools = todoSchools.filter((id) => managerAllowedSchoolIds.has(id));
+    const managerDefaultSchool = allowedTodoSchools.length === 1 ? allowedTodoSchools[0] : 0;
+    const scId = ownerOfRow(row, terminalRegistry, effectivePettyCashCards, selectedBankAccount).schoolId || Number(todoRow?.school_id || 0) || managerDefaultSchool || Number(row.assigned_student_id ? row.school_id : 0) || (!isSenior && !todoRow ? Number(String(currentUser?.school_id || '').split(/[,،;؛]/)[0] || 0) : 0);
     setResolveSchoolId(scId);
 
     // Pick initial mode: deposit or POS -> tuition, withdrawal -> expense
