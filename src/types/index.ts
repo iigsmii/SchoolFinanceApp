@@ -373,7 +373,8 @@ export interface BankAccount {
   account_number: string; // شماره حساب
   card_number?: string; // شماره ۱۶ رقمی کارت بانکی
   sheba_number?: string; // شماره شبا IR
-  school_id: number; // مدرسه متصل
+  school_id: number; // مدرسه اصلی/قدیمی؛ برای سازگاری نسخه‌های قبلی حفظ می‌شود
+  school_ids?: number[]; // همه مراکز مجاز برای استفاده از این حساب مشترک
   school_name?: string;
   pos_terminal_number?: string; // شماره پایانه پوز
   kol_code: string; // کد کل حسابداری پارسیان (پیش‌فرض 10)

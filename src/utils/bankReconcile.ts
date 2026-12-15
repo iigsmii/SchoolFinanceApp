@@ -195,6 +195,16 @@ export function classifyStream(row: BankTransaction, registry: TerminalRegistry,
   return 'other';
 }
 
+/** Returns all schools allowed to use an account, while reading legacy single-school records safely. */
+export const bankAccountSchoolIds = (account: Pick<BankAccount, 'school_id' | 'school_ids'> | null | undefined): number[] => {
+  if (!account) return [];
+  const raw: any = account.school_ids;
+  const values = Array.isArray(raw) ? raw : String(raw || '').split(/[,،;؛\s]+/);
+  const ids = Array.from(new Set(values.map(Number).filter((id) => Number.isFinite(id) && id > 0)));
+  if (!ids.length && Number(account.school_id) > 0) ids.push(Number(account.school_id));
+  return ids;
+};
+
 export interface RowOwner {
   schoolId: number; // 0 = unassigned (or shared, see candidateSchoolIds)
   /** Schools that may own the row: the terminal's schools whose POS money goes into this account. Empty = unknown. */
@@ -230,9 +240,16 @@ export function ownerOfRow(row: BankTransaction, registry: TerminalRegistry, car
     owner.cardNumber = normalizeCard(card.card);
     if (Number(card.schoolId) > 0) { owner.schoolId = Number(card.schoolId); owner.candidateSchoolIds = [owner.schoolId]; }
   }
+  // An explicitly assigned/matched bank row keeps its concrete school. Otherwise, a shared
+  // account constrains reference matching to the schools configured on that bank account.
   if (!owner.schoolId && Number(row.school_id) > 0 && (row.assigned_student_id || row.matched_transaction_id)) {
     owner.schoolId = Number(row.school_id);
     owner.candidateSchoolIds = [owner.schoolId];
+  }
+  if (!owner.candidateSchoolIds.length) {
+    const accountSchools = bankAccountSchoolIds(account);
+    owner.candidateSchoolIds = accountSchools;
+    owner.schoolId = accountSchools.length === 1 ? accountSchools[0] : 0;
   }
   return owner;
 }

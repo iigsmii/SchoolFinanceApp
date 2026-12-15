@@ -32,6 +32,8 @@ execFileSync(
 const XLSX = require('xlsx');
 const {
   autoMatchBankRows,
+  bankAccountSchoolIds,
+  ownerOfRow,
   buildTerminalRegistry,
   classifyStream,
   isBankFeeRow,
@@ -120,6 +122,30 @@ try {
       [10, 1, 'bank_fee'],
       [13, 2, 'bank_fee'],
     ],
+  );
+
+  // A shared account limits code-based matches to its explicitly linked schools, but permits any of them.
+  const accSharedLinked = { ...accShared, school_id: 1, school_ids: [1, 2] };
+  const sharedCardToCard = {
+    id: 26, date: '2026-11-18', school_id: 0, amount: 25000000,
+    description: 'انتقال کارت به کارت', tracking_code: '636060', reference_number: '734388849171',
+    bank_account: '010002', direction: 'deposit', reconciled: false,
+  };
+  const sharedTuition = tx(26, {
+    date: '2026-11-18', school_id: 2, kind: 'شهریه', amount: 25000000,
+    tracking_code: '734388849171', payment_source: 'کارت به کارت',
+  });
+  assert.deepEqual(bankAccountSchoolIds(accSharedLinked), [1, 2]);
+  assert.deepEqual(ownerOfRow(sharedCardToCard, registry, [], accSharedLinked).candidateSchoolIds, [1, 2]);
+  assert.deepEqual(
+    autoMatchBankRows([sharedCardToCard], [sharedTuition], [], { registry, cards: [], account: accSharedLinked })
+      .map((m) => [m.bankId, m.txId, m.tier]),
+    [[26, 26, 'reference']],
+  );
+  assert.equal(
+    autoMatchBankRows([sharedCardToCard], [tx(27, { school_id: 3, kind: 'شهریه', amount: 25000000, tracking_code: '734388849171' })], [], { registry, cards: [], account: accSharedLinked }).length,
+    0,
+    'A shared account must not match transactions from schools outside its allow-list',
   );
 
   // Shared account with two DIFFERENT schools both having 7,200 fees and generic descriptions must NOT guess arbitrarily
@@ -454,7 +480,7 @@ assert.equal(String(run("findRow_('Expenses',62).obj.bank_transaction_id || ''")
 
 // Regression test: GAS auto-registers withdrawal SHAPARAK fee (with terminal_number) + "برداشت کارمزد..."
 // AND matches category-10 Expenses (whose description omits "کارمزد") across shared account legacy school_id & <=45d gap
-store.BankAccounts.appendRow(rowOf('BankAccounts', { id: 2, name: 'حساب مشترک', bank_name: 'صادرات', account_number: '010099', school_id: 0, is_active: true }));
+store.BankAccounts.appendRow(rowOf('BankAccounts', { id: 2, name: 'حساب مشترک', bank_name: 'صادرات', account_number: '010099', school_id: 1, school_ids: '1,2', is_active: true }));
 store.Bank.appendRow(rowOf('Bank', {
   id: 201, date: '2026-12-08', school_id: '0', amount: 30000,
   description: 'کارمزد وارده پایا-شاپرک · (SHAPARAK)', tracking_code: '',
@@ -496,6 +522,27 @@ assert.equal(String(run("findRow_('Bank',202).obj.matched")), 'true');
 assert.equal(String(run("findRow_('Bank',203).obj.matched")), 'true');
 assert.equal(String(run("findRow_('Transactions',63).obj.reconciled")), 'true');
 assert.equal(String(run("findRow_('Expenses',63).obj.reconciled")), 'true');
+
+// A card-to-card deposit on a shared central account can match a payment from any linked school.
+store.Bank.appendRow(rowOf('Bank', {
+  id: 204, date: '2026-12-21', school_id: '', amount: 25000000,
+  description: 'انتقال کارت به کارت', tracking_code: '636060', bank_account: '010099',
+  created_at: '2026-12-21', matched_transaction_id: '', matched: false, approved: true,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', {
+  bank_id: 204, direction: 'deposit', reference_number: '734388849171',
+}));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 64, date: '2026-12-21', school_id: '2', kind: 'payment', amount: 25000000,
+  description: 'پرداخت شهریه از کارت به کارت', tracking_code: '734388849171',
+  created_by: 1, reconciled: false, approved: true, source_id: 64, payment_source: 'کارت به کارت',
+}));
+const sharedAccountReconcile = post({ action: 'bank_reconcile', token: senior });
+assert.equal(sharedAccountReconcile.success, true);
+assert.equal(String(run("findRow_('Bank',204).obj.matched")), 'true', 'Shared account deposit must match a transaction from linked school 2');
+assert.equal(String(run("findRow_('Bank',204).obj.matched_transaction_id")), '64');
+assert.equal(String(run("findRow_('Bank',204).obj.school_id")), '2', 'Matched bank row must inherit the actual transaction school, not the account primary school');
+assert.equal(String(run("findRow_('Transactions',64).obj.reconciled")), 'true');
 
 // Regression tests: deletion behavior for matched, unmatched-after-bank_unmatch, orphaned reconciled, and duplicate expenses
 // 1) Genuinely live-matched Expense #63 MUST still fail expense_delete until bank_unmatch runs

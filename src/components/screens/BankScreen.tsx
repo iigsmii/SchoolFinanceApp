@@ -41,6 +41,7 @@ import { postToAppsScript } from '../../services/googleSheets';
 import { BankAccount, BankTransaction, Transaction, Student } from '../../types';
 import {
   autoMatchBankRows,
+  bankAccountSchoolIds,
   bankMatchesTxCode,
   buildAccountReport,
   bankLineIdentity,
@@ -322,6 +323,9 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   const activeSchools = useMemo(() => schools.filter((s) => s.active !== false), [schools]);
 
   const inferredAccountSchoolId = useMemo(() => {
+    const linkedSchools = bankAccountSchoolIds(selectedBankAccount);
+    if (linkedSchools.length === 1) return linkedSchools[0];
+    if (linkedSchools.length > 1) return linkedSchools.includes(Number(selectedSchoolId)) ? Number(selectedSchoolId) : 0;
     const own = Number(selectedBankAccount?.school_id || 0);
     if (own > 0) return own;
     if (selectedBankAccount) {
@@ -336,18 +340,21 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     }
     if (activeSchools.length === 1) return Number(activeSchools[0].id);
     return 0;
-  }, [selectedBankAccount, posAccounts, activeSchools]);
+  }, [selectedBankAccount, selectedSchoolId, posAccounts, activeSchools]);
 
-  const [feeTargetSchoolId, setFeeTargetSchoolId] = useState<number>(
-    () => inferredAccountSchoolId || selectedSchoolId || Number(activeSchools[0]?.id || 0),
-  );
+  const [feeTargetSchoolId, setFeeTargetSchoolId] = useState<number>(() => {
+    const linked = bankAccountSchoolIds(selectedBankAccount);
+    if (linked.length > 1) return linked.includes(Number(selectedSchoolId)) ? Number(selectedSchoolId) : 0;
+    return inferredAccountSchoolId || selectedSchoolId || Number(activeSchools[0]?.id || 0);
+  });
 
   useEffect(() => {
     if (inferredAccountSchoolId > 0) setFeeTargetSchoolId(inferredAccountSchoolId);
     else if (selectedSchoolId > 0) setFeeTargetSchoolId(selectedSchoolId);
+    else if (bankAccountSchoolIds(selectedBankAccount).length > 1) setFeeTargetSchoolId(0);
     else if (!feeTargetSchoolId && activeSchools.length > 0) setFeeTargetSchoolId(Number(activeSchools[0].id));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inferredAccountSchoolId, selectedSchoolId, activeSchools]);
+  }, [inferredAccountSchoolId, selectedSchoolId, selectedBankAccount, activeSchools]);
 
   const effectiveFeeSchoolId = inferredAccountSchoolId || feeTargetSchoolId || 0;
 

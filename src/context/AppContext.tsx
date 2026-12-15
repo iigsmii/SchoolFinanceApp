@@ -3177,7 +3177,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
               : hit?.expense_category_name
                 ? `${hit.expense_category_name}${hit.description && hit.description !== hit.expense_category_name ? ` — ${hit.description}` : ''}`
                 : (hit?.description || 'تطبیق خودکار')),
-          school_id: m.schoolId || row.school_id || hit?.school_id || 0,
+          // Once a shared-account row is matched, the transaction's school is the authoritative owner;
+          // never preserve an old default school tag from the bank import.
+          school_id: m.schoolId || hit?.school_id || row.school_id || 0,
         };
       })
     );
@@ -3450,7 +3452,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const newAcc: BankAccount = {
       ...acc,
       id: newId,
-      school_name: schoolObj?.name || acc.school_name || 'مدرسه',
+      school_name: acc.school_name || schoolObj?.name || 'مدرسه',
       created_at: new Date().toISOString(),
     };
     setBankAccounts((prev) => [newAcc, ...prev]);
@@ -3464,7 +3466,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     setBankAccounts((prev) => prev.map((acc) => {
       if (acc.id !== id) return acc;
       const schoolObj = data.school_id ? schools.find((s) => s.id === data.school_id) : undefined;
-      return { ...acc, ...data, school_name: schoolObj?.name || data.school_name || acc.school_name };
+      return { ...acc, ...data, school_name: data.school_name || schoolObj?.name || acc.school_name };
     }));
     if (current) {
       const payload = buildBankAccountPayload({ ...current, ...data, id }, 'update');
