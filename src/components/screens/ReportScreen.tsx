@@ -56,13 +56,16 @@ export const ReportScreen: React.FC = () => {
 
   const pendingSummary = useMemo(() => {
     let pendingTuition = 0;
+    let pendingContributions = 0;
     let pendingExpenses = 0;
     scopedPendingTxs.forEach((t) => {
       if (t.kind === 'شهریه') pendingTuition += toTuitionAmount(t.credit ?? t.amount);
+      if (t.kind === 'کمک به مجموعه') pendingContributions += toTuitionAmount(t.credit ?? t.amount);
       if (t.kind === 'هزینه') pendingExpenses += toTuitionAmount(t.debit ?? t.amount);
     });
     return {
       pendingTuition,
+      pendingContributions,
       pendingExpenses,
       pendingDeletionCount: transactions.filter((t) =>
         t.review_status === 'delete_pending' &&
@@ -76,6 +79,7 @@ export const ReportScreen: React.FC = () => {
     let grossTuition = 0;
     let tuitionDiscounts = 0;
     let collectedTuition = 0;
+    let complexContributions = 0;
     let otherIncome = 0;
     let totalExpenses = 0;
     const costsByCategory: Record<string, number> = {};
@@ -87,6 +91,8 @@ export const ReportScreen: React.FC = () => {
         tuitionDiscounts += toTuitionAmount(t.credit ?? t.amount);
       } else if (t.kind === 'شهریه') {
         collectedTuition += toTuitionAmount(t.credit ?? t.amount);
+      } else if (t.kind === 'کمک به مجموعه') {
+        complexContributions += toTuitionAmount(t.credit ?? t.amount);
       } else if (t.kind === 'دریافت متفرقه') {
         otherIncome += toTuitionAmount(t.credit ?? t.amount);
       } else if (t.kind === 'هزینه') {
@@ -98,7 +104,7 @@ export const ReportScreen: React.FC = () => {
     });
 
     const netTuitionIncome = Math.max(0, grossTuition - tuitionDiscounts);
-    const totalRevenues = netTuitionIncome + otherIncome;
+    const totalRevenues = netTuitionIncome + complexContributions + otherIncome;
     const netSurplusOrDeficit = totalRevenues - totalExpenses; // مازاد یا کسری مالی دوره
     const uncollectedDebt = Math.max(0, netTuitionIncome - collectedTuition);
 
@@ -107,6 +113,7 @@ export const ReportScreen: React.FC = () => {
       tuitionDiscounts,
       netTuitionIncome,
       collectedTuition,
+      complexContributions,
       otherIncome,
       totalRevenues,
       totalExpenses,
@@ -207,10 +214,12 @@ export const ReportScreen: React.FC = () => {
         {/* TAB 1: Income Statement (صورت سود و زیان / درآمد و هزینه) */}
         {activeTab === 'income_statement' && (
           <div className="space-y-4">
-            {(pendingSummary.pendingTuition > 0 || pendingSummary.pendingExpenses > 0 || pendingSummary.pendingDeletionCount > 0) && (
+            {(pendingSummary.pendingTuition > 0 || pendingSummary.pendingContributions > 0 || pendingSummary.pendingExpenses > 0 || pendingSummary.pendingDeletionCount > 0) && (
               <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
                 <strong>موارد در انتظار بررسی (در جمع قطعی لحاظ نشده‌اند):</strong>{' '}
-                شهریه {formatRial(pendingSummary.pendingTuition)} ریال، هزینه {formatRial(pendingSummary.pendingExpenses)} ریال
+                شهریه {formatRial(pendingSummary.pendingTuition)} ریال
+                {pendingSummary.pendingContributions > 0 && `، کمک به مجموعه ${formatRial(pendingSummary.pendingContributions)} ریال`}
+                ، هزینه {formatRial(pendingSummary.pendingExpenses)} ریال
                 {pendingSummary.pendingDeletionCount > 0 && ` · ${pendingSummary.pendingDeletionCount} درخواست حذف در انتظار`}
               </div>
             )}
@@ -224,7 +233,7 @@ export const ReportScreen: React.FC = () => {
                 <div className="text-xl font-black font-mono text-emerald-700 mt-2">
                   {formatRial(financialSummary.totalRevenues)} <span className="text-xs font-normal text-gray-500">ریال</span>
                 </div>
-                <div className="text-[11px] text-gray-400 mt-1">شهریه خالص + متفرقه</div>
+                <div className="text-[11px] text-gray-400 mt-1">شهریه خالص + کمک به مجموعه + متفرقه</div>
               </div>
 
               <div className="bg-white rounded-3xl p-5 border border-[#e5dde8] shadow-xs">
@@ -279,9 +288,13 @@ export const ReportScreen: React.FC = () => {
                     <span>خالص درآمد حاصل از شهریه:</span>
                     <span className="font-mono">{formatRial(financialSummary.netTuitionIncome)} ریال</span>
                   </div>
+                  <div className="flex justify-between py-1 text-teal-700 pr-3 mt-1">
+                    <span>۳. کمک به مجموعه و هدایای مردمی:</span>
+                    <span className="font-mono font-bold text-teal-800">{formatRial(financialSummary.complexContributions)} ریال</span>
+                  </div>
                   {financialSummary.otherIncome > 0 && (
                     <div className="flex justify-between py-1 text-gray-600 pr-3 mt-1">
-                      <span>۳. درآمدهای متفرقه و کمک‌های مردمی:</span>
+                      <span>۴. سایر درآمدهای متفرقه:</span>
                       <span className="font-mono font-bold text-gray-800">{formatRial(financialSummary.otherIncome)} ریال</span>
                     </div>
                   )}

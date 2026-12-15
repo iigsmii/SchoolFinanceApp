@@ -1057,7 +1057,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     let bookCredits = 0;
     transactions.forEach((t) => {
       if (selectedSchoolId !== 0 && t.school_id !== selectedSchoolId) return;
-      if (t.kind === 'شهریه' || t.kind === 'دریافت متفرقه') bookDebits += Number(t.amount || 0);
+      if (t.kind === 'شهریه' || t.kind === 'دریافت متفرقه' || t.kind === 'کمک به مجموعه') bookDebits += Number(t.amount || 0);
       else if (t.kind === 'هزینه') bookCredits += Number(t.amount || 0);
     });
     const bookBalance = bookDebits - bookCredits;

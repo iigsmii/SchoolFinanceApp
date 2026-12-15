@@ -116,7 +116,7 @@ export function generateParsianJournalEntries(
   for (const t of sortedTxs) {
     const student = t.student_id ? studentMap.get(t.student_id) : undefined;
     const school = schoolMap.get(t.school_id);
-    const schoolName = school?.name || t.school_name || 'مرکز آموزشی';
+    const schoolName = school?.name || t.school_name || (Number(t.school_id || 0) === 0 ? 'کل مجموعه' : 'مرکز آموزشی');
     const schoolMoeen = String(getSchoolMoeen(t.school_id));
     const jalaliDate = t.jalali_date || jalaliFromGregorian(t.date);
     const studentNid = student?.national_id || '';
@@ -275,6 +275,79 @@ export function generateParsianJournalEntries(
         source_type: isDiscount ? 'discount' : 'tuition_payment',
         source_id: t.id,
         description: isDiscount ? `ثبت تخفیف شهریه: ${studentName}` : `دریافت وجه شهریه: ${studentName}`,
+        rows,
+        total_debit: amount,
+        total_credit: amount,
+        is_balanced: true,
+      });
+    } else if (t.kind === 'کمک به مجموعه') {
+      const amount = t.credit || t.amount || 0;
+      if (amount <= 0) continue;
+
+      const isCash = t.payment_method === 'پول نقد';
+      const isCheque = t.payment_method?.includes('چک');
+      const debitKol = isCheque
+        ? codingConfig.kol_cheques
+        : isCash
+        ? codingConfig.kol_petty_cash
+        : codingConfig.kol_bank;
+      const debitKolName = isCheque
+        ? 'اسناد دریافتنی'
+        : isCash
+        ? 'صندوق و تنخواه گردانها'
+        : 'بانک ها';
+      const donorLabel = t.student_name || t.description || 'خیر / حامی';
+      const incomeMoeen = String(school?.income_moeen_code || (Number(t.school_id || 0) === 0 ? 10 : getSchoolIncomeMoeen(t.school_id)));
+
+      rows.push({
+        row_number: 1,
+        doc_number: docNumberCounter,
+        date_jalali: jalaliDate,
+        kol_code: debitKol,
+        kol_name: debitKolName,
+        moeen_code: '1',
+        moeen_name: isCash ? `صندوق ${schoolName}` : isCheque ? `اسناد دریافتنی ${schoolName}` : `بانک اصلی ${schoolName}`,
+        tafsili_code: t.pos_terminal_number || t.tracking_code || school?.tafsili_code || String(t.school_id || 0),
+        tafsili_name: isCash ? `صندوق ${schoolName}` : `بانک ${schoolName}`,
+        description: `کمک به مجموعه (${donorLabel})${t.tracking_code ? ` - پیگیری: ${t.tracking_code}` : ''}`,
+        debit: amount,
+        credit: 0,
+        tracking_code: t.tracking_code,
+        school_id: t.school_id,
+        school_name: schoolName,
+        source_type: 'complex_contribution',
+        source_id: t.id,
+      });
+
+      rows.push({
+        row_number: 2,
+        doc_number: docNumberCounter,
+        date_jalali: jalaliDate,
+        kol_code: codingConfig.kol_income,
+        kol_name: 'درآمدهای مردمی وخیرین',
+        moeen_code: incomeMoeen,
+        moeen_name: `کمک‌های مردمی و خیرین (${schoolName})`,
+        tafsili_code: school?.tafsili_code || String(t.school_id || 0),
+        tafsili_name: schoolName,
+        description: `دریافت کمک به مجموعه: ${donorLabel}`,
+        debit: 0,
+        credit: amount,
+        tracking_code: t.tracking_code,
+        school_id: t.school_id,
+        school_name: schoolName,
+        source_type: 'complex_contribution',
+        source_id: t.id,
+      });
+
+      entries.push({
+        doc_number: docNumberCounter++,
+        date_jalali: jalaliDate,
+        date_iso: t.date,
+        school_id: t.school_id,
+        school_name: schoolName,
+        source_type: 'complex_contribution',
+        source_id: t.id,
+        description: `کمک به مجموعه: ${donorLabel}`,
         rows,
         total_debit: amount,
         total_credit: amount,

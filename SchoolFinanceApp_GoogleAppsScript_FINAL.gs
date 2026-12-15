@@ -1714,26 +1714,73 @@ function expenseDelete_(b) {
 function financeTransactionAdd_(b) {
   const u=auth_(b);
   const kind=String(b.kind||'');
-  const allowed=['cash_receipt','cash_payment','cheque_receipt','cheque_payment'];
+  const allowed=['cash_receipt','cash_payment','cheque_receipt','cheque_payment','complex_contribution'];
   if(allowed.indexOf(kind)<0) throw new Error('نوع سند مالی معتبر نیست.');
   const amount=amount_(b.amount);
   if(amount<=0) throw new Error('مبلغ باید بیشتر از صفر باشد.');
-  const person=String(b.person||'').trim();
+  const isContribution=kind==='complex_contribution';
+  const person=String(b.person||(isContribution?'کمک به مجموعه':'')).trim();
   const description=String(b.description||'').trim();
   if(!person) throw new Error('طرف حساب الزامی است.');
-  if(!description) throw new Error('شرح عملیات الزامی است.');
+  if(!description && !isContribution) throw new Error('شرح عملیات الزامی است.');
   const cheque=kind.indexOf('cheque_')===0;
   const sayad=String(b.tracking_code||'').replace(/\D/g,'');
   if(cheque && !/^\d{16}$/.test(sayad)) throw new Error('شناسه صیادی باید ۱۶ رقم باشد.');
   const date=date_(b.date);
   const dueDate=cheque?date_(b.due_date):'';
-  const schoolId=u.role==='senior'?(Number(b.school_id)||Number(u.school_id)||0):(Number(b.school_id)||Number(userSchoolIds_(u)[0])||0);
-  activeSchool_(schoolId);
-  const detail=(kind==='cash_receipt'?'دریافت از: ':kind==='cash_payment'?'پرداخت به: ':kind==='cheque_receipt'?'دریافت چک از: ':'پرداخت چک به: ')+person+' | '+description+(cheque?' | بانک: '+String(b.bank_name||'')+' | سررسید: '+dueDate:'');
+  const senior=isSenior_(u);
+  const rawSchool=b.school_id===undefined||String(b.school_id).trim()===''?(senior?0:(Number(userSchoolIds_(u)[0])||0)):Number(b.school_id);
+  const schoolId=(isContribution&&senior&&rawSchool===0)?0:(senior?(rawSchool||Number(u.school_id)||0):(userCanAccessSchool_(u,rawSchool)?rawSchool:(Number(userSchoolIds_(u)[0])||0)));
+  if(schoolId!==0) activeSchool_(schoolId);
+  else if(!isContribution||!senior) throw new Error('مدرسه فعال یافت نشد.');
+
+  const bankId=String(b.bank_transaction_id===undefined?'':b.bank_transaction_id).trim();
+  let bankHit=null;
+  if(bankId){
+    bankHit=findRow_('Bank',bankId);
+    if(!bankHit) throw new Error('ردیف بانکی انتخاب‌شده یافت نشد؛ ابتدا اطلاعات را همگام‌سازی کنید.');
+    const bankObj=bankHit.obj;
+    if(bankAmount_(bankObj.amount)!==bankAmount_(amount)) throw new Error('مبلغ کمک با مبلغ ردیف صورتحساب بانک برابر نیست.');
+    if(schoolId>0&&String(bankObj.school_id||'').trim()!==''&&String(bankObj.school_id||'').trim()!=='0'&&String(bankObj.school_id)!==String(schoolId)&&!senior)
+      throw new Error('مدرسه ردیف بانکی با مدرسه انتخابی یکسان نیست.');
+    const bankDetail=rows_('BankDetails').find(x=>String(x.obj.bank_id)===bankId);
+    const direction=String(bankDetail&&bankDetail.obj.direction||'unknown');
+    if((isContribution||kind==='cash_receipt'||kind==='cheque_receipt')&&direction==='withdrawal')
+      throw new Error('ردیف برداشت بانکی را نمی‌توان به عنوان کمک یا واریزی ثبت کرد.');
+    const priorLedger=rows_('Transactions').find(x=>String(x.obj.kind)===kind&&String(x.obj.bank_transaction_id||'')===bankId);
+    if(priorLedger){
+      if(bankAmount_(priorLedger.obj.amount)!==bankAmount_(amount))
+        throw new Error('برای این ردیف بانکی قبلاً سندی با مبلغ متفاوت ثبت شده است.');
+      if(String(bankObj.matched_transaction_id||'')!==''&&String(bankObj.matched_transaction_id)!==String(priorLedger.obj.id))
+        throw new Error('این ردیف بانکی قبلاً به سند دیگری متصل شده است.');
+      if(String(bankObj.matched_transaction_id||'')!==String(priorLedger.obj.id)||!truthy_(bankObj.matched)){
+        const keepBankSchool=(!String(bankObj.school_id||'').trim()||String(bankObj.school_id||'').trim()==='0')&&schoolId>0?String(schoolId):bankObj.school_id;
+        updateRow_('Bank',bankHit.row,[bankObj.id,bankObj.date,keepBankSchool,bankObj.amount,bankObj.description,bankObj.tracking_code,bankObj.bank_account,bankObj.created_at,priorLedger.obj.id,true,bankObj.approved]);
+      }
+      if(!truthy_(priorLedger.obj.reconciled)) patchRow_('Transactions',priorLedger.row,{reconciled:true,bank_transaction_id:bankId});
+      return {success:true,id:priorLedger.obj.id,transaction_id:priorLedger.obj.id,kind:kind,image_url:priorLedger.obj.image_url||'',review_status:priorLedger.obj.review_status||'approved',duplicate:true,matched:true,bank_transaction_id:bankId};
+    }
+    if(String(bankObj.matched_transaction_id||'')!==''||truthy_(bankObj.matched))
+      throw new Error('این ردیف بانکی قبلاً تطبیق یافته است و به سند جدید متصل نمی‌شود.');
+  }
+
+  const finalDesc=description||'کمک به مجموعه';
+  const detail=isContribution
+    ? ((person && person!=='کمک به مجموعه' ? ('اهداکننده: '+person+' | ') : '')+finalDesc)
+    : ((kind==='cash_receipt'?'دریافت از: ':kind==='cash_payment'?'پرداخت به: ':kind==='cheque_receipt'?'دریافت چک از: ':'پرداخت چک به: ')+person+' | '+finalDesc+(cheque?' | بانک: '+String(b.bank_name||'')+' | سررسید: '+dueDate:''));
   const id=nextId_('Transactions');
-  const approvedNow=isSenior_(u);
-  appendObj_('Transactions',{id:id,date:date,school_id:String(schoolId),kind:kind,amount:amount,description:detail,tracking_code:String(b.tracking_code||''),image_url:'',created_by:u.id,created_at:now_(),reconciled:false,approved:approvedNow,source_id:'',payment_source:cheque?'چک':'نقدی',review_status:approvedNow?'approved':'pending',rejection_reason:'',petty_cash_card:String(b.petty_cash_card||''),linked_account_name:String(b.linked_account_name||''),bank_transaction_id:b.bank_transaction_id===undefined?'':b.bank_transaction_id});
-  return {success:true,id:id,kind:kind};
+  const image=saveAttachmentIfAny_(b,'tx',id,u.id);
+  const approvedNow=senior;
+  const reviewStatus=approvedNow?'approved':'pending';
+  const linked=!!bankHit;
+  const paySource=String(b.payment_source||b.payment_method||(cheque?'چک':'نقدی'));
+  appendObj_('Transactions',{id:id,date:date,school_id:String(schoolId),kind:kind,amount:amount,description:detail,tracking_code:String(b.tracking_code||''),image_url:image.url||'',created_by:u.id,created_at:now_(),reconciled:linked,approved:approvedNow,source_id:'',payment_source:paySource,review_status:reviewStatus,rejection_reason:'',petty_cash_card:String(b.petty_cash_card||''),linked_account_name:String(b.linked_account_name||''),bank_transaction_id:bankId});
+  if(bankHit){
+    const z=bankHit.obj;
+    const keepBankSchool=(!String(z.school_id||'').trim()||String(z.school_id||'').trim()==='0')&&schoolId>0?String(schoolId):z.school_id;
+    updateRow_('Bank',bankHit.row,[z.id,z.date,keepBankSchool,z.amount,z.description,z.tracking_code,z.bank_account,z.created_at,id,true,z.approved]);
+  }
+  return {success:true,id:id,transaction_id:id,kind:kind,image_url:image.url||'',review_status:reviewStatus,matched:linked,bank_transaction_id:bankId||undefined};
 }
 
 function transactions_(b) {
@@ -1758,7 +1805,7 @@ function transactions_(b) {
   if(b.kind_query) data=data.filter(x=>b.kind_query==='هزینه' ? String(x.kind)==='expense' : (b.kind_query==='شهریه' ? String(x.kind)==='payment' : String(x.kind)===b.kind_query));
   data=data.map(t=>{
     const out=Object.assign({},t);
-    out.school_name=schoolNameById.get(String(t.school_id))||String(t.school_id||'');
+    out.school_name=(String(t.kind)==='complex_contribution'&&(String(t.school_id)==='0'||String(t.school_id)===''))?'کل مجموعه':(schoolNameById.get(String(t.school_id))||String(t.school_id||''));
     out.attachment_url=t.image_url||'';
     if(String(t.kind)==='payment'||String(t.kind)==='debt') {
       const q=tuitionById.get(String(t.source_id));
@@ -1801,7 +1848,7 @@ function transactionUpdate_(b) {
     const src=findRow_('Expenses',sourceId);
     if(!src) throw new Error('رکورد اصلی هزینه یافت نشد.');
     updateRow_('Expenses',src.row,[src.obj.id,date,src.obj.school_id,src.obj.category,amount,description,b.tracking_code!==undefined?String(b.tracking_code):src.obj.tracking_code,src.obj.image_url,src.obj.created_by,src.obj.created_at,src.obj.reconciled,src.obj.approved,src.obj.payment_source||'bank']);
-  } else if(['cash_receipt','cash_payment','cheque_receipt','cheque_payment'].indexOf(kind)>=0) {
+  } else if(['cash_receipt','cash_payment','cheque_receipt','cheque_payment','complex_contribution'].indexOf(kind)>=0) {
     patchRow_('Transactions',hit.row,{date:date,amount:amount,description:description,tracking_code:b.tracking_code!==undefined?String(b.tracking_code):hit.obj.tracking_code,approved:false,review_status:'pending',rejection_reason:''});
     return {success:true,review_status:'pending'};
   } else throw new Error('ویرایش این نوع تراکنش پشتیبانی نمی‌شود.');

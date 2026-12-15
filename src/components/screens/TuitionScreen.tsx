@@ -31,9 +31,23 @@ import { ReceiptImageUploader } from '../ReceiptImageUploader';
 import { InvoicePrintModal } from '../InvoicePrintModal';
 import { VoiceTransactionModal } from '../VoiceTransactionModal';
 import { matchesStudentSearch } from '../../utils/studentSearch';
+import { userAssignedSchoolIds } from '../../utils/staffHelpers';
 import { takeNavHint } from '../../utils/alerts';
 import { AttachmentViewer } from '../AttachmentViewer';
 import { buildReconciledBankLookup, getTransactionReconcileLock } from '../../utils/bankReconcile';
+
+interface BankTuitionPrefill {
+  bank_transaction_id: number;
+  amount: number;
+  date: string;
+  description: string;
+  tracking_code: string;
+  pos_terminal_number?: string;
+  payment_method?: string;
+  school_id?: number;
+  school_ids?: number[];
+  return_to?: 'bank_todo';
+}
 
 const PAYMENT_METHODS = ['پول نقد', 'کارت به کارت', 'کارت خوان', 'چک'];
 
@@ -88,12 +102,16 @@ export const TuitionScreen: React.FC = () => {
     approveTransaction,
     rejectTransaction,
     updateTransaction,
+    setCurrentScreen,
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
+  const assignedSchoolIds = useMemo(() => userAssignedSchoolIds(currentUser, schools), [currentUser, schools]);
   const reconcileLookup = useMemo(() => buildReconciledBankLookup(bankTransactions), [bankTransactions]);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [invoiceStudent, setInvoiceStudent] = useState<Student | null>(null);
+  const [bankPrefill, setBankPrefill] = useState<BankTuitionPrefill | null>(null);
+  const [returnToBankTodoAfterInvoice, setReturnToBankTodoAfterInvoice] = useState(false);
 
   // Selected student state
   const [searchQuery, setSearchQuery] = useState('');
@@ -152,21 +170,56 @@ export const TuitionScreen: React.FC = () => {
   const availableStudents = useMemo(() => {
     return students.filter((s) => {
       if (s.active === false) return false;
-      if (!isSenior && Number(s.school_id) !== Number(currentUser?.school_id)) return false;
+      if (!isSenior && assignedSchoolIds.length > 0 && !assignedSchoolIds.includes(Number(s.school_id))) return false;
+      if (bankPrefill && !deferredQuery.trim()) {
+        if (bankPrefill.school_id && Number(s.school_id) !== Number(bankPrefill.school_id)) return false;
+        if (!bankPrefill.school_id && bankPrefill.school_ids?.length && !bankPrefill.school_ids.includes(Number(s.school_id))) return false;
+      }
       return matchesStudentSearch(s, deferredQuery);
     });
-  }, [students, isSenior, currentUser?.school_id, deferredQuery]);
+  }, [students, isSenior, assignedSchoolIds, deferredQuery, bankPrefill]);
   const visibleStudents = availableStudents.slice(0, 50);
+
+  const applyBankPrefillToPaymentForm = (prefill: BankTuitionPrefill) => {
+    setFormAmount(Number(prefill.amount || 0).toLocaleString('en-US'));
+    setFormJalaliDate(prefill.date ? jalaliFromGregorian(String(prefill.date).slice(0, 10)) : todayJalali());
+    setFormDesc(String(prefill.description || 'پرداخت شهریه بانکی'));
+    setFormMethod(prefill.payment_method === 'کارت خوان' ? 'کارت خوان' : 'کارت به کارت');
+    setFormTracking(latinDigits(String(prefill.tracking_code || '')).trim());
+    setFormPosTerminal(String(prefill.pos_terminal_number || ''));
+    setFormAttachment('');
+    setFormError('');
+  };
 
   const handleSelectStudent = (st: Student) => {
     setSelectedStudent(st);
     setSearchQuery('');
+    if (bankPrefill) {
+      setEditingPayment(null);
+      applyBankPrefillToPaymentForm(bankPrefill);
+      setModalType('payment');
+    }
   };
 
   // Restore the chosen student and preload every supported field into the normal payment form.
   useEffect(() => {
     const hint = takeNavHint('tuition');
-    if (!hint?.startsWith('edit-payment:')) return;
+    if (!hint) return;
+    if (hint.startsWith('bank-tuition:')) {
+      try {
+        const prefill = JSON.parse(hint.slice('bank-tuition:'.length)) as BankTuitionPrefill;
+        if (prefill && Number(prefill.bank_transaction_id) > 0) {
+          setBankPrefill(prefill);
+          setSelectedStudent(null);
+          setEditingPayment(null);
+          applyBankPrefillToPaymentForm(prefill);
+        }
+      } catch {
+        /* ignore invalid prefill hint */
+      }
+      return;
+    }
+    if (!hint.startsWith('edit-payment:')) return;
     const id = Number(hint.slice('edit-payment:'.length));
     const tx = transactions.find((item) => Number(item.id) === id && item.kind === 'شهریه');
     if (!tx) return;
@@ -234,6 +287,11 @@ export const TuitionScreen: React.FC = () => {
     setEditingPayment(null);
     if (!selectedStudent) {
       alert('ابتدا یک دانش‌آموز را انتخاب کنید.');
+      return;
+    }
+    if (bankPrefill) {
+      applyBankPrefillToPaymentForm(bankPrefill);
+      setModalType('payment');
       return;
     }
     setFormAmount('');
@@ -408,13 +466,14 @@ export const TuitionScreen: React.FC = () => {
       return;
     }
 
-    if (formMethod !== 'پول نقد' && !formTracking.trim()) {
+    if (formMethod !== 'پول نقد' && !formTracking.trim() && !bankPrefill) {
       setFormError('شماره پیگیری واریز الزامی است.');
       return;
     }
 
     try {
       const isoDate = jalaliToIso(formJalaliDate);
+      const shouldReturnToTodo = !editingPayment && bankPrefill?.return_to === 'bank_todo';
       if (editingPayment) {
         updateTransaction(editingPayment.id, {
           student_id: selectedStudent!.id,
@@ -440,12 +499,17 @@ export const TuitionScreen: React.FC = () => {
           date: isoDate,
           description: formDesc.trim(),
           payment_method: formMethod,
-          tracking_code: formTracking.trim(),
+          tracking_code: formTracking.trim() || (bankPrefill ? 'بانکی' : ''),
           pos_terminal_number: formPosTerminal.trim() || undefined,
+          bank_transaction_id: bankPrefill?.bank_transaction_id,
           school_id: selectedStudent!.school_id,
           attachment_url: formAttachment,
         });
       }
+      if (shouldReturnToTodo) {
+        setReturnToBankTodoAfterInvoice(true);
+      }
+      setBankPrefill(null);
       setModalType(null);
       setInvoiceStudent(selectedStudent!);
     } catch (err) {
@@ -502,6 +566,37 @@ export const TuitionScreen: React.FC = () => {
       <Header title="دریافت و ثبت شهریه" />
 
       <main className="max-w-4xl mx-auto px-4 py-6 space-y-6">
+        {bankPrefill && (
+          <div className="rounded-3xl border border-emerald-300 bg-emerald-50/90 p-4 shadow-xs space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-black text-emerald-950">
+                <Landmark className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>
+                  ثبت دریافت شهریه از ردیف بانکی شماره {bankPrefill.bank_transaction_id.toLocaleString('fa-IR')} ·{' '}
+                  {formatRial(bankPrefill.amount)} ریال ({jalaliFromGregorian(String(bankPrefill.date).slice(0, 10))})
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setBankPrefill(null);
+                  if (bankPrefill.return_to === 'bank_todo') setCurrentScreen('bank_todo');
+                }}
+                className="px-3 py-1.5 rounded-xl bg-white border border-emerald-300 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100"
+              >
+                بازگشت به لیست انتظار
+              </button>
+            </div>
+            {bankPrefill.description && (
+              <p className="text-[11px] text-emerald-900 leading-5 break-words">
+                شرح بانک: {bankPrefill.description}
+              </p>
+            )}
+            <p className="text-[11px] font-bold text-emerald-800">
+              ابتدا دانش‌آموز مربوط به این واریزی را از کادر زیر انتخاب کنید تا فرم کامل پرداخت (همراه با آپلود تصویر رسید) باز شود.
+            </p>
+          </div>
+        )}
         {actionNotice && (
           <div className="flex items-start justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950 shadow-xs">
             <div className="flex items-start gap-2">
@@ -536,7 +631,7 @@ export const TuitionScreen: React.FC = () => {
             buttonLabel="جستجو"
           />
 
-          {searchQuery.trim() && (
+          {(searchQuery.trim() || (bankPrefill && !selectedStudent)) && (
             <div className="mt-3 max-h-56 overflow-y-auto rounded-2xl border border-[#e5dde8] divide-y divide-gray-100 bg-white">
               {availableStudents.length === 0 ? (
                 <div className="p-3 text-center text-xs text-gray-500">دانش‌آموزی پیدا نشد</div>
@@ -1027,6 +1122,15 @@ export const TuitionScreen: React.FC = () => {
               </button>
             </div>
 
+            {bankPrefill && !editingPayment && (
+              <div className="p-3 mb-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5">
+                  <Landmark className="w-4 h-4 text-emerald-700 shrink-0" />
+                  متصل به ردیف بانکی شماره {bankPrefill.bank_transaction_id.toLocaleString('fa-IR')} (تطبیق خودکار پس از ثبت)
+                </span>
+              </div>
+            )}
+
             {formError && (
               <div className="p-3 mb-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
                 ⚠️ {formError}
@@ -1039,7 +1143,7 @@ export const TuitionScreen: React.FC = () => {
                   روش پرداخت <span className="text-rose-500">*</span>
                 </label>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {PAYMENT_METHODS.map((m) => (
+                  {(bankPrefill && !editingPayment ? PAYMENT_METHODS.filter((m) => m !== 'پول نقد' && m !== 'چک') : PAYMENT_METHODS).map((m) => (
                     <button
                       key={m}
                       type="button"
@@ -1598,7 +1702,13 @@ export const TuitionScreen: React.FC = () => {
           student={invoiceStudent}
           transactions={transactions}
           balance={getStudentBalance(invoiceStudent.id).balance}
-          onClose={() => setInvoiceStudent(null)}
+          onClose={() => {
+            setInvoiceStudent(null);
+            if (returnToBankTodoAfterInvoice) {
+              setReturnToBankTodoAfterInvoice(false);
+              setCurrentScreen('bank_todo');
+            }
+          }}
         />
       )}
 

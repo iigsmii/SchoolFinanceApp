@@ -413,6 +413,24 @@ export const buildPettyIncomePayload = (tx: Partial<Transaction> & { amount: num
   bank_transaction_id: tx.bank_transaction_id,
 });
 
+export const buildComplexContributionPayload = (
+  tx: Partial<Transaction> & { amount: number },
+  donorName?: string
+) => ({
+  action: 'finance_transaction',
+  kind: 'complex_contribution',
+  amount: tx.amount,
+  date: tx.date || todayGregorian(),
+  school_id: tx.school_id ?? 0,
+  person: donorName?.trim() || 'کمک به مجموعه',
+  description: tx.description || tx.comment || 'کمک به مجموعه',
+  tracking_code: tx.tracking_code || '',
+  payment_source: tx.payment_method || tx.payment_source || 'کارت به کارت',
+  linked_account_name: tx.linked_account_name || '',
+  ...(tx.bank_transaction_id !== undefined ? { bank_transaction_id: tx.bank_transaction_id } : {}),
+  ...attachmentUploadFields(tx.attachment_url, `contribution_${tx.id || Date.now()}`),
+});
+
 export const buildBankAccountPayload = (a: Partial<BankAccount> & { id?: number }, action: 'add' | 'update' | 'delete') => ({
   action: action === 'add' ? 'bank_account_add' : action === 'delete' ? 'bank_account_delete' : 'bank_account_update',
   id: a.id, name: a.name, bank_name: a.bank_name, branch_name: a.branch_name, account_number: a.account_number,
@@ -1317,27 +1335,30 @@ export const loadDataFromAppsScript = async (
     });
   });
 
-  // Ledger-only documents (petty-cash deposits, cash / cheque vouchers, manager claim settlements) have no Tuition/Expenses row.
+  // Ledger-only documents (petty-cash deposits, complex contributions, cash / cheque vouchers, manager claim settlements) have no Tuition/Expenses row.
   rawLedger.forEach((l: any) => {
     const k = String(l.kind || '');
     const isClaimSettlement = k === 'claim_settlement';
-    if (!isClaimSettlement && !['cash_receipt', 'cash_payment', 'cheque_receipt', 'cheque_payment'].includes(k)) return;
+    const isContribution = k === 'complex_contribution';
+    if (!isClaimSettlement && !isContribution && !['cash_receipt', 'cash_payment', 'cheque_receipt', 'cheque_payment'].includes(k)) return;
     const amountNum = num(l.amount);
     const dateStr = dateFromExcelSerial(l.date) || todayGregorian();
-    const scId = Number(l.school_id) || 1;
-    const incoming = !isClaimSettlement && k.endsWith('receipt');
+    const rawScId = l.school_id === '' || l.school_id === undefined ? (isContribution ? 0 : 1) : Number(l.school_id);
+    const scId = isContribution ? (Number.isFinite(rawScId) ? rawScId : 0) : (rawScId || 1);
+    const incoming = isContribution || (!isClaimSettlement && k.endsWith('receipt'));
     const petty = !!l.petty_cash_card;
+    const imgUrl = l.image_url || l.attachment_url || l.attachment || undefined;
     transactions.push({
       id: 200000000 + Number(l.id),
       date: dateStr,
       jalali_date: dateStr ? jalaliFromGregorian(dateStr) : '',
-      description: l.description || (isClaimSettlement ? 'تسویه حساب با مدیر' : ''),
-      kind: isClaimSettlement ? 'تسویه_مدیر' : incoming ? 'دریافت متفرقه' : 'هزینه',
+      description: l.description || (isClaimSettlement ? 'تسویه حساب با مدیر' : isContribution ? 'کمک به مجموعه' : ''),
+      kind: isContribution ? 'کمک به مجموعه' : isClaimSettlement ? 'تسویه_مدیر' : incoming ? 'دریافت متفرقه' : 'هزینه',
       amount: amountNum,
       debit: incoming ? 0 : amountNum,
       credit: incoming ? amountNum : 0,
       school_id: scId,
-      school_name: schoolMap.get(scId),
+      school_name: isContribution && scId === 0 ? 'کل مجموعه' : schoolMap.get(scId),
       tracking_code: l.tracking_code || '',
       payment_method: isClaimSettlement ? 'حواله بانکی (تسویه مدیر)' : petty ? 'کارت تن‌خواه' : String(l.payment_source || ''),
       payment_source: isClaimSettlement ? 'bank' : petty ? 'petty_cash' : (String(l.payment_source || '') || undefined),
@@ -1349,6 +1370,7 @@ export const loadDataFromAppsScript = async (
       reconciled: truthy(l.reconciled),
       review_status: isClaimSettlement ? 'approved' : reviewOf(l, false),
       rejection_reason: l.rejection_reason || undefined,
+      attachment_url: imgUrl,
     });
   });
 

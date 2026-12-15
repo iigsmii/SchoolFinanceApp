@@ -231,6 +231,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
   const financialMetrics = useMemo(() => {
     let totalTuitionAssigned = 0;
     let totalTuitionCollected = 0;
+    let totalContributions = 0;
     let totalExpenses = 0;
     const expenseByCategory: Record<string, number> = {};
 
@@ -240,6 +241,8 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
         totalTuitionAssigned += t.debit || 0;
       } else if (t.kind === 'شهریه') {
         totalTuitionCollected += t.credit || 0;
+      } else if (t.kind === 'کمک به مجموعه') {
+        totalContributions += t.credit || t.amount || 0;
       } else if (t.kind === 'هزینه') {
         const amt = t.debit || t.amount || 0;
         totalExpenses += amt;
@@ -263,6 +266,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     const comparisonData = [
       { name: 'شهریه مصوب', amount: Math.round(totalTuitionAssigned / 1000000), color: '#3b82f6' },
       { name: 'وصولی', amount: Math.round(totalTuitionCollected / 1000000), color: '#10b981' },
+      { name: 'کمک به مجموعه', amount: Math.round(totalContributions / 1000000), color: '#0d9488' },
       { name: 'مانده بدهی', amount: Math.round(totalOutstandingDebt / 1000000), color: '#f43f5e' },
       { name: 'کل هزینه‌ها', amount: Math.round(totalExpenses / 1000000), color: '#f59e0b' },
     ];
@@ -270,6 +274,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     return {
       totalTuitionAssigned,
       totalTuitionCollected,
+      totalContributions,
       totalOutstandingDebt,
       totalExpenses,
       collectionRate,
@@ -1050,8 +1055,8 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           )}
         </div>
 
-        {/* 4 Financial Metric Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+        {/* 5 Financial Metric Cards */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
           <div className="bg-[#fcfaff] p-3 rounded-2xl border border-[#ede5ef]">
             <div className="text-[11px] text-gray-500 font-medium">شهریه مصوب</div>
             <div className="text-sm sm:text-base font-black text-[#341648] mt-0.5 font-mono">
@@ -1070,6 +1075,14 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
             </div>
           </div>
 
+          <div className="bg-teal-50/70 p-3 rounded-2xl border border-teal-200/70">
+            <div className="text-[11px] text-teal-800 font-medium">کمک به مجموعه</div>
+            <div className="text-sm sm:text-base font-black text-teal-700 mt-0.5 font-mono">
+              {formatRial(financialMetrics.totalContributions)}
+            </div>
+            <div className="text-[10px] text-teal-600 mt-0.5">هدایا و مشارکت‌ها</div>
+          </div>
+
           <div className="bg-rose-50/60 p-3 rounded-2xl border border-rose-200/60">
             <div className="text-[11px] text-rose-800 font-medium">مانده بدهی معوقه</div>
             <div className="text-sm sm:text-base font-black text-rose-700 mt-0.5 font-mono">
@@ -1078,7 +1091,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
             <div className="text-[10px] text-rose-600 mt-0.5">مطالبات از اولیا</div>
           </div>
 
-          <div className="bg-amber-50/60 p-3 rounded-2xl border border-amber-200/60">
+          <div className="bg-amber-50/60 p-3 rounded-2xl border border-amber-200/60 col-span-2 sm:col-span-1">
             <div className="text-[11px] text-amber-900 font-medium">جمع کل هزینه‌ها</div>
             <div className="text-sm sm:text-base font-black text-amber-800 mt-0.5 font-mono">
               {formatRial(financialMetrics.totalExpenses)}
@@ -1181,15 +1194,16 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
             <span className="text-[10px] font-bold text-purple-700 bg-purple-50 rounded-lg px-2 py-1">مدیریت ارشد</span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[620px] text-xs text-right">
+            <table className="w-full min-w-[680px] text-xs text-right">
               <thead><tr className="text-gray-500 border-b border-gray-100">
-                <th className="py-2 px-2 font-bold">مدرسه</th><th className="py-2 px-2 font-bold">شهریه مصوب</th><th className="py-2 px-2 font-bold">وصولی</th><th className="py-2 px-2 font-bold">درصد وصول</th><th className="py-2 px-2 font-bold">مانده بدهی</th><th className="py-2 px-2 font-bold">هزینه‌ها</th>
+                <th className="py-2 px-2 font-bold">مدرسه</th><th className="py-2 px-2 font-bold">شهریه مصوب</th><th className="py-2 px-2 font-bold">وصولی</th><th className="py-2 px-2 font-bold">کمک به مجموعه</th><th className="py-2 px-2 font-bold">درصد وصول</th><th className="py-2 px-2 font-bold">مانده بدهی</th><th className="py-2 px-2 font-bold">هزینه‌ها</th>
               </tr></thead>
               <tbody>
                 {schools.filter((school) => school.active).map((school) => {
                   const schoolTransactions = transactions.filter((t) => t.school_id === school.id && t.review_status !== 'rejected');
                   const assigned = schoolTransactions.filter((t) => t.kind === 'شهریه_بدهی').reduce((sum, t) => sum + (t.debit || 0), 0);
                   const collected = schoolTransactions.filter((t) => t.kind === 'شهریه').reduce((sum, t) => sum + (t.credit || 0), 0);
+                  const contributions = schoolTransactions.filter((t) => t.kind === 'کمک به مجموعه').reduce((sum, t) => sum + (t.credit || t.amount || 0), 0);
                   const expenses = schoolTransactions.filter((t) => t.kind === 'هزینه').reduce((sum, t) => sum + (t.debit || t.amount || 0), 0);
                   const outstanding = students.filter((student) => student.school_id === school.id)
                     .reduce((sum, student) => sum + Math.max(0, getStudentBalance(student.id).balance), 0);
@@ -1198,11 +1212,29 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                     <td className="py-2.5 px-2 font-bold text-[#341648]">{school.name}</td>
                     <td className="py-2.5 px-2 font-mono">{formatRial(assigned)}</td>
                     <td className="py-2.5 px-2 font-mono text-emerald-700">{formatRial(collected)}</td>
+                    <td className="py-2.5 px-2 font-mono text-teal-700">{formatRial(contributions)}</td>
                     <td className="py-2.5 px-2"><span className={rate < 50 ? 'text-rose-700 font-bold' : 'text-emerald-700 font-bold'}>{toPersianDigits(rate)}٪</span></td>
                     <td className="py-2.5 px-2 font-mono text-rose-700">{formatRial(outstanding)}</td>
                     <td className="py-2.5 px-2 font-mono">{formatRial(expenses)}</td>
                   </tr>;
                 })}
+                {(() => {
+                  const headquartersContribs = transactions
+                    .filter((t) => t.kind === 'کمک به مجموعه' && Number(t.school_id || 0) === 0 && t.review_status !== 'rejected')
+                    .reduce((sum, t) => sum + (t.credit || t.amount || 0), 0);
+                  if (headquartersContribs <= 0) return null;
+                  return (
+                    <tr className="bg-teal-50/50 border-t border-teal-200">
+                      <td className="py-2.5 px-2 font-bold text-teal-900">کل مجموعه (ستاد / مشترک)</td>
+                      <td className="py-2.5 px-2 font-mono text-gray-400">—</td>
+                      <td className="py-2.5 px-2 font-mono text-gray-400">—</td>
+                      <td className="py-2.5 px-2 font-mono font-bold text-teal-800">{formatRial(headquartersContribs)}</td>
+                      <td className="py-2.5 px-2 text-gray-400">—</td>
+                      <td className="py-2.5 px-2 font-mono text-gray-400">—</td>
+                      <td className="py-2.5 px-2 font-mono text-gray-400">—</td>
+                    </tr>
+                  );
+                })()}
               </tbody>
             </table>
           </div>

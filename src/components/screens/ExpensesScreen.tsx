@@ -94,6 +94,7 @@ export const ExpensesScreen: React.FC = () => {
     rejectTransaction,
     addCategory,
     toggleCategory,
+    setCurrentScreen,
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
@@ -101,7 +102,26 @@ export const ExpensesScreen: React.FC = () => {
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
-  useBackClose(isModalOpen, () => setIsModalOpen(false));
+  const [linkedBankExpense, setLinkedBankExpense] = useState<{
+    bank_transaction_id: number;
+    amount: number;
+    date: string;
+    description: string;
+    tracking_code: string;
+    payment_source: 'bank' | 'petty_cash';
+    petty_cash_card?: string;
+    school_id?: number;
+    school_ids?: number[];
+    bank_account?: string;
+    return_to?: 'bank_todo';
+  } | null>(null);
+  useBackClose(isModalOpen, () => {
+    setIsModalOpen(false);
+    if (linkedBankExpense?.return_to === 'bank_todo') {
+      setLinkedBankExpense(null);
+      setCurrentScreen('bank_todo');
+    }
+  });
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [isCatModalOpen, setIsCatModalOpen] = useState(false);
   useBackClose(isCatModalOpen, () => setIsCatModalOpen(false));
@@ -381,9 +401,12 @@ export const ExpensesScreen: React.FC = () => {
       // An empty result should remain empty rather than exposing the entire organization's card list.
     }
 
-    // Preserve card on an existing expense when editing.
+    // Preserve card on an existing expense when editing or from linked bank row.
     if (editingExpense?.petty_cash_card && result.length === 0) {
       pushCard(editingExpense.petty_cash_card, 'کارت ثبت‌شده روی سند');
+    }
+    if (selectedPettyCard && result.length === 0) {
+      pushCard(selectedPettyCard, 'کارت ردیف بانکی');
     }
 
     return result;
@@ -542,6 +565,7 @@ export const ExpensesScreen: React.FC = () => {
   }, [expensePage, expensePageData.page]);
 
   const openAddModal = () => {
+    setLinkedBankExpense(null);
     setEditingExpense(null);
     setFormCategoryId(categories[0]?.id || '1');
     setFormAmount('');
@@ -557,6 +581,7 @@ export const ExpensesScreen: React.FC = () => {
   };
 
   const handleQuickBankFee = () => {
+    setLinkedBankExpense(null);
     setEditingExpense(null);
     const bankFeeCat = categories.find((c) => c.name === 'کارمزد بانک');
     if (bankFeeCat) setFormCategoryId(bankFeeCat.id);
@@ -573,6 +598,7 @@ export const ExpensesScreen: React.FC = () => {
   };
 
   const openEditModal = (t: Transaction) => {
+    setLinkedBankExpense(null);
     const status = t.review_status || 'approved';
     if (status === 'delete_pending') {
       setActionNotice('درخواست حذف این هزینه در انتظار تصمیم مدیر ارشد است.');
@@ -597,10 +623,37 @@ export const ExpensesScreen: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  // Open the complete expense-entry form when navigation comes from the transactions ledger.
+  // Open the complete expense-entry form when navigation comes from the transactions ledger or bank_todo queue.
   useEffect(() => {
     const hint = takeNavHint('expenses');
-    if (!hint?.startsWith('edit-expense:')) return;
+    if (!hint) return;
+    if (hint.startsWith('bank-expense:')) {
+      try {
+        const prefill = JSON.parse(hint.slice('bank-expense:'.length));
+        if (prefill && Number(prefill.bank_transaction_id) > 0) {
+          setLinkedBankExpense(prefill);
+          setEditingExpense(null);
+          const activeCats = categories.filter((c) => c.active !== false);
+          const feeCat = activeCats.find((c) => c.id === '10' || c.name.includes('کارمزد'));
+          const isFee = /کارمزد|ابونمان|آبونمان/i.test(String(prefill.description || ''));
+          setFormCategoryId(isFee && feeCat ? feeCat.id : (activeCats[0]?.id || categories[0]?.id || '1'));
+          setFormAmount(Number(prefill.amount || 0).toLocaleString('en-US'));
+          setFormJalaliDate(prefill.date ? jalaliFromGregorian(String(prefill.date).slice(0, 10)) : todayJalali());
+          setFormTracking(latinDigits(String(prefill.tracking_code || '')).trim());
+          setFormSource(prefill.payment_source === 'petty_cash' ? 'petty_cash' : 'bank');
+          setSelectedPettyCard(cleanCardDigits(prefill.petty_cash_card));
+          setFormComment(String(prefill.description || '').trim());
+          setFormAttachment('');
+          setFormSchoolId(Number(prefill.school_id) || (isSenior ? schools[0]?.id || 1 : currentUser?.school_id || userSchoolIds[0] || 1));
+          setFormError('');
+          setIsModalOpen(true);
+        }
+      } catch {
+        /* ignore malformed hint */
+      }
+      return;
+    }
+    if (!hint.startsWith('edit-expense:')) return;
     const id = Number(hint.slice('edit-expense:'.length));
     const tx = transactions.find((item) => Number(item.id) === id && item.kind === 'هزینه');
     if (tx) openEditModal(tx);
@@ -615,7 +668,7 @@ export const ExpensesScreen: React.FC = () => {
       setFormError('مبلغ هزینه را به ریال وارد کنید.');
       return;
     }
-    if (!formTracking.trim()) {
+    if (!formTracking.trim() && !linkedBankExpense) {
       setFormError('شماره پیگیری فاکتور یا واریز الزامی است.');
       return;
     }
@@ -636,6 +689,7 @@ export const ExpensesScreen: React.FC = () => {
       const isoDate = jalaliToIso(formJalaliDate);
       const targetSchoolObj = schools.find((s) => s.id === formSchoolId);
       const schoolTafsili = targetSchoolObj?.tafsili_code || String(formSchoolId);
+      const shouldReturnToTodo = !editingExpense && linkedBankExpense?.return_to === 'bank_todo';
 
       if (editingExpense) {
         const cat = categories.find((c) => c.id === formCategoryId);
@@ -660,15 +714,21 @@ export const ExpensesScreen: React.FC = () => {
           category_id: formCategoryId,
           amount: amt,
           date: isoDate,
-          tracking_code: latinDigits(formTracking).replace(/\D/g, ''),
+          tracking_code: latinDigits(formTracking).trim() || (linkedBankExpense ? 'بانکی' : ''),
           payment_source: formSource,
           petty_cash_card: formSource === 'petty_cash' ? pettyCardFor(formSchoolId) : undefined,
+          linked_account_name: linkedBankExpense?.bank_account || undefined,
+          bank_transaction_id: linkedBankExpense?.bank_transaction_id,
           comment: formComment.trim(),
           school_id: formSchoolId,
           attachment_url: formAttachment,
         });
       }
+      setLinkedBankExpense(null);
       setIsModalOpen(false);
+      if (shouldReturnToTodo) {
+        setCurrentScreen('bank_todo');
+      }
     } catch (err) {
       setFormError(String(err));
     }
@@ -1278,12 +1338,27 @@ export const ExpensesScreen: React.FC = () => {
                 {editingExpense ? 'ویرایش هزینه' : 'ثبت هزینه جدید'}
               </h3>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => {
+                  setIsModalOpen(false);
+                  if (linkedBankExpense?.return_to === 'bank_todo') {
+                    setLinkedBankExpense(null);
+                    setCurrentScreen('bank_todo');
+                  }
+                }}
                 className="text-gray-400 hover:text-gray-600 p-1 rounded-xl"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {linkedBankExpense && !editingExpense && (
+              <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5">
+                  <Landmark className="w-4 h-4 text-emerald-700 shrink-0" />
+                  متصل به ردیف بانکی شماره {linkedBankExpense.bank_transaction_id.toLocaleString('fa-IR')} (تطبیق خودکار پس از ثبت)
+                </span>
+              </div>
+            )}
 
             {formError && (
               <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
@@ -1400,13 +1475,11 @@ export const ExpensesScreen: React.FC = () => {
                     شماره پیگیری فاکتور <span className="text-rose-500">*</span>
                   </label>
                   <input
-                    type="tel"
-                    inputMode="numeric"
-                    pattern="[0-9]*"
+                    type="text"
                     autoComplete="off"
                     value={formTracking}
-                    onChange={(e) => setFormTracking(latinDigits(e.target.value).replace(/\D/g, ''))}
-                    placeholder="شماره پیگیری عددی"
+                    onChange={(e) => setFormTracking(latinDigits(e.target.value))}
+                    placeholder="شماره پیگیری یا مرجع بانکی"
                     className="w-full px-4 py-3 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-sm font-mono text-left focus:outline-hidden"
                     dir="ltr"
                   />
@@ -1485,7 +1558,13 @@ export const ExpensesScreen: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => {
+                    setIsModalOpen(false);
+                    if (linkedBankExpense?.return_to === 'bank_todo') {
+                      setLinkedBankExpense(null);
+                      setCurrentScreen('bank_todo');
+                    }
+                  }}
                   className="py-3 px-4 rounded-xl text-gray-700 bg-gray-100 hover:bg-gray-200 active:scale-95 transition-all text-sm font-semibold"
                 >
                   انصراف

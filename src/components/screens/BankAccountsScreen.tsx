@@ -156,7 +156,7 @@ export const BankAccountsScreen: React.FC = () => {
       const matchedAccount = linkedBankRow ? uniqueBankAccountForRow(linkedBankRow, bankAccounts) : undefined;
       if (activeAccount && matchedAccount?.id !== activeAccount.id) return;
 
-      const isDeposit = tx.kind === 'شهریه' || tx.kind === 'دریافت متفرقه';
+      const isDeposit = tx.kind === 'شهریه' || tx.kind === 'دریافت متفرقه' || tx.kind === 'کمک به مجموعه';
       const isWithdrawal = tx.kind === 'هزینه' || tx.kind === 'تسویه_مدیر';
 
       if (!isDeposit && !isWithdrawal) return;
@@ -166,15 +166,15 @@ export const BankAccountsScreen: React.FC = () => {
         date: tx.date,
         jalali_date: tx.jalali_date || jalaliFromGregorian(tx.date),
         direction: isDeposit ? 'deposit' : 'withdrawal',
-        title: tx.description || tx.comment || (isDeposit ? 'دریافت شهریه' : tx.kind === 'تسویه_مدیر' ? 'تسویه حساب با مدیر' : 'پرداخت هزینه'),
-        party_name: tx.student_name || tx.expense_category_name || (tx.kind === 'تسویه_مدیر' ? 'تسویه طلب مدیر' : 'طرف‌حساب'),
+        title: tx.description || tx.comment || (tx.kind === 'کمک به مجموعه' ? 'کمک به مجموعه' : isDeposit ? 'دریافت شهریه' : tx.kind === 'تسویه_مدیر' ? 'تسویه حساب با مدیر' : 'پرداخت هزینه'),
+        party_name: tx.student_name || tx.expense_category_name || (tx.kind === 'تسویه_مدیر' ? 'تسویه طلب مدیر' : tx.kind === 'کمک به مجموعه' ? 'حامی / خیر' : 'طرف‌حساب'),
         tracking_code: tx.tracking_code || '',
         pos_terminal: tx.pos_terminal_number || matchedAccount?.pos_terminal_number,
         amount: isDeposit ? (tx.credit || tx.amount) : (tx.debit || tx.amount),
         school_id: tx.school_id,
-        school_name: tx.school_name || 'مدرسه',
+        school_name: tx.school_name || (Number(tx.school_id) === 0 ? 'کل مجموعه' : 'مدرسه'),
         bank_account_name: matchedAccount?.name || 'حساب نامشخص',
-        source_kind: isDeposit ? 'واریز شهریه' : tx.kind === 'تسویه_مدیر' ? 'تسویه طلب مدیر' : 'هزینه جاری',
+        source_kind: tx.kind === 'کمک به مجموعه' ? 'کمک به مجموعه' : isDeposit ? 'واریز شهریه' : tx.kind === 'تسویه_مدیر' ? 'تسویه طلب مدیر' : 'هزینه جاری',
         matched_id: tx.bank_transaction_id,
       });
     });

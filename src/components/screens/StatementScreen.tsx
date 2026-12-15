@@ -144,7 +144,7 @@ export const StatementScreen: React.FC = () => {
     if (!iso) { setEditError('تاریخ را انتخاب کنید.'); return; }
     updateTransaction(editingTx.id, {
       amount,
-      ...(editingTx.kind === 'دریافت متفرقه' ? { debit: 0, credit: amount } : {}),
+      ...(editingTx.kind === 'دریافت متفرقه' || editingTx.kind === 'کمک به مجموعه' ? { debit: 0, credit: amount } : {}),
       date: iso,
       tracking_code: latinDigits(editTracking).trim(),
       description: editDescription.trim(),

@@ -13,12 +13,26 @@ function loadTsModule(relPath) {
     platform: 'node',
     format: 'cjs',
     write: false,
-    external: ['@capacitor/core'],
+    external: ['@capacitor/core', '@capacitor/filesystem'],
   });
   const code = res.outputFiles[0].text;
   const mod = { exports: {} };
   const fn = new Function('exports', 'require', 'module', '__filename', '__dirname', code);
-  fn(mod.exports, (id) => (id === '@capacitor/core' ? { Capacitor: { getPlatform: () => 'web', isPluginAvailable: () => false }, registerPlugin: () => ({}) } : require(id)), mod, fullPath, path.dirname(fullPath));
+  fn(
+    mod.exports,
+    (id) => {
+      if (id === '@capacitor/core') {
+        return { Capacitor: { getPlatform: () => 'web', isPluginAvailable: () => false }, WebPlugin: class {}, registerPlugin: () => ({}) };
+      }
+      if (id === '@capacitor/filesystem') {
+        return { Filesystem: {}, Directory: {}, Encoding: {} };
+      }
+      return require(id);
+    },
+    mod,
+    fullPath,
+    path.dirname(fullPath)
+  );
   return mod.exports;
 }
 
@@ -278,5 +292,68 @@ assert.equal(unmatch502.success, true, unmatch502.error || unmatch502.message ||
 const annAfterUnmatch = vm.runInContext("rows_('BankAnnotations').find(x=>String(x.obj.student_id)==='42')", gsCtx);
 assert.equal(annAfterUnmatch, undefined, 'bankUnmatch_ must clear stale BankAnnotations student assignment');
 
-console.log('PASS bankTodoHelpers, GAS bank_todo/tuitionAdd_/bankUnmatch_, and biometricAuth verification');
+// 7) Complex Contribution (کمک به مجموعه) in GAS: school_id=0 + bank_transaction_id=503 reconciles, withdrawal #501 rejected
+const contribOnWithdrawal = postGs({
+  action: 'finance_transaction',
+  token: seniorToken,
+  kind: 'complex_contribution',
+  school_id: 0,
+  amount: 2500000,
+  date: '2026-10-15',
+  description: 'تست کمک روی برداشت',
+  bank_transaction_id: 501,
+});
+assert.equal(contribOnWithdrawal.success, false, 'Complex contribution cannot be matched against a withdrawal row');
+
+const contribLinked = postGs({
+  action: 'finance_transaction',
+  token: seniorToken,
+  kind: 'complex_contribution',
+  school_id: 0,
+  donor_name: 'حاج آقا رضایی',
+  amount: 5000000,
+  date: '2026-10-18',
+  description: 'هدیه خیرین به کل مجموعه',
+  tracking_code: 'بانکی',
+  payment_method: 'کارت به کارت',
+  bank_transaction_id: 503,
+});
+assert.equal(contribLinked.success, true, contribLinked.message || 'complex_contribution must succeed');
+assert.equal(contribLinked.matched, true, 'complex_contribution with bank_transaction_id=503 must reconcile Bank #503');
+assert.equal(contribLinked.kind, 'complex_contribution');
+const txsAfterContrib = postGs({ action: 'transactions', token: seniorToken });
+assert.equal(txsAfterContrib.success, true);
+const contribRowInTxs = txsAfterContrib.data.find((r) => String(r.kind) === 'complex_contribution');
+assert.ok(contribRowInTxs, 'complex_contribution must appear in transactions_ list');
+assert.equal(contribRowInTxs.school_name, 'کل مجموعه');
+
+// 8) bankReconcile.ts + parsian.ts support for 'کمک به مجموعه'
+const bankReconcileMod = loadTsModule('src/utils/bankReconcile.ts');
+const parsianMod = loadTsModule('src/utils/parsian.ts');
+assert.equal(bankReconcileMod.MATCHABLE_KINDS.has('کمک به مجموعه'), true);
+const registry = bankReconcileMod.buildTerminalRegistry([], [{ id: 1 }]);
+const matches = bankReconcileMod.autoMatchBankRows(
+  [{ id: 701, date: '2026-10-18', school_id: 0, amount: 5000000, description: 'واریز خیر', tracking_code: 'TRK-C', direction: 'deposit', reconciled: false }],
+  [{ id: 200000001, date: '2026-10-18', school_id: 0, school_name: 'کل مجموعه', kind: 'کمک به مجموعه', amount: 5000000, credit: 5000000, debit: 0, student_name: 'خیر محترم', description: 'کمک به مجموعه', tracking_code: 'TRK-C', bank_transaction_id: 701, reconciled: false, approved: true }],
+  [],
+  { registry, cards: [], account: null }
+);
+assert.equal(matches.length, 1, 'Tier 0 must match complex_contribution with school_id=0');
+assert.equal(matches[0].bankId, 701);
+assert.equal(matches[0].txId, 200000001);
+
+const journalEntries = parsianMod.generateParsianJournalEntries(
+  [{ id: 200000001, date: '2026-10-18', school_id: 0, school_name: 'کل مجموعه', kind: 'کمک به مجموعه', amount: 5000000, credit: 5000000, debit: 0, student_name: 'خیر محترم', description: 'کمک به مجموعه', tracking_code: 'TRK-C', reconciled: true, approved: true }],
+  [],
+  [{ id: 1, name: 'نور ۱', code: 'NOOR1', active: true }],
+  []
+);
+assert.equal(journalEntries.length, 1);
+assert.equal(journalEntries[0].source_type, 'complex_contribution');
+assert.equal(journalEntries[0].is_balanced, true);
+assert.equal(journalEntries[0].total_debit, 5000000);
+assert.equal(journalEntries[0].total_credit, 5000000);
+
+console.log('PASS bankTodoHelpers, GAS bank_todo/tuitionAdd_/complex_contribution/bankUnmatch_, bankReconcile, parsian, and biometricAuth verification');
+
 

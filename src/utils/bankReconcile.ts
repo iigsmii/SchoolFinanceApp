@@ -249,7 +249,7 @@ export interface AutoMatch {
 /** Date window for a code match: the manager may record the payment a few days off the bank date. */
 export const CODE_MATCH_DAYS = 5;
 export const WIDE_CODE_MATCH_DAYS = 45;
-export const MATCHABLE_KINDS = new Set(['شهریه', 'هزینه', 'دریافت متفرقه', 'تسویه_مدیر']);
+export const MATCHABLE_KINDS = new Set(['شهریه', 'هزینه', 'دریافت متفرقه', 'تسویه_مدیر', 'کمک به مجموعه']);
 export const isOutgoingKind = (kind?: string): boolean => kind === 'هزینه' || kind === 'تسویه_مدیر';
 
 export const txSchoolIds = (t: Pick<Transaction, 'kind' | 'school_id' | 'linked_account_name'>): number[] => {
@@ -441,6 +441,7 @@ export function autoMatchBankRows(
       const linkedToBank = Number(t.bank_transaction_id || 0) === Number(b.id) || Number(b.matched_transaction_id || 0) === Number(t.id);
       if (!linkedToBank) return false;
       if (feeRow && isFeeExpenseTx(t)) return true;
+      if (t.kind === 'کمک به مجموعه' && Number(t.school_id) === 0) return true;
       return txMatchesAllowedSchools(t, owner.candidateSchoolIds);
     });
     if (explicitHit) {

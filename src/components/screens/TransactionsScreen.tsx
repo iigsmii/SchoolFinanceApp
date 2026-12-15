@@ -27,12 +27,14 @@ import {
   Landmark,
   Unlink,
   Mic,
+  HandHeart,
 } from 'lucide-react';
 import { Transaction, BankTransaction } from '../../types';
 import { isBankEligibleTransaction } from '../../utils/bankReconcile';
 import { AttachmentImg } from '../AttachmentImg';
 import { AttachmentViewer } from '../AttachmentViewer';
 import { VoiceTransactionModal } from '../VoiceTransactionModal';
+import { ComplexContributionModal } from '../ComplexContributionModal';
 
 const formatPaymentMethodLabel = (method?: string, source?: string): string => {
   const raw = String(method || source || '').trim();
@@ -71,7 +73,7 @@ export const TransactionsScreen: React.FC = () => {
   const initialTransactionId = initialTransactionHint?.startsWith('transaction:') ? Number(initialTransactionHint.slice('transaction:'.length)) : null;
   const [focusTransactionId] = useState<number | null>(initialTransactionId && Number.isFinite(initialTransactionId) ? initialTransactionId : null);
 
-  const [filterKind, setFilterKind] = useState<'all' | 'debt' | 'payment' | 'expense'>('all');
+  const [filterKind, setFilterKind] = useState<'all' | 'debt' | 'payment' | 'expense' | 'contribution'>('all');
   const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'delete_pending' | 'bank_reconciled' | 'bank_pending'>(() => (initialTransactionHint === 'rejected' ? 'rejected' : 'all'));
   const [searchQuery, setSearchQuery] = useState('');
   const deferredQuery = useDeferredValue(searchQuery);
@@ -99,6 +101,7 @@ export const TransactionsScreen: React.FC = () => {
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
+  const [isContributionModalOpen, setIsContributionModalOpen] = useState(false);
 
   // مدیر ارشد می‌تواند همه مدارس یا یک مدرسه مشخص را ببیند؛ سایر کاربران همیشه فقط مدرسه خودشان را می‌بینند.
   const scopedTxs = useMemo(() => {
@@ -183,6 +186,7 @@ export const TransactionsScreen: React.FC = () => {
       if (filterKind === 'debt' && t.kind !== 'شهریه_بدهی') return false;
       if (filterKind === 'payment' && t.kind !== 'شهریه') return false;
       if (filterKind === 'expense' && t.kind !== 'هزینه') return false;
+      if (filterKind === 'contribution' && t.kind !== 'کمک به مجموعه') return false;
 
       const st = t.review_status || 'approved';
       const effectiveRec = isEffectivelyReconciled(t);
@@ -358,7 +362,7 @@ export const TransactionsScreen: React.FC = () => {
 
   /** آیا این سند از این صفحه قابل ویرایش است؟ در غیر این صورت دلیلش را برمی‌گرداند. */
   const editability = (t: Transaction): { ok: boolean; reason?: string } => {
-    if (!['شهریه', 'هزینه', 'دریافت متفرقه'].includes(String(t.kind))) return { ok: false };
+    if (!['شهریه', 'هزینه', 'دریافت متفرقه', 'کمک به مجموعه'].includes(String(t.kind))) return { ok: false };
     const mine = isSenior || String(t.registered_by ?? '') === String(currentUser?.id ?? '');
     if (!mine) return { ok: false };
     if ((t.review_status || 'approved') === 'delete_pending') return { ok: false, reason: 'درخواست حذف این سند در انتظار تصمیم مدیر ارشد است.' };
@@ -397,6 +401,7 @@ export const TransactionsScreen: React.FC = () => {
     // updateTransaction already sends the record back to the senior's approval queue (locally and on the server).
     updateTransaction(editingTx.id, {
       amount,
+      ...(editingTx.kind === 'دریافت متفرقه' || editingTx.kind === 'کمک به مجموعه' ? { debit: 0, credit: amount } : {}),
       date: iso,
       tracking_code: latinDigits(editTracking).trim(),
       description: editDescription.trim(),
@@ -451,6 +456,14 @@ export const TransactionsScreen: React.FC = () => {
                   {counts.pending + counts.deletePending} مورد در انتظار بررسی شما
                 </span>
               )}
+              <button
+                type="button"
+                onClick={() => setIsContributionModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold shadow-2xs active:scale-95 transition-all"
+              >
+                <HandHeart className="w-3.5 h-3.5" />
+                <span>ثبت کمک به مجموعه</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setIsVoiceModalOpen(true)}
@@ -558,6 +571,7 @@ export const TransactionsScreen: React.FC = () => {
               { id: 'all', label: 'همه انواع' },
               { id: 'debt', label: 'بدهی شهریه' },
               { id: 'payment', label: 'دریافت شهریه' },
+              { id: 'contribution', label: 'کمک به مجموعه' },
               { id: 'expense', label: 'هزینه‌ها' },
             ].map((f) => (
               <button
@@ -657,6 +671,7 @@ export const TransactionsScreen: React.FC = () => {
               const isExpense = t.kind === 'هزینه';
               const isSettlement = t.kind === 'تسویه_مدیر';
               const isOtherReceipt = t.kind === 'دریافت متفرقه';
+              const isContribution = t.kind === 'کمک به مجموعه';
               const status = t.review_status || 'approved';
               const isApproved = status === 'approved';
               const isRejected = status === 'rejected';
@@ -690,6 +705,8 @@ export const TransactionsScreen: React.FC = () => {
                               ? 'bg-purple-100 text-purple-800'
                               : isSettlement
                               ? 'bg-indigo-100 text-indigo-800'
+                              : isContribution
+                              ? 'bg-teal-100 text-teal-800'
                               : isOtherReceipt
                               ? 'bg-blue-100 text-blue-800'
                               : 'bg-emerald-100 text-emerald-800'
@@ -701,6 +718,8 @@ export const TransactionsScreen: React.FC = () => {
                             ? 'هزینه جاری'
                             : isSettlement
                             ? 'تسویه طلب مدیر'
+                            : isContribution
+                            ? 'کمک به مجموعه'
                             : isOtherReceipt
                             ? 'واریزی تن‌خواه'
                             : 'دریافت شهریه'}
@@ -750,7 +769,7 @@ export const TransactionsScreen: React.FC = () => {
                     {/* Metadata Details */}
                     <div className="text-xs text-gray-500 flex flex-wrap gap-x-4 gap-y-1 pt-0.5">
                       <span>تاریخ: {jalaliFromGregorian(t.date)}</span>
-                      <span>مدرسه: {t.school_name || 'مدرسه'}</span>
+                      <span>مدرسه: {t.school_name || (Number(t.school_id) === 0 ? 'کل مجموعه' : 'مدرسه')}</span>
                       {(t.payment_method || t.payment_source) && <span>روش پرداخت: {formatPaymentMethodLabel(t.payment_method, t.payment_source)}</span>}
                       {t.tracking_code && (
                         <span>
@@ -1124,6 +1143,12 @@ export const TransactionsScreen: React.FC = () => {
       <VoiceTransactionModal
         isOpen={isVoiceModalOpen}
         onClose={() => setIsVoiceModalOpen(false)}
+      />
+
+      <ComplexContributionModal
+        isOpen={isContributionModalOpen}
+        onClose={() => setIsContributionModalOpen(false)}
+        onSuccess={(msg) => setActionNotice(msg)}
       />
     </div>
   );

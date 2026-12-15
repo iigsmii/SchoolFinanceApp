@@ -56,7 +56,7 @@ export interface Transaction {
   student_id?: number;
   student_name?: string;
   student_grade?: string;
-  kind: 'شهریه' | 'شهریه_بدهی' | 'هزینه' | 'دریافت متفرقه' | 'تخفیف_شهریه' | 'تسویه_مدیر';
+  kind: 'شهریه' | 'شهریه_بدهی' | 'هزینه' | 'دریافت متفرقه' | 'تخفیف_شهریه' | 'تسویه_مدیر' | 'کمک به مجموعه';
   amount: number;
   debit: number;
   credit: number;
@@ -401,7 +401,7 @@ export interface JournalEntryRow {
   tracking_code?: string;
   school_id: number;
   school_name: string;
-  source_type: 'tuition_debt' | 'tuition_payment' | 'expense' | 'cheque' | 'discount' | 'bank_sync' | 'claim_settlement';
+  source_type: 'tuition_debt' | 'tuition_payment' | 'expense' | 'cheque' | 'discount' | 'bank_sync' | 'claim_settlement' | 'complex_contribution';
   source_id: number;
 }
 
@@ -411,7 +411,7 @@ export interface ParsianJournalEntry {
   date_iso: string;
   school_id: number;
   school_name: string;
-  source_type: 'tuition_debt' | 'tuition_payment' | 'expense' | 'cheque' | 'discount' | 'bank_sync' | 'claim_settlement';
+  source_type: 'tuition_debt' | 'tuition_payment' | 'expense' | 'cheque' | 'discount' | 'bank_sync' | 'claim_settlement' | 'complex_contribution';
   source_id: number;
   description: string;
   rows: JournalEntryRow[];

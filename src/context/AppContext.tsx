@@ -85,6 +85,7 @@ import {
   buildExpensePayload,
   buildChequePayload,
   buildPettyIncomePayload,
+  buildComplexContributionPayload,
   buildReviewPayload,
   txRowRef,
   buildManagerPayload,
@@ -284,6 +285,18 @@ interface AppContextType {
     bank_transaction_id?: number;
   }) => Transaction;
   addPettyCashIncome: (data: { amount: number; date: string; tracking_code: string; comment: string; school_id: number; card: string; linked_account_name: string; bank_transaction_id: number }) => Transaction;
+  addComplexContribution: (data: {
+    amount: number;
+    date: string;
+    school_id: number;
+    donor_name?: string;
+    payment_method: string;
+    tracking_code?: string;
+    description: string;
+    attachment_url?: string;
+    bank_transaction_id?: number;
+    linked_account_name?: string;
+  }) => Transaction;
   deleteExpense: (id: number) => void;
   updateExpense: (id: number, data: Partial<Transaction>) => void;
   addCategory: (name: string) => void;
@@ -1054,7 +1067,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const id = ent.id;
     switch (ent.type) {
       case 'student': setStudents((p) => p.filter((x) => x.id !== id)); break;
-      case 'tuition': case 'expense': case 'petty_income': setTransactions((p) => p.filter((x) => x.id !== id)); break;
+      case 'tuition': case 'expense': case 'petty_income': case 'complex_contribution': setTransactions((p) => p.filter((x) => x.id !== id)); break;
       case 'bulk_debt': setTransactions((p) => p.filter((x) => !(ent.extra?.temp_ids || []).includes(x.id))); break;
       case 'cheque': setCheques((p) => p.filter((x) => x.id !== id)); if (ent.extra?.tx_temp_id) setTransactions((p) => p.filter((x) => x.id !== ent.extra?.tx_temp_id)); break;
       case 'worklog': setStaffWorkLogs((p) => p.filter((x) => x.id !== id)); break;
@@ -1079,7 +1092,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const wholeTableJournal = useRef<Map<string, number>>(new Map());
   const LOCAL_GRACE_MS = 5 * 60 * 1000;
   const ENTITY_TABLE: Record<string, string> = {
-    student: 'students', tuition: 'transactions', expense: 'transactions', petty_income: 'transactions', tx: 'transactions',
+    student: 'students', tuition: 'transactions', expense: 'transactions', petty_income: 'transactions', complex_contribution: 'transactions', tx: 'transactions',
     cheque: 'cheques', category: 'categories', manager: 'users', school: 'schools', bank_account: 'bank_accounts',
     message: 'senior_msgs', staff: 'staff_members', worklog: 'staff_work_logs', payroll: 'payroll_payments', bank: 'bank_txs',
     sms_log: 'sms_logs', announcement_sms_log: 'announcement_sms_logs',
@@ -1178,6 +1191,20 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         break;
       }
       case 'petty_income': await remapTx(tmp, 200000000 + Number(res.id), review); break;
+      case 'complex_contribution': {
+        const real = 200000000 + Number(res.id);
+        await remapTx(tmp, real, { ...image, ...review, ...(res?.matched ? { reconciled: true } : {}) });
+        const linkedBankId = Number(res?.bank_transaction_id || entry.payload?.bank_transaction_id || 0);
+        if (linkedBankId > 0 && res?.matched) {
+          touchLocal('bank_txs', linkedBankId);
+          setBankTransactions((p) =>
+            p.map((b) =>
+              Number(b.id) === linkedBankId ? { ...b, reconciled: true, matched_transaction_id: real } : b
+            )
+          );
+        }
+        break;
+      }
       case 'bulk_debt': {
         const pairs: Array<{ student_id: any; tmp: number }> = ent.extra?.pairs || [];
         for (const r of (Array.isArray(res.ids) ? res.ids : [])) {
@@ -2269,7 +2296,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   /** Decides which sheet row a transaction id belongs to. */
   const txRoute = (id: number, kind?: string): { base: 'tuition' | 'expense' | 'ledger'; pending: boolean } => {
     const pending = isTempId(id);
-    if (pending) return { base: kind === 'هزینه' ? 'expense' : (kind === 'دریافت متفرقه' || kind === 'تسویه_مدیر') ? 'ledger' : 'tuition', pending };
+    if (pending) return { base: kind === 'هزینه' ? 'expense' : (kind === 'دریافت متفرقه' || kind === 'تسویه_مدیر' || kind === 'کمک به مجموعه') ? 'ledger' : 'tuition', pending };
     if (id >= 200000000) return { base: 'ledger', pending };
     if (id >= 100000) return { base: 'expense', pending };
     return { base: 'tuition', pending };
@@ -2290,8 +2317,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const route = txRoute(id, tx.kind);
     void (async () => {
       if (route.pending) {
-        const baseType = route.base === 'expense' ? 'expense' : route.base === 'ledger' ? 'petty_income' : 'tuition';
-        if (await cancelQueued(id, [baseType], 'tx')) return;
+        const types = route.base === 'expense' ? ['expense'] : route.base === 'ledger' ? ['petty_income', 'complex_contribution'] : ['tuition'];
+        if (await cancelQueued(id, types, 'tx')) return;
         return; // already being sent: the pending id is replaced and a later delete is not possible yet
       }
       const action = route.base === 'tuition' ? 'tuition_delete' : route.base === 'expense' ? 'expense_delete' : 'transaction_delete';
@@ -2336,8 +2363,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         await queue('bank_unmatch', { id: resolvedBankId }, { type: 'bank:unmatch', id: resolvedBankId });
       }
       if (route.pending) {
-        const baseType = route.base === 'expense' ? 'expense' : route.base === 'ledger' ? 'petty_income' : 'tuition';
-        await cancelQueued(id, [baseType], 'tx');
+        const types = route.base === 'expense' ? ['expense'] : route.base === 'ledger' ? ['petty_income', 'complex_contribution'] : ['tuition'];
+        await cancelQueued(id, types, 'tx');
         return;
       }
       const action = route.base === 'tuition' ? 'tuition_delete' : route.base === 'expense' ? 'expense_delete' : 'transaction_delete';
@@ -2379,9 +2406,13 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     if (Object.keys(changes).length === 0) return; // only local flags (reconciled, review...) changed
     void (async () => {
       if (route.pending) {
-        const baseType = route.base === 'expense' ? 'expense' : route.base === 'ledger' ? 'petty_income' : 'tuition';
-        const addChanges = route.base === 'ledger' ? { ...changes, ...(changes.description !== undefined ? { description: changes.description } : {}) } : changes;
-        await patchQueuedAdd(baseType, id, addChanges);
+        if (route.base === 'ledger') {
+          const addChanges = { ...changes, ...(changes.description !== undefined ? { description: changes.description } : {}) };
+          await patchQueuedAdd('petty_income', id, addChanges);
+          await patchQueuedAdd('complex_contribution', id, addChanges);
+        } else {
+          await patchQueuedAdd(route.base === 'expense' ? 'expense' : 'tuition', id, changes);
+        }
         return;
       }
       const action = route.base === 'tuition' ? 'tuition_update' : route.base === 'expense' ? 'expense_update' : 'transaction_update';
@@ -2526,6 +2557,74 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     setTransactions((prev) => [newTx, ...prev]);
     logActivity('ثبت واریزی کارت تن‌خواه', `ثبت واریزی ${data.amount.toLocaleString('fa-IR')} ریال برای ${schoolObj?.name || 'مدرسه'}`, 'transaction', newId);
     queue('finance_transaction', buildPettyIncomePayload(newTx, currentUser?.name || 'مدیر تن‌خواه'), { type: 'petty_income', id: newId });
+    return newTx;
+  };
+
+  const addComplexContribution: AppContextType['addComplexContribution'] = (data) => {
+    const isSeniorUser = currentUser?.role === 'senior' || currentUser?.role === 'admin';
+    const newId = nextTempId();
+    const schoolId = Number.isFinite(Number(data.school_id)) ? Number(data.school_id) : (isSeniorUser ? 0 : (currentUser?.school_id || 1));
+    const schoolObj = schoolId > 0 ? schools.find((s) => Number(s.id) === schoolId) : undefined;
+    const initReviewStatus: 'pending' | 'approved' = isSeniorUser ? 'approved' : 'pending';
+    const donor = data.donor_name?.trim();
+    const baseDesc = data.description?.trim() || 'کمک به مجموعه';
+    const fullDesc = donor && donor !== 'کمک به مجموعه' && !baseDesc.includes(donor)
+      ? `اهداکننده: ${donor} | ${baseDesc}`
+      : baseDesc;
+
+    const newTx: Transaction = {
+      id: newId,
+      date: data.date,
+      jalali_date: jalaliFromGregorian(data.date),
+      school_id: schoolId,
+      school_name: schoolId === 0 ? 'کل مجموعه' : (schoolObj?.name || 'مدرسه'),
+      kind: 'کمک به مجموعه',
+      amount: data.amount,
+      debit: 0,
+      credit: data.amount,
+      payment_method: data.payment_method,
+      payment_source: data.payment_method,
+      tracking_code: data.tracking_code || '',
+      bank_transaction_id: data.bank_transaction_id,
+      linked_account_name: data.linked_account_name,
+      description: fullDesc,
+      reconciled: data.payment_method === 'پول نقد' || Boolean(data.bank_transaction_id),
+      review_status: initReviewStatus,
+      registered_by: currentUser?.id,
+      attachment_url: data.attachment_url,
+    };
+
+    setTransactions((prev) => [newTx, ...prev]);
+    if (data.bank_transaction_id) {
+      const bankId = Number(data.bank_transaction_id);
+      touchLocal('bank_txs', bankId);
+      setBankTransactions((prev) =>
+        prev.map((item) =>
+          Number(item.id) === bankId
+            ? {
+                ...item,
+                reconciled: true,
+                matched_transaction_id: newId,
+                assigned_purpose: `کمک به مجموعه — ${fullDesc}`,
+                school_id: schoolId > 0 ? schoolId : item.school_id,
+                school_name: schoolId > 0 ? (schoolObj?.name || item.school_name) : item.school_name,
+              }
+            : item
+        )
+      );
+    }
+    playTransactionSound();
+    logActivity(
+      'ثبت کمک به مجموعه',
+      `ثبت کمک ${data.amount.toLocaleString('fa-IR')} ریال (${schoolId === 0 ? 'کل مجموعه' : (schoolObj?.name || 'مدرسه')})`,
+      'transaction',
+      newId
+    );
+    queue(
+      'finance_transaction',
+      buildComplexContributionPayload(newTx, donor),
+      { type: 'complex_contribution', id: newId }
+    );
     return newTx;
   };
 
@@ -2829,6 +2928,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         const linked = Number(t.bank_transaction_id || 0) === Number(bt.id) || Number(bt.matched_transaction_id || 0) === Number(t.id);
         if (!linked) return false;
         if (feeRow && isFeeExpenseTx(t)) return true;
+        if (t.kind === 'کمک به مجموعه' && Number(t.school_id) === 0) return true;
         return !bt.school_id || txSchoolIds(t).includes(Number(bt.school_id));
       });
       if (explicitTx) applyMatch(bt, explicitTx);
@@ -4189,6 +4289,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         rejectTransaction,
         addExpense,
         addPettyCashIncome,
+        addComplexContribution,
         deleteExpense,
         updateExpense,
         addCategory,
