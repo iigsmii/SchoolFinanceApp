@@ -860,8 +860,8 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
         </div>
       )}
 
-      {/* Colleague Birthdays Alert Card (7 days ahead) */}
-      {!isSenior && !overviewOnly && <ManagerBankTodoWidget />}
+      {/* Pending bank actions: managers see their own rows; senior management sees the full queue. */}
+      {!overviewOnly && <ManagerBankTodoWidget />}
 
       {showDashboardBirthdays && (
         <section className="rounded-3xl bg-white border border-amber-200 p-4 shadow-xs space-y-3" dir="rtl">
