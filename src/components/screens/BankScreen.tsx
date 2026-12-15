@@ -2791,6 +2791,7 @@ export const BankScreen: React.FC = () => {
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
   const [accountId, setAccountId] = useState<number | null>(null);
   const [managerTodoRows, setManagerTodoRows] = useState<any[]>([]);
+  const [managerTodoError, setManagerTodoError] = useState('');
   const [initialRowId, setInitialRowId] = useState<number | null>(null);
 
   useEffect(() => {
@@ -2802,9 +2803,31 @@ export const BankScreen: React.FC = () => {
     void refreshBankData();
     if (!isSenior) {
       let cancelled = false;
-      postToAppsScript({ action: 'bank_todo' }).then((res) => {
-        if (!cancelled && res?.success && Array.isArray(res.data)) setManagerTodoRows(res.data);
-      }).catch(() => {});
+      setManagerTodoError('');
+      const loadManagerTodo = async () => {
+        try {
+          const allRows: any[] = [];
+          const pageSize = 500;
+          let offset = 0;
+          let total = Number.POSITIVE_INFINITY;
+          while (offset < total) {
+            const res = await postToAppsScript({ action: 'bank_todo', limit: pageSize, offset }) as {
+              success?: boolean; data?: any[]; error?: string; total?: number; has_more?: boolean;
+            };
+            if (!res?.success || !Array.isArray(res.data)) {
+              throw new Error(res?.error || 'دریافت تراکنش‌های بانکی در انتظار اقدام ناموفق بود.');
+            }
+            allRows.push(...res.data);
+            total = Number.isFinite(Number(res.total)) ? Number(res.total) : allRows.length;
+            if (res.has_more === false || res.data.length === 0 || offset + res.data.length >= total) break;
+            offset += res.data.length;
+          }
+          if (!cancelled) setManagerTodoRows(allRows);
+        } catch (error) {
+          if (!cancelled) setManagerTodoError(error instanceof Error ? error.message : String(error));
+        }
+      };
+      void loadManagerTodo();
       return () => { cancelled = true; };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2831,6 +2854,34 @@ export const BankScreen: React.FC = () => {
         <p className="text-sm text-gray-600 leading-relaxed">
           هر حساب بانکی تطبیق مستقل خودش را دارد. حساب را انتخاب کنید تا اکسل پوز و اکسل صورتحساب‌اش را وارد کنید و ثبت‌نشده‌ها را ببینید.
         </p>
+        {managerTodoError && !isSenior && (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 leading-6">
+            دریافت اطلاعات بانکی انجام نشد: {managerTodoError}
+            <button type="button" onClick={() => {
+              setManagerTodoError('');
+              const reload = async () => {
+                try {
+                  const allRows: any[] = [];
+                  const pageSize = 500;
+                  let offset = 0;
+                  let total = Number.POSITIVE_INFINITY;
+                  while (offset < total) {
+                    const res = await postToAppsScript({ action: 'bank_todo', limit: pageSize, offset }) as { success?: boolean; data?: any[]; error?: string; total?: number; has_more?: boolean };
+                    if (!res?.success || !Array.isArray(res.data)) throw new Error(res?.error || 'دریافت فهرست ناموفق بود.');
+                    allRows.push(...res.data);
+                    total = Number.isFinite(Number(res.total)) ? Number(res.total) : allRows.length;
+                    if (res.has_more === false || !res.data.length || offset + res.data.length >= total) break;
+                    offset += res.data.length;
+                  }
+                  setManagerTodoRows(allRows);
+                } catch (error) {
+                  setManagerTodoError(error instanceof Error ? error.message : String(error));
+                }
+              };
+              void reload();
+            }} className="mr-2 underline font-bold">تلاش دوباره</button>
+          </div>
+        )}
         {active.length === 0 && (
           <div className="bg-white rounded-3xl border border-dashed border-gray-300 p-8 text-center space-y-3">
             <Landmark className="w-10 h-10 text-gray-300 mx-auto" />
