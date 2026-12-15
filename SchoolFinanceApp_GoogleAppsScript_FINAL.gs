@@ -3351,10 +3351,21 @@ function bankActionableRows_(onlyIds){
   const managers=rows_('Managers').filter(x=>String(x.obj.role)==='manager'&&String(x.obj.active).toLowerCase()!=='false');
   const nm=v=>String(v||'').replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[ً-ٰٟ]/g,'').replace(/[\s‌‏\-_.،,:;()]+/g,'').toLowerCase();
   const cardOwners=card=>{
+    // A saved manager ID can become stale after manager records are migrated/recreated.
+    // Do not stop at an unmatched ID: resolve the owner by the saved manager name as fallback.
     const managerId=card.managerId!==undefined?card.managerId:(card.manager_id!==undefined?card.manager_id:'');
-    if(String(managerId||'')!==''){const m=managers.find(x=>String(x.obj.id)===String(managerId));if(m)return [String(m.obj.id)];}
+    if(String(managerId||'')!==''){
+      const m=managers.find(x=>String(x.obj.id)===String(managerId));
+      if(m)return [String(m.obj.id)];
+    }
     const own=nm(card.managerName||card.manager_name);if(!own)return [];
-    return managers.filter(x=>{const n=nm(x.obj.name);return n&&(n===own||(n.length>=4&&own.indexOf(n)>=0)||(own.length>=4&&n.indexOf(own)>=0));}).map(x=>String(x.obj.id));
+    const exact=managers.filter(x=>nm(x.obj.name)===own);
+    if(exact.length===1)return [String(exact[0].obj.id)];
+    if(exact.length>1)return [];
+    // Permit a unique shortened/expanded name match (e.g. "هاشمیان" vs "علی هاشمیان"),
+    // but never assign a card ambiguously to multiple managers.
+    const partial=managers.filter(x=>{const n=nm(x.obj.name);return n&&n.length>=4&&own.length>=4&&(own.indexOf(n)>=0||n.indexOf(own)>=0);});
+    return partial.length===1?[String(partial[0].obj.id)]:[];
   };
   const cards=(Array.isArray(rules.pettyCashCards)?rules.pettyCashCards:[]).filter(c=>c&&c.active!==false&&String(c.active).toLowerCase()!=='false');
   const accounts={};rows_('BankAccounts').forEach(x=>{accounts[String(x.obj.id)]=x.obj;});
