@@ -36,7 +36,7 @@ const HEADERS = {
   Transactions: ['id','date','school_id','kind','amount','description','tracking_code','image_url','created_by','created_at','reconciled','approved','source_id','payment_source','review_status','rejection_reason','petty_cash_card','linked_account_name','bank_transaction_id'],
   StaffWorkLogs: ['id','staff_id','staff_name','school_id','school_name','month_name','work_hours','overtime_hours','sessions_count','absent_hours','recorded_by','date','notes','created_at','active','leave_paid_hours','leave_unpaid_hours','seniority_monthly_amount'],
   PayrollPayments: ['id','staff_id','staff_name','school_id','school_name','month_name','payment_type','gross_amount','insurance_deduction','net_paid_amount','payment_date','tracking_code','source','image_url','notes','created_at','active','created_by'],
-  BankAccounts: ['id','name','bank_name','branch_name','account_number','card_number','sheba_number','school_id','school_name','pos_terminal_number','kol_code','moeen_code','tafsili_code','initial_balance','is_active','notes','created_at','created_by'],
+  BankAccounts: ['id','name','bank_name','branch_name','account_number','card_number','sheba_number','school_id','school_name','pos_terminal_number','kol_code','moeen_code','tafsili_code','initial_balance','is_active','notes','created_at','created_by','school_ids'],
   Bank: ['id','date','school_id','amount','description','tracking_code','bank_account','created_at','matched_transaction_id','matched','approved'],
   BankDetails: ['bank_id','source_card_number','destination_card_number','terminal_number','direction','balance','reference_number','pos_reference_code','fee_amount','account_suffix','transaction_time','settlement_date'],
   BankAnnotations: ['id','school_id','date','amount','tracking_code','bank_account','student_id','student_name','purpose','manager_id','updated_at','direction','balance','card_number'],
@@ -2776,9 +2776,14 @@ function bankReconcile_(b){
         }
       }
       if(!res&&rowAcc){
-        const accSid=normSchool(rowAcc.school_id);
+        const rawSchoolIds=String(rowAcc.school_ids||'').trim()||String(rowAcc.school_id||'');
+        const seenAccountSchools={};
+        const accountSchoolIds=rawSchoolIds.split(/[,،;؛\\s]+/).map(normSchool).filter(sid=>sid&&activeSchoolMap[sid]&&!seenAccountSchools[sid]&&(seenAccountSchools[sid]=true));
+        const legacySchool=normSchool(rowAcc.school_id);
+        if(!accountSchoolIds.length&&legacySchool&&activeSchoolMap[legacySchool])accountSchoolIds.push(legacySchool);
         const multiPos=posSchoolByAcc[String(rowAcc.id)]&&posSchoolByAcc[String(rowAcc.id)].length>1;
-        if(accSid&&!multiPos) res={schoolId:accSid,schoolIds:[accSid],strict:true,kind:'account'};
+        if(accountSchoolIds.length>1) res={schoolId:'',schoolIds:accountSchoolIds,strict:true,kind:'shared_account'};
+        else if(accountSchoolIds.length===1&&!multiPos) res={schoolId:accountSchoolIds[0],schoolIds:accountSchoolIds,strict:true,kind:'account'};
       }
       if(!res){
         const rowSid=normSchool(z.school_id);
@@ -4450,14 +4455,29 @@ function alertsSummary_(b){
 function bankAccounts_(b){
   auth_(b,['senior','admin']);
   const data=rows_('BankAccounts').map(x=>x.obj).filter(x=>String(x.is_active)!=='false').map(x=>{
-    x.id=Number(x.id); x.school_id=Number(x.school_id); x.initial_balance=Number(x.initial_balance||0); x.is_active=true; return x;
+    x.id=Number(x.id);
+    const raw=String(x.school_ids||'').trim()||String(x.school_id||'');
+    const seen={};
+    x.school_ids=raw.split(/[,،;؛\\s]+/).map(v=>Number(String(v||'').trim())).filter(v=>Number.isFinite(v)&&v>0).filter(v=>{if(seen[v])return false;seen[v]=true;return true;});
+    if(!x.school_ids.length&&Number(x.school_id)>0)x.school_ids=[Number(x.school_id)];
+    x.school_id=Number(x.school_ids[0]||x.school_id||0);
+    x.school_name=x.school_ids.map(schoolName_).filter(Boolean).join('، ')||String(x.school_name||'');
+    x.initial_balance=Number(x.initial_balance||0); x.is_active=true; return x;
   });
   return {success:true,data:data};
 }
 function bankAccountFields_(b){
   const f={};
   ['name','bank_name','branch_name','account_number','card_number','sheba_number','pos_terminal_number','kol_code','moeen_code','tafsili_code','notes'].forEach(k=>{ if(b[k]!==undefined) f[k]=String(b[k]===null?'':b[k]); });
-  if(b.school_id!==undefined){ f.school_id=String(b.school_id); f.school_name=schoolName_(b.school_id); }
+  if(b.school_ids!==undefined||b.school_id!==undefined){
+    const raw=b.school_ids!==undefined?b.school_ids:[b.school_id];
+    const values=Array.isArray(raw)?raw:String(raw||'').split(/[,،;؛\\s]+/);
+    const seen={};
+    const ids=values.map(v=>Number(String(v==null?'':v).trim())).filter(v=>Number.isFinite(v)&&v>0).filter(v=>{if(seen[v])return false;seen[v]=true;return true;});
+    f.school_ids=ids.join(',');
+    f.school_id=ids.length?String(ids[0]):'';
+    f.school_name=ids.map(schoolName_).filter(Boolean).join('، ');
+  }
   if(b.initial_balance!==undefined) f.initial_balance=Number(b.initial_balance||0);
   if(b.is_active!==undefined) f.is_active=b.is_active!==false&&String(b.is_active)!=='false';
   return f;
