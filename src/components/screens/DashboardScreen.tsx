@@ -57,7 +57,6 @@ import {
   Cell,
 } from 'recharts';
 import { ScreenType } from '../../types';
-import { ManagerBankTodoWidget } from '../bank/ManagerBankTodoWidget';
 import { formatRial, toPersianDigits } from '../../utils/jalali';
 import { playClickSound } from '../../utils/soundEffects';
 import { chequeAlerts, markRejectedSeen, myRejectedTransactions, seenRejectedIds, setNavHint } from '../../utils/alerts';
@@ -356,6 +355,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     { id: 'cheque_list', label: 'لیست چک‌ها', icon: FileCheck, color: 'text-amber-600', bg: 'bg-amber-50' },
     { id: 'expenses', label: 'هزینه‌ها', icon: Receipt, color: 'text-purple-600', bg: 'bg-purple-50' },
     { id: 'transactions', label: 'تراکنش‌ها', icon: ArrowLeftRight, color: 'text-indigo-600', bg: 'bg-indigo-50' },
+    { id: 'bank_todo', label: 'تراکنش‌های در انتظار اقدام', icon: Landmark, color: 'text-amber-700', bg: 'bg-amber-50' },
     { id: 'outbox', label: 'صف ارسال اطلاعات', icon: ArrowLeftRight, color: 'text-amber-700', bg: 'bg-amber-50' },
     { id: 'statement', label: 'گردش حساب', icon: BookOpen, color: 'text-teal-600', bg: 'bg-teal-50' },
     { id: 'claim', label: 'طلب تن‌خواه', icon: Wallet, color: 'text-rose-600', bg: 'bg-rose-50' },
@@ -859,9 +859,6 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           </button>
         </div>
       )}
-
-      {/* Pending bank actions: managers see their own rows; senior management sees the full queue. */}
-      {!overviewOnly && <ManagerBankTodoWidget />}
 
       {showDashboardBirthdays && (
         <section className="rounded-3xl bg-white border border-amber-200 p-4 shadow-xs space-y-3" dir="rtl">
