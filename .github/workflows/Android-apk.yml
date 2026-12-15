@@ -29,8 +29,11 @@ jobs:
           node-version: '24'
           cache: npm
 
+      - name: Reconcile package-lock.json with package.json
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --no-audit --no-fund
 
       - name: Resolve app version and shared Android versionCode
         run: python scripts/android-build.py version --channel main
