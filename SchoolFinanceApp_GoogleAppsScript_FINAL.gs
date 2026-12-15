@@ -3351,11 +3351,12 @@ function bankActionableRows_(onlyIds){
   const managers=rows_('Managers').filter(x=>String(x.obj.role)==='manager'&&String(x.obj.active).toLowerCase()!=='false');
   const nm=v=>String(v||'').replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[ً-ٰٟ]/g,'').replace(/[\s‌‏\-_.،,:;()]+/g,'').toLowerCase();
   const cardOwners=card=>{
-    if(String(card.managerId||'')!==''){const m=managers.find(x=>String(x.obj.id)===String(card.managerId));if(m)return [String(m.obj.id)];}
-    const own=nm(card.managerName);if(!own)return [];
+    const managerId=card.managerId!==undefined?card.managerId:(card.manager_id!==undefined?card.manager_id:'');
+    if(String(managerId||'')!==''){const m=managers.find(x=>String(x.obj.id)===String(managerId));if(m)return [String(m.obj.id)];}
+    const own=nm(card.managerName||card.manager_name);if(!own)return [];
     return managers.filter(x=>{const n=nm(x.obj.name);return n&&(n===own||(n.length>=4&&own.indexOf(n)>=0)||(own.length>=4&&n.indexOf(own)>=0));}).map(x=>String(x.obj.id));
   };
-  const cards=(Array.isArray(rules.pettyCashCards)?rules.pettyCashCards:[]).filter(c=>c&&c.active!==false);
+  const cards=(Array.isArray(rules.pettyCashCards)?rules.pettyCashCards:[]).filter(c=>c&&c.active!==false&&String(c.active).toLowerCase()!=='false');
   const accounts={};rows_('BankAccounts').forEach(x=>{accounts[String(x.obj.id)]=x.obj;});
   const termMap=bankTerminalMap_(rules);
   const posAcc={};(Array.isArray(rules.posAccounts)?rules.posAccounts:[]).forEach(x=>{if(x&&Number(x.schoolId)>0&&Number(x.bankAccountId)>0)posAcc[String(x.schoolId)]=String(x.bankAccountId);});
