@@ -89,7 +89,7 @@ const normalizeDigits = (value: string) =>
 // assigned cards to school 1 and wrongly tagged bank rows, so nothing is pre-filled any more.
 export const DEFAULT_SADERAT_CARDS: Array<{ card: string; managerName: string; managerId?: string | number; schoolId: number; accountSuffix: string; bankAccountId: number; active: boolean }> = [];
 
-export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => void }> = ({ account, onBack }) => {
+export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => void; managerTodoRows?: any[] }> = ({ account, onBack, managerTodoRows = [] }) => {
   const {
     transactions,
     cheques,
@@ -114,10 +114,18 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
+  const managerCards = useMemo(() => !isSenior ? managerTodoRows.filter((r) => r.kind === 'petty' && r.card).map((r) => ({ card: String(r.card), managerName: currentUser?.name || '', managerId: currentUser?.id, schoolId: Number(r.school_id || currentUser?.school_id || 0), active: true })) : [], [isSenior, managerTodoRows, currentUser]);
+  const managerTerminals = useMemo(() => !isSenior ? managerTodoRows.flatMap((r) => {
+    const terminal = String(r.terminal || '').trim();
+    const ids = Array.isArray(r.school_ids) && r.school_ids.length ? r.school_ids.map(Number) : [Number(r.school_id || currentUser?.school_id || 0)];
+    return terminal ? ids.filter((id) => id > 0).map((schoolId) => ({ terminal, schoolId })) : [];
+  }) : [], [isSenior, managerTodoRows, currentUser]);
+  const effectivePettyCashCards = isSenior ? pettyCashCards : managerCards;
+  const effectivePosTerminals = isSenior ? posTerminals : managerTerminals;
 
   // Pull the bank lists on open so they never need a manual full sync.
   useEffect(() => {
-    if (isSenior) void refreshBankData();
+    void refreshBankData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSenior]);
 
@@ -300,8 +308,8 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
   // Terminals the user explicitly registered (school record, rules). Nothing is guessed; a terminal may belong to several schools.
   const terminalRegistry = useMemo(
-    () => buildTerminalRegistry(posTerminals, schools, posAccounts),
-    [posTerminals, schools, posAccounts],
+    () => buildTerminalRegistry(effectivePosTerminals, schools, posAccounts),
+    [effectivePosTerminals, schools, posAccounts],
   );
 
   const activeSchools = useMemo(() => schools.filter((s) => s.active !== false), [schools]);
@@ -365,7 +373,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     const studentById = new Map(students.map((s) => [s.id, s]));
 
     return bankTransactions.map((row) => {
-      const owner = ownerOfRow(row, terminalRegistry, pettyCashCards, selectedBankAccount);
+      const owner = ownerOfRow(row, terminalRegistry, effectivePettyCashCards, selectedBankAccount);
       let matchedTx = (row.matched_transaction_id ? txById.get(row.matched_transaction_id) : undefined) || txByBankId.get(row.id);
       if (row.reconciled && !matchedTx && !row.assigned_purpose) {
         const pool = reconciledByAmount.get(Number(row.amount || 0)) || [];
@@ -757,7 +765,9 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
     const stream = getTransactionStream(row);
     // Only a registered terminal / petty card decides the school. Otherwise the user must choose it.
-    const scId = ownerOfRow(row, terminalRegistry, pettyCashCards, selectedBankAccount).schoolId || Number(row.assigned_student_id ? row.school_id : 0) || 0;
+    const todoRow = managerTodoRows.find((x) => Number(x.id) === Number(row.id));
+    const todoSchools = Array.isArray(todoRow?.school_ids) ? todoRow.school_ids.map(Number) : [];
+    const scId = ownerOfRow(row, terminalRegistry, effectivePettyCashCards, selectedBankAccount).schoolId || Number(todoRow?.school_id || 0) || (todoSchools.includes(Number(currentUser?.school_id)) ? Number(currentUser?.school_id) : 0) || Number(row.assigned_student_id ? row.school_id : 0) || (!isSenior ? Number(currentUser?.school_id || 0) : 0);
     setResolveSchoolId(scId);
 
     // Pick initial mode: deposit or POS -> tuition, withdrawal -> expense
@@ -768,7 +778,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     }
 
     setResolveComment(row.description || (row.direction === 'deposit' ? 'واریزی بانکی' : 'هزینه بانکی'));
-    setResolvePaymentSource(stream === 'petty' ? 'petty_cash' : 'bank');
+    setResolvePaymentSource(stream === 'petty' || todoRow?.kind === 'petty' ? 'petty_cash' : 'bank');
 
     // Auto select bank fee category if stream is fees
     if (stream === 'fees') {
@@ -1120,10 +1130,17 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   // "Action needed" report: bank rows nobody registered yet, grouped by the responsible manager / school.
   const accountReport = useMemo(
     () => buildAccountReport(
-      enrichedBankRows.filter((r) => rowBelongsToAccount(r, selectedBankAccount) && r.shaparak !== 'aggregate_settled'),
-      { registry: terminalRegistry, cards: pettyCashCards, account: selectedBankAccount, schools },
+      enrichedBankRows.filter((r) => {
+        if (!rowBelongsToAccount(r, selectedBankAccount) || r.shaparak === 'aggregate_settled') return false;
+        return isSenior || managerTodoRows.some((x) => Number(x.id) === Number(r.id));
+      }).map((r) => {
+        if (isSenior) return r;
+        const todo = managerTodoRows.find((x) => Number(x.id) === Number(r.id));
+        return todo ? { ...r, school_id: Number(todo.school_id || r.school_id || 0), terminal_number: todo.terminal || r.terminal_number, source_card_number: todo.source_card || r.source_card_number } : r;
+      }),
+      { registry: terminalRegistry, cards: effectivePettyCashCards, account: selectedBankAccount, schools },
     ),
-    [enrichedBankRows, terminalRegistry, pettyCashCards, selectedBankAccount, schools],
+    [enrichedBankRows, terminalRegistry, effectivePettyCashCards, selectedBankAccount, schools, isSenior, managerTodoRows],
   );
 
   const [todoBusy, setTodoBusy] = useState(false);
@@ -2560,7 +2577,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                 <div className="space-y-3">
                   <div>
                     <label className="text-xs font-bold text-gray-700 block mb-1">مدرسه مربوطه</label>
-                    <SchoolSelect schools={schools} value={resolveSchoolId} onChange={(value) => {
+                    <SchoolSelect schools={isSenior ? schools : schools.filter((s) => Number(s.id) === Number(currentUser?.school_id))} value={resolveSchoolId} onChange={(value) => {
                         setResolveSchoolId(Number(value));
                         setResolveSelectedStudent(null);
                       }} className="w-full text-xs p-2.5 rounded-xl border border-gray-200 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-purple-400" />
@@ -2621,7 +2638,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="text-xs font-bold text-gray-700 block mb-1">مدرسه</label>
-                      <SchoolSelect schools={schools} value={resolveSchoolId} onChange={(value) => setResolveSchoolId(Number(value))} className="w-full text-xs p-2.5 rounded-xl border border-gray-200 bg-gray-50" />
+                      <SchoolSelect schools={isSenior ? schools : schools.filter((s) => Number(s.id) === Number(currentUser?.school_id))} value={resolveSchoolId} onChange={(value) => setResolveSchoolId(Number(value))} className="w-full text-xs p-2.5 rounded-xl border border-gray-200 bg-gray-50" />
                     </div>
 
                     <div>
@@ -2762,17 +2779,26 @@ export const BankScreen: React.FC = () => {
   const { bankAccounts, bankTransactions, currentUser, setCurrentScreen, refreshBankData } = useApp();
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
   const [accountId, setAccountId] = useState<number | null>(null);
+  const [managerTodoRows, setManagerTodoRows] = useState<any[]>([]);
 
   useEffect(() => {
-    if (isSenior) void refreshBankData();
+    void refreshBankData();
+    if (!isSenior) {
+      let cancelled = false;
+      postToAppsScript({ action: 'bank_todo' }).then((res) => {
+        if (!cancelled && res?.success && Array.isArray(res.data)) setManagerTodoRows(res.data);
+      }).catch(() => {});
+      return () => { cancelled = true; };
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSenior]);
 
   const account = accountId === null ? null : bankAccounts.find((a) => Number(a.id) === accountId) || null;
   useBackClose(!!account, () => setAccountId(null));
-  if (account) return <BankAccountPage key={account.id} account={account} onBack={() => setAccountId(null)} />;
+  if (account) return <BankAccountPage key={account.id} account={account} onBack={() => setAccountId(null)} managerTodoRows={managerTodoRows} />;
 
-  const active = bankAccounts.filter((a) => a.is_active !== false);
+  const accountHasManagerTodo = (a: BankAccount) => managerTodoRows.some((r) => String(r.bank_account || '') === String(a.account_number || '') || String(r.bank_account || '') === String(a.name || ''));
+  const active = bankAccounts.filter((a) => a.is_active !== false && (isSenior || accountHasManagerTodo(a)));
   return (
     <div className="min-h-screen bg-[#fcfafd] pb-24 text-gray-800">
       <Header title="تطبیق بانکی — انتخاب حساب" />
@@ -2789,7 +2815,7 @@ export const BankScreen: React.FC = () => {
         )}
         {active.map((a) => {
           const rows = bankTransactions.filter((b) => rowBelongsToAccount(b, a));
-          const open = rows.filter((b) => !b.reconciled).length;
+          const open = isSenior ? rows.filter((b) => !b.reconciled).length : managerTodoRows.filter((r) => String(r.bank_account || '') === String(a.account_number || '') || String(r.bank_account || '') === String(a.name || '')).length;
           const last = rows.reduce((m, b) => (b.date > m ? b.date : m), '');
           return (
             <button

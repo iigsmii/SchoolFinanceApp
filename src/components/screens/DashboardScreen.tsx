@@ -57,6 +57,7 @@ import {
   Cell,
 } from 'recharts';
 import { ScreenType } from '../../types';
+import { ManagerBankTodoWidget } from '../bank/ManagerBankTodoWidget';
 import { formatRial, toPersianDigits } from '../../utils/jalali';
 import { playClickSound } from '../../utils/soundEffects';
 import { chequeAlerts, markRejectedSeen, myRejectedTransactions, seenRejectedIds, setNavHint } from '../../utils/alerts';
@@ -860,6 +861,8 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
       )}
 
       {/* Colleague Birthdays Alert Card (7 days ahead) */}
+      {!isSenior && !overviewOnly && <ManagerBankTodoWidget />}
+
       {showDashboardBirthdays && (
         <section className="rounded-3xl bg-white border border-amber-200 p-4 shadow-xs space-y-3" dir="rtl">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
