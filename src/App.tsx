@@ -14,6 +14,7 @@ import { StatementScreen } from './components/screens/StatementScreen';
 import { MyClaimScreen } from './components/screens/MyClaimScreen';
 import { ReportScreen } from './components/screens/ReportScreen';
 import { BankScreen } from './components/screens/BankScreen';
+import { BankTodoScreen } from './components/screens/BankTodoScreen';
 import { ManagersScreen } from './components/screens/ManagersScreen';
 import { SchoolsScreen } from './components/screens/SchoolsScreen';
 import { MessagesScreen } from './components/screens/MessagesScreen';
@@ -143,6 +144,8 @@ export const App: React.FC = () => {
         return <ReportScreen />;
       case 'bank':
         return <BankScreen />;
+      case 'bank_todo':
+        return <BankTodoScreen />;
       case 'bank_accounts':
         return isSenior ? <BankAccountsScreen /> : <DashboardScreen />;
       case 'managers':
