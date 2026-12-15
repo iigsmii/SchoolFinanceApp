@@ -32,6 +32,8 @@ execFileSync(
 const XLSX = require('xlsx');
 const {
   autoMatchBankRows,
+  bankAccountSchoolIds,
+  ownerOfRow,
   buildTerminalRegistry,
   classifyStream,
   isBankFeeRow,
@@ -120,6 +122,30 @@ try {
       [10, 1, 'bank_fee'],
       [13, 2, 'bank_fee'],
     ],
+  );
+
+  // A shared account limits code-based matches to its explicitly linked schools, but permits any of them.
+  const accSharedLinked = { ...accShared, school_id: 1, school_ids: [1, 2] };
+  const sharedCardToCard = {
+    id: 26, date: '2026-11-18', school_id: 0, amount: 25000000,
+    description: 'انتقال کارت به کارت', tracking_code: '636060', reference_number: '734388849171',
+    bank_account: '010002', direction: 'deposit', reconciled: false,
+  };
+  const sharedTuition = tx(26, {
+    date: '2026-11-18', school_id: 2, kind: 'شهریه', amount: 25000000,
+    tracking_code: '734388849171', payment_source: 'کارت به کارت',
+  });
+  assert.deepEqual(bankAccountSchoolIds(accSharedLinked), [1, 2]);
+  assert.deepEqual(ownerOfRow(sharedCardToCard, registry, [], accSharedLinked).candidateSchoolIds, [1, 2]);
+  assert.deepEqual(
+    autoMatchBankRows([sharedCardToCard], [sharedTuition], [], { registry, cards: [], account: accSharedLinked })
+      .map((m) => [m.bankId, m.txId, m.tier]),
+    [[26, 26, 'reference']],
+  );
+  assert.equal(
+    autoMatchBankRows([sharedCardToCard], [tx(27, { school_id: 3, kind: 'شهریه', amount: 25000000, tracking_code: '734388849171' })], [], { registry, cards: [], account: accSharedLinked }).length,
+    0,
+    'A shared account must not match transactions from schools outside its allow-list',
   );
 
   // Shared account with two DIFFERENT schools both having 7,200 fees and generic descriptions must NOT guess arbitrarily
