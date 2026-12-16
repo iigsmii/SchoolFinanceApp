@@ -281,7 +281,7 @@ export const ReportScreen: React.FC = () => {
                     <span className="font-mono font-bold text-gray-800">{formatRial(financialSummary.grossTuition)} ریال</span>
                   </div>
                   <div className="flex justify-between py-1 text-rose-600 pr-3">
-                    <span>۲. کسر می‌شود: تخفیفات و بورسیه‌های مصوب:</span>
+                    <span>۲. کسر می‌شود: تخفیف‌های مصوب:</span>
                     <span className="font-mono font-bold">({formatRial(financialSummary.tuitionDiscounts)}) ریال</span>
                   </div>
                   <div className="flex justify-between py-1.5 font-bold text-emerald-800 bg-emerald-50/60 px-3 rounded-lg mt-1">
