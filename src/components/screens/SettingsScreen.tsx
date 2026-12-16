@@ -283,7 +283,7 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
   const roleLabel = isSenior ? 'مدیریت ارشد مجموعه' : currentUser?.school_name || 'مدیر مرکز آموزشی';
 
   return (
-    <div className="min-h-screen bg-[#f8f5f9] pb-12" dir="rtl">
+    <div className="min-h-screen pb-12" style={{ backgroundColor: 'var(--app-page-bg, #f8f5f9)' }} dir="rtl">
       <Header title={googleOnly ? 'تنظیمات اتصال و همگام‌سازی' : 'تنظیمات سامانه'} />
 
       <main className="max-w-3xl mx-auto px-3 sm:px-4 py-5 space-y-4">
@@ -291,7 +291,10 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
           <>
             {/* Compact User Profile Card */}
             {currentUser && (
-              <section className="bg-white rounded-2xl p-4 sm:p-5 border border-[#e5dde8] flex items-center justify-between gap-3">
+              <section
+                className="bg-white rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-3"
+                style={{ borderWidth: 1, borderColor: 'var(--app-accent-border, #e5dde8)' }}
+              >
                 <div className="flex items-center gap-3.5 min-w-0">
                   <div
                     className="w-12 h-12 rounded-2xl text-white flex items-center justify-center shrink-0 font-black text-base shadow-xs"
@@ -300,13 +303,21 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
                     <UserIcon className="w-5 h-5" />
                   </div>
                   <div className="min-w-0">
-                    <h2 className="text-sm sm:text-base font-black text-[#341648] truncate">
+                    <h2 className="text-sm sm:text-base font-black text-[#341648]">
                       {currentUser.name}
                     </h2>
-                    <p className="text-xs text-gray-500 mt-0.5 truncate">{roleLabel}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">{roleLabel}</p>
                   </div>
                 </div>
-                <div className="px-2.5 py-1 rounded-lg bg-[#f6f1f8] border border-[#e5dde8] text-[11px] font-bold text-[#62205f] tabular-nums shrink-0">
+                <div
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold tabular-nums shrink-0"
+                  style={{
+                    backgroundColor: 'var(--app-accent-soft, #f6f1f8)',
+                    borderWidth: 1,
+                    borderColor: 'var(--app-accent-border, #e5dde8)',
+                    color: accentColor,
+                  }}
+                >
                   نسخه {toPersianDigits(appVersion)}
                 </div>
               </section>
@@ -315,12 +326,15 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
             <BackgroundAlertsCard />
 
             {/* Biometric Security Card */}
-            <section className="bg-white rounded-2xl p-4 sm:p-5 border border-[#e5dde8] space-y-4">
+            <section
+              className="bg-white rounded-2xl p-4 sm:p-5 space-y-4"
+              style={{ borderWidth: 1, borderColor: 'var(--app-accent-border, #e5dde8)' }}
+            >
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
                   <div
-                    className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-[#f6f1f8]"
-                    style={{ color: accentColor }}
+                    className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: 'var(--app-accent-soft, #f6f1f8)', color: accentColor }}
                   >
                     <Fingerprint className="w-5 h-5" />
                   </div>

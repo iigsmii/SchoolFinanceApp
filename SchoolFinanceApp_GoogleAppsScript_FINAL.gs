@@ -2550,9 +2550,11 @@ function bankExtractCodes_(v){
     if(c && c!=='بانکی' && !seen[c]){seen[c]=true;out.push(c);}
   };
   add(raw);
-  raw.split(/[/\\|،,;؛\s\-–—]+/).forEach(function(part){
+  raw.split(/[:：/\\|،,;؛\s\-–—]+/).forEach(function(part){
     if(part && part.trim().length>=2) add(part);
   });
+  var numRuns=raw.match(/\d{4,24}/g)||[];
+  numRuns.forEach(function(nr){ add(nr); });
   return out;
 }
 function bankExtractDescCodes_(desc,cardSet){
@@ -2566,6 +2568,14 @@ function bankExtractDescCodes_(desc,cardSet){
     var c=bankCodeNorm_(m);
     if(c&&c.length>=5&&!seen[c]){seen[c]=true;out.push(c);}
   });
+  var labeledRe=/(?:پیگیری|مرجع|ارجاع|شبا|فیش|حواله|trace|rrn|ref)[:：\s#-]*(\d{5,24})/gi;
+  var lm;
+  while((lm=labeledRe.exec(raw))!==null){
+    var m5=lm[1];
+    if(cardSet&&cardSet[m5])continue;
+    var c5=bankCodeNorm_(m5);
+    if(c5&&c5.length>=5&&!seen[c5]){seen[c5]=true;out.push(c5);}
+  }
   return out;
 }
 function bankRowCodes_(z,d){
@@ -2585,6 +2595,7 @@ function bankRowCodes_(z,d){
 function bankSameCode_(a,b){
   if(!a||!b)return false;
   if(a===b)return true;
+  if((a.length===5&&b.length>=8&&b.endsWith('0'+a))||(b.length===5&&a.length>=8&&a.endsWith('0'+b)))return true;
   var minLen=Math.min(a.length,b.length),maxLen=Math.max(a.length,b.length);
   if(minLen>=6&&maxLen>=8&&(a.endsWith(b)||b.endsWith(a)))return true;
   return ((minLen>=8&&maxLen>=12)||(minLen>=6&&maxLen>=14))&&(a.indexOf(b)>=0||b.indexOf(a)>=0);
@@ -2736,11 +2747,11 @@ function bankReconcile_(b){
       }
     });
     const findAccountForBankRow=function(z,d){
-      const ba=String(z.bank_account||'').trim(),suf=digits_(d&&d.account_suffix||'');
+      const ba=String(z.bank_account||'').trim(),baDigits=digits_(ba),suf=digits_(d&&d.account_suffix||'');
       for(var i=0;i<bankAccList.length;i++){
-        var a=bankAccList[i],an=String(a.account_number||'').trim(),nm=String(a.name||'').trim();
-        if(ba&&(ba===an||ba===nm||ba===String(a.id)))return a;
-        var aSuf=digits_(an).slice(-3);
+        var a=bankAccList[i],an=String(a.account_number||'').trim(),anDigits=digits_(an),nm=String(a.name||'').trim();
+        if(ba&&(ba===an||ba===nm||ba===String(a.id)||(baDigits.length>=4&&anDigits.length>=4&&baDigits===anDigits)))return a;
+        var aSuf=anDigits.slice(-3);
         if(suf&&aSuf&&suf===aSuf)return a;
       }
       return null;
@@ -2786,14 +2797,15 @@ function bankReconcile_(b){
         }
       }
       if(!res&&rowAcc){
-        const rawSchoolIds=String(rowAcc.school_ids||'').trim()||String(rowAcc.school_id||'');
+        const rawExplicitSchoolIds=String(rowAcc.school_ids||'').trim();
+        const rawSchoolIds=rawExplicitSchoolIds||String(rowAcc.school_id||'');
         const seenAccountSchools={};
         const accountSchoolIds=rawSchoolIds.split(/[,،;؛\s]+/).map(normSchool).filter(sid=>sid&&activeSchoolMap[sid]&&!seenAccountSchools[sid]&&(seenAccountSchools[sid]=true));
         const legacySchool=normSchool(rowAcc.school_id);
         if(!accountSchoolIds.length&&legacySchool&&activeSchoolMap[legacySchool])accountSchoolIds.push(legacySchool);
         const multiPos=posSchoolByAcc[String(rowAcc.id)]&&posSchoolByAcc[String(rowAcc.id)].length>1;
-        if(accountSchoolIds.length>1) res={schoolId:'',schoolIds:accountSchoolIds,strict:true,kind:'shared_account'};
-        else if(accountSchoolIds.length===1&&!multiPos) res={schoolId:accountSchoolIds[0],schoolIds:accountSchoolIds,strict:true,kind:'account'};
+        if(accountSchoolIds.length>1) res={schoolId:'',schoolIds:accountSchoolIds,strict:true,kind:'shared_account',hasExplicitSchoolIds:true};
+        else if(accountSchoolIds.length===1&&!multiPos) res={schoolId:accountSchoolIds[0],schoolIds:accountSchoolIds,strict:true,kind:'account',hasExplicitSchoolIds:!!rawExplicitSchoolIds};
       }
       if(!res){
         const rowSid=normSchool(z.school_id);
@@ -2853,6 +2865,9 @@ function bankReconcile_(b){
     const schoolOk=function(z,t){
       const d=bankDetailById[String(z.id)]||{};
       const own=bankOwnerOf(z,d);
+      if(String(t.kind)==='complex_contribution'&&(!t.school_id||String(t.school_id)==='0')){
+        return own.kind!=='foreign_pos'&&own.kind!=='pos'&&own.kind!=='shared_pos'&&own.kind!=='petty';
+      }
       if(own.schoolIds.length) return bankTxSchoolIds_(t).some(function(sid){return own.schoolIds.indexOf(sid)>=0;});
       if(own.strict) return false;
       return true;
@@ -2917,6 +2932,27 @@ function bankReconcile_(b){
       const txCodes=bankExtractCodes_(t.tracking_code);
       let hitRow=null;
       if(txCodes.length && amtPool.length){
+        const pickSingleOrIdentical=function(list){
+          if(!list.length) return null;
+          if(list.length===1) return list[0];
+          const firstObj=list[0].obj;
+          const firstIdent=bankLineIdentity_(firstObj,bankDetailById[String(firstObj.id)]||{});
+          const refCodes=bankCodesById[String(firstObj.id)]||[];
+          const hasUniqueLongRef=digits_(firstObj.bank_account).length>=4 && refCodes.some(function(c){return digits_(c).length>=8;});
+          if(!hasUniqueLongRef||!firstIdent||!firstIdent.strong||!firstIdent.key) return null;
+          const allSame=list.every(function(z){
+            var idObj=bankLineIdentity_(z.obj,bankDetailById[String(z.obj.id)]||{});
+            return idObj&&idObj.key===firstIdent.key;
+          });
+          if(!allSame) return null;
+          const competingCount=txRows.filter(function(ox){
+            const o=ox.obj;
+            if(usedTxIds[String(o.id)]||!bankEligible_(o)||String(o.payment_source)==='چک') return false;
+            if(bankAmount_(o.amount)!==bankAmount_(t.amount)) return false;
+            return bankExtractCodes_(o.tracking_code).some(function(tc){return refCodes.some(function(bc){return bankSameCode_(bc,tc);});});
+          }).length;
+          return competingCount===1?list[0]:null;
+        };
         const findCodeHit=function(allowRelaxedShared){
           const candidates=amtPool.filter(z=>{
             const zo=z.obj,zid=String(zo.id),d=bankDetailById[zid]||{};
@@ -2925,21 +2961,29 @@ function bankReconcile_(b){
               if(!schoolOk(zo,t)) return false;
             } else {
               const own=bankOwnerOf(zo,d);
-              if(own.strict) return false;
+              const legacyDefaultSingleAccount=own.kind==='account'&&!own.hasExplicitSchoolIds;
+              if(own.strict&&!legacyDefaultSingleAccount) return false;
             }
             const bCodes=bankCodesById[zid]||[];
             return bCodes.some(c=>txCodes.some(tc=>bankSameCode_(c,tc)));
           });
           const near5=candidates.filter(z=>bankDayDiff_(z.obj.date,t.date)<=5);
-          if(near5.length===1) return near5[0];
+          const nearHit=pickSingleOrIdentical(near5);
+          if(nearHit) return nearHit;
           if(near5.length===0 && txCodes.some(tc=>tc.length>=4)){
             const wide45=candidates.filter(z=>bankDayDiff_(z.obj.date,t.date)<=45);
-            if(wide45.length===1) return wide45[0];
+            const hit45=pickSingleOrIdentical(wide45);
+            if(hit45) return hit45;
+            if(wide45.length===0 && txCodes.some(tc=>tc.length>=6)){
+              const wide180=candidates.filter(z=>bankDayDiff_(z.obj.date,t.date)<=180);
+              const hit180=pickSingleOrIdentical(wide180);
+              if(hit180) return hit180;
+            }
           }
           return null;
         };
         hitRow=findCodeHit(false);
-        if(!hitRow && (!bankIsOutgoingKind_(t.kind)||String(t.kind)==='claim_settlement') && txCodes.some(tc=>tc.length>=6)){
+        if(!hitRow && (!bankIsOutgoingKind_(t.kind)||String(t.kind)==='claim_settlement'||String(t.payment_source||'')!=='petty_cash') && txCodes.some(tc=>tc.length>=6)){
           hitRow=findCodeHit(true);
         }
       }

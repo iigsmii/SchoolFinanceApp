@@ -50,7 +50,9 @@ import {
   normalizeBankText,
   normalizeTerminal,
   ownerOfRow,
+  rowBelongsToAccount,
   safeDayDiff,
+  STRONG_CODE_MATCH_DAYS,
   txSchoolIds,
   WIDE_CODE_MATCH_DAYS,
   type AutoMatch,
@@ -158,6 +160,8 @@ interface AppContextType {
   setCurrentUser: (u: User | null) => void;
   currentScreen: ScreenType;
   setCurrentScreen: (s: ScreenType) => void;
+  dashboardHubTab: 'finance' | 'bank' | 'people' | 'admin';
+  setDashboardHubTab: (tab: 'finance' | 'bank' | 'people' | 'admin') => void;
   themeIndex: number;
   setThemeIndex: (idx: number) => void;
   fontScale: number;
@@ -696,6 +700,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
   const [currentScreen, setCurrentScreenState] = useState<ScreenType>('dashboard');
   const currentScreenRef = useRef<ScreenType>('dashboard');
+  const [dashboardHubTab, setDashboardHubTab] = useState<'finance' | 'bank' | 'people' | 'admin'>('finance');
   const [screenHistory, setScreenHistory] = useState<ScreenType[]>([]);
   const screenHistoryRef = useRef<ScreenType[]>([]);
   const [showExitModal, setShowExitModal] = useState<boolean>(false);
@@ -705,6 +710,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     currentScreenRef.current = 'dashboard';
     setScreenHistory([]);
     setCurrentScreenState('dashboard');
+    setDashboardHubTab('finance');
     setShowExitModal(false);
   };
 
@@ -891,6 +897,15 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
   const isConnectedToGoogleSheets = !!(spreadsheetId && (lastSyncTime || syncStats));
   const accentColor = THEME_ACCENTS[themeIndex] || THEME_ACCENTS[0];
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    root.style.setProperty('--app-accent', accentColor);
+    root.style.setProperty('--app-accent-soft', `color-mix(in srgb, ${accentColor} 10%, white)`);
+    root.style.setProperty('--app-accent-border', `color-mix(in srgb, ${accentColor} 24%, white)`);
+    root.style.setProperty('--app-page-bg', `color-mix(in srgb, ${accentColor} 4%, white)`);
+  }, [accentColor]);
 
   // اعلان‌های پس‌زمینه (وقتی برنامه بسته است): پس از ورود یا بازگشت نشست، روی اندروید فعال می‌شود.
   useEffect(() => {
@@ -2877,13 +2892,39 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const bankById = new Map<number, BankTransaction>();
     const txById = new Map<number, Transaction>();
     const usedTxIds = new Set<number>();
-    const terminalReg = buildTerminalRegistry([], schoolList, []);
+    const savedPosTerminals = (() => {
+      try {
+        const raw = localStorage.getItem('school_finance_pos_terminals');
+        return raw ? JSON.parse(raw) : [];
+      } catch {
+        return [];
+      }
+    })();
+    const savedPettyCards = (() => {
+      try {
+        const raw = localStorage.getItem('school_finance_petty_cards');
+        return raw ? JSON.parse(raw) : [];
+      } catch {
+        return [];
+      }
+    })();
+    const savedPosAccounts = (() => {
+      try {
+        const raw = localStorage.getItem('school_finance_pos_accounts');
+        return raw ? JSON.parse(raw) : [];
+      } catch {
+        return [];
+      }
+    })();
+    const terminalReg = buildTerminalRegistry(
+      Array.isArray(savedPosTerminals) ? savedPosTerminals : [],
+      schoolList,
+      Array.isArray(savedPosAccounts) ? savedPosAccounts : [],
+    );
+    const pettyCardsList = Array.isArray(savedPettyCards) ? savedPettyCards : [];
 
     const accountForBankRow = (bt: BankTransaction): BankAccount | null =>
-      accountList.find((a) =>
-        (bt.bank_account && (bt.bank_account === a.account_number || bt.bank_account === a.name || bt.bank_account === String(a.id))) ||
-        (bt.account_suffix && String(a.account_number || '').replace(/\D/g, '').endsWith(String(bt.account_suffix).replace(/\D/g, '')))
-      ) || null;
+      accountList.find((a) => rowBelongsToAccount(bt, a)) || null;
 
     updatedBank.forEach((b) => bankById.set(Number(b.id), b));
     updatedTxs.forEach((t) => {
@@ -2943,8 +2984,12 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       if ((bt.direction === 'deposit' || bt.direction === 'pos_sale') && isOutgoingKind(t.kind)) return false;
       return true;
     };
-    const txMatchesAllowedSchools = (t: Transaction, allowed: number[]) =>
-      !allowed.length || txSchoolIds(t).some((sid) => allowed.includes(sid));
+    const txMatchesAllowedSchools = (t: Transaction, allowed: number[], bt?: BankTransaction, isForeignPos?: boolean, hasCardOrPos?: boolean) => {
+      if (t.kind === 'کمک به مجموعه' && Number(t.school_id || 0) === 0) {
+        return !isForeignPos && !hasCardOrPos;
+      }
+      return !allowed.length || txSchoolIds(t).some((sid) => allowed.includes(sid));
+    };
 
     // Step B (Tier 0): Recover explicit 1-to-1 links (e.g. bank_transaction_id on fees or matched_transaction_id when reconciled===false)
     updatedBank.forEach((bt) => {
@@ -2964,11 +3009,11 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       if (explicitTx) applyMatch(bt, explicitTx);
     });
 
-    // Step C: Standard auto-matching tiers (Code 5d/45d, Petty Card, POS Terminal, Fee Tier 4)
+    // Step C: Standard auto-matching tiers (Code 5d/45d/180d, Petty Card, POS Terminal, Fee Tier 4)
     updatedBank.forEach((bt) => {
       if (bt.reconciled) return;
       const acc = accountForBankRow(bt);
-      const owner = ownerOfRow(bt, terminalReg, [], acc);
+      const owner = ownerOfRow(bt, terminalReg, pettyCardsList, acc);
       const terminal = normalizeTerminal(bt.terminal_number);
       const bankCard = latinDigits(String(bt.source_card_number || bt.card_number || bt.bank_account || '')).replace(/\D/g, '');
       const cardManager = bankCard.length >= 4
@@ -2979,19 +3024,33 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           })
         : undefined;
       const dedicatedAccountSchool = Number(acc?.school_id || 0);
+      const hasExplicitSchoolIds = !!String(acc?.school_ids || '').trim();
       const strictSchools = owner.candidateSchoolIds.length
         ? owner.candidateSchoolIds
         : dedicatedAccountSchool > 0
           ? [dedicatedAccountSchool]
           : (bt.school_id && (terminal || cardManager) ? [Number(bt.school_id)] : []);
+      const hasCardOrPos = Boolean(terminal || owner.cardNumber || cardManager);
 
-      const codeHitsAll = updatedTxs.filter((t) => {
+      let codeHitsAll = updatedTxs.filter((t) => {
         if (t.reconciled || usedTxIds.has(Number(t.id)) || Number(t.amount) !== Number(bt.amount)) return false;
         if (!isBankEligibleTransaction(t, chequeList)) return false;
         if (!compatible(bt, t)) return false;
-        if (!txMatchesAllowedSchools(t, strictSchools)) return false;
+        if (!txMatchesAllowedSchools(t, strictSchools, bt, owner.foreignAccount, hasCardOrPos)) return false;
         return bankMatchesTxCode(bt, t.tracking_code);
       });
+      // Legacy single-school default bank accounts (without explicit multi-school school_ids allow-list)
+      // can still match strong >=6-digit card-to-card codes across schools when no same-school match exists.
+      if (!codeHitsAll.length && !hasCardOrPos && !hasExplicitSchoolIds && strictSchools.length <= 1) {
+        codeHitsAll = updatedTxs.filter((t) => {
+          if (t.reconciled || usedTxIds.has(Number(t.id)) || Number(t.amount) !== Number(bt.amount)) return false;
+          if (!isBankEligibleTransaction(t, chequeList)) return false;
+          if (!compatible(bt, t)) return false;
+          if (t.payment_source === 'petty_cash') return false;
+          if (!extractBankCodes(t.tracking_code).some((c) => c.length >= 6)) return false;
+          return bankMatchesTxCode(bt, t.tracking_code);
+        });
+      }
       const codeHits = bt.school_id && !strictSchools.length
         ? (() => {
             const sameSchool = codeHitsAll.filter((t) => txSchoolIds(t).includes(Number(bt.school_id)));
@@ -3002,8 +3061,11 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           })()
         : codeHitsAll;
 
-      // Prefer unique exact-code match (within ±45 days or closest date), then petty-cash card + amount, then POS terminal.
-      let matchedTx = codeHits.length === 1 && safeDayDiff(bt.date, codeHits[0].date) <= WIDE_CODE_MATCH_DAYS ? codeHits[0] : undefined;
+      // Prefer unique exact-code match (within ±45d, or ±180d for strong >=6-digit codes), then petty-cash card + amount, then POS terminal.
+      let matchedTx = codeHits.length === 1 && (
+        safeDayDiff(bt.date, codeHits[0].date) <= WIDE_CODE_MATCH_DAYS ||
+        (safeDayDiff(bt.date, codeHits[0].date) <= STRONG_CODE_MATCH_DAYS && extractBankCodes(codeHits[0].tracking_code).some((c) => c.length >= 6))
+      ) ? codeHits[0] : undefined;
       if (!matchedTx && codeHits.length > 1) {
         const near = codeHits.filter((t) => safeDayDiff(bt.date, t.date) <= CODE_MATCH_DAYS);
         if (near.length === 1) matchedTx = near[0];
@@ -4259,6 +4321,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         setCurrentUser,
         currentScreen,
         setCurrentScreen,
+        dashboardHubTab,
+        setDashboardHubTab,
         themeIndex,
         setThemeIndex,
         fontScale,

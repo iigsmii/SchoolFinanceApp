@@ -533,16 +533,57 @@ store.BankDetails.appendRow(rowOf('BankDetails', {
   bank_id: 204, direction: 'deposit', reference_number: '734388849171',
 }));
 store.Transactions.appendRow(rowOf('Transactions', {
-  id: 64, date: '2026-12-21', school_id: '2', kind: 'payment', amount: 25000000,
+  id: 70, date: '2026-12-21', school_id: '2', kind: 'payment', amount: 25000000,
   description: 'پرداخت شهریه از کارت به کارت', tracking_code: '734388849171',
-  created_by: 1, reconciled: false, approved: true, source_id: 64, payment_source: 'کارت به کارت',
+  created_by: 1, reconciled: false, approved: true, source_id: 70, payment_source: 'کارت به کارت',
 }));
 const sharedAccountReconcile = post({ action: 'bank_reconcile', token: senior });
 assert.equal(sharedAccountReconcile.success, true);
 assert.equal(String(run("findRow_('Bank',204).obj.matched")), 'true', 'Shared account deposit must match a transaction from linked school 2');
-assert.equal(String(run("findRow_('Bank',204).obj.matched_transaction_id")), '64');
+assert.equal(String(run("findRow_('Bank',204).obj.matched_transaction_id")), '70');
 assert.equal(String(run("findRow_('Bank',204).obj.school_id")), '2', 'Matched bank row must inherit the actual transaction school, not the account primary school');
-assert.equal(String(run("findRow_('Transactions',64).obj.reconciled")), 'true');
+assert.equal(String(run("findRow_('Transactions',70).obj.reconciled")), 'true');
+
+// Card-to-card regressions:
+// 1) Legacy single-school default central account (school_ids empty, school_id='1') must match strong >=6-digit card-to-card from School 2
+// 2) Duplicate imported Bank rows with same identity must not block unambiguous transaction match
+// 3) Complex contribution with school_id='0' and labeled 5-digit trace / >45d delayed RRN
+store.BankAccounts.appendRow(rowOf('BankAccounts', { id: 3, name: 'مرکزی پیش‌فرض', bank_name: 'صادرات', account_number: '010077', school_id: 1, school_ids: '', is_active: true }));
+store.Bank.appendRow(rowOf('Bank', {
+  id: 205, date: '2026-12-22', school_id: '0', amount: 31000000,
+  description: 'واریز کارت به کارت · پیگیری: 083363', tracking_code: '', bank_account: '010077',
+  created_at: '2026-12-22', matched_transaction_id: '', matched: false, approved: true,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: 205, direction: 'deposit', reference_number: '991100083363' }));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 71, date: '2026-12-22', school_id: '2', kind: 'payment', amount: 31000000,
+  description: 'شهریه مدرسه ۲', tracking_code: 'پیگیری: 991100083363',
+  created_by: 1, reconciled: false, approved: true, source_id: 71, payment_source: 'کارت به کارت',
+}));
+// Duplicate copy of a different card-to-card deposit + complex_contribution school_id='0' + >45d delayed RRN
+store.Bank.appendRow(rowOf('Bank', {
+  id: 206, date: '2026-09-10', school_id: '0', amount: 18500000,
+  description: 'کمک خیر کارت به کارت', tracking_code: '554433221100', bank_account: '010077',
+  created_at: '2026-09-10', matched_transaction_id: '', matched: false, approved: true,
+}));
+store.Bank.appendRow(rowOf('Bank', {
+  id: 207, date: '2026-09-10', school_id: '0', amount: 18500000,
+  description: 'کمک خیر کارت به کارت', tracking_code: '554433221100', bank_account: '010077',
+  created_at: '2026-09-10', matched_transaction_id: '', matched: false, approved: true,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: 206, direction: 'deposit' }));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: 207, direction: 'deposit' }));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 72, date: '2026-12-01', school_id: '0', kind: 'complex_contribution', amount: 18500000,
+  description: 'کمک به کل مجموعه', tracking_code: '4433221100',
+  created_by: 1, reconciled: false, approved: true, source_id: 0, payment_source: 'کارت به کارت',
+}));
+const cardToCardRes = post({ action: 'bank_reconcile', token: senior });
+assert.equal(cardToCardRes.success, true);
+assert.equal(String(run("findRow_('Bank',205).obj.matched")), 'true', 'Legacy default school_id=1 account must match School 2 strong card-to-card code');
+assert.equal(String(run("findRow_('Bank',205).obj.matched_transaction_id")), '71');
+assert.equal(String(run("findRow_('Transactions',71).obj.reconciled")), 'true');
+assert.equal(String(run("findRow_('Transactions',72).obj.reconciled")), 'true', 'Unassigned complex_contribution (>45d gap) must reconcile even when duplicate Bank copy exists');
 
 // Regression tests: deletion behavior for matched, unmatched-after-bank_unmatch, orphaned reconciled, and duplicate expenses
 // 1) Genuinely live-matched Expense #63 MUST still fail expense_delete until bank_unmatch runs

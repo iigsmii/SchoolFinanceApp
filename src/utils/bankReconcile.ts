@@ -96,8 +96,11 @@ export function rowBelongsToAccount(row: BankTransaction, account: BankAccount |
   const rowAccount = String(row.bank_account || '').trim();
   const accountNumber = String(account.account_number || '').trim();
   if (rowAccount && (rowAccount === accountNumber || rowAccount === String(account.id) || rowAccount === String(account.name || ''))) return true;
-  const suffix = accountNumber.replace(/\D/g, '').slice(-3);
-  const rowSuffix = String(row.account_suffix || '').replace(/\D/g, '');
+  const rowDigits = toLatinDigits(rowAccount).replace(/\D/g, '');
+  const accDigits = toLatinDigits(accountNumber).replace(/\D/g, '');
+  if (rowDigits.length >= 4 && accDigits.length >= 4 && rowDigits === accDigits) return true;
+  const suffix = accDigits.slice(-3);
+  const rowSuffix = toLatinDigits(row.account_suffix || '').replace(/\D/g, '');
   return !!suffix && rowSuffix === suffix;
 }
 
@@ -263,9 +266,9 @@ export interface AutoMatch {
   schoolId: number;
 }
 
-/** Date window for a code match: the manager may record the payment a few days off the bank date. */
 export const CODE_MATCH_DAYS = 5;
 export const WIDE_CODE_MATCH_DAYS = 45;
+export const STRONG_CODE_MATCH_DAYS = 180;
 export const MATCHABLE_KINDS = new Set(['شهریه', 'هزینه', 'دریافت متفرقه', 'تسویه_مدیر', 'کمک به مجموعه']);
 export const isOutgoingKind = (kind?: string): boolean => kind === 'هزینه' || kind === 'تسویه_مدیر';
 
@@ -350,15 +353,17 @@ export const extractBankCodes = (v: unknown): string[] => {
     if (c && c !== 'بانکی' && !out.includes(c)) out.push(c);
   };
   add(raw);
-  raw.split(/[/\\|،,;؛\s\-–—]+/).forEach((part) => {
+  raw.split(/[:：/\\|،,;؛\s\-–—]+/).forEach((part) => {
     if (part && part.trim().length >= 2) add(part);
   });
+  (raw.match(/\d{4,24}/g) || []).forEach((nr) => add(nr));
   return out;
 };
 
 export const sameBankCode = (a: string, b: string): boolean => {
   if (!a || !b) return false;
   if (a === b) return true;
+  if ((a.length === 5 && b.length >= 8 && b.endsWith('0' + a)) || (b.length === 5 && a.length >= 8 && a.endsWith('0' + b))) return true;
   // Managers sometimes type only the trailing 6+ digits of a 12-digit RRN / reference number,
   // or paste a 16-24 digit mobile-bank combined receipt trace containing the 6-12 digit trace inside.
   const minLen = Math.min(a.length, b.length);
@@ -392,8 +397,14 @@ export const bankRowCodes = (
     const matches = desc.match(/\d{6,24}/g) || [];
     matches.forEach((raw) => {
       const c = codeOf(raw);
-      if (c && c.length >= 6 && !cards.has(c) && !out.includes(c)) out.push(c);
+      if (c && c.length >= 5 && !cards.has(c) && !out.includes(c)) out.push(c);
     });
+    const labeledRe = /(?:پیگیری|مرجع|ارجاع|شبا|فیش|حواله|trace|rrn|ref)[:：\s#-]*(\d{5,24})/gi;
+    let lm: RegExpExecArray | null;
+    while ((lm = labeledRe.exec(desc)) !== null) {
+      const c = codeOf(lm[1]);
+      if (c && c.length >= 5 && !cards.has(c) && !out.includes(c)) out.push(c);
+    }
   }
   return out;
 };
@@ -431,8 +442,17 @@ export function autoMatchBankRows(
     if (!b.direction || b.direction === 'unknown') return true;
     return b.direction === 'withdrawal' ? isOutgoingKind(t.kind) : !isOutgoingKind(t.kind);
   };
-  const txMatchesAllowedSchools = (t: Transaction, allowed: number[]) =>
-    !allowed.length || txSchoolIds(t).some((sid) => allowed.includes(sid));
+  const txMatchesAllowedSchools = (
+    t: Transaction,
+    allowed: number[],
+    b?: BankTransaction,
+    owner?: RowOwner,
+  ) => {
+    if (t.kind === 'کمک به مجموعه' && Number(t.school_id || 0) === 0) {
+      return !owner?.foreignAccount && !normalizeTerminal(b?.terminal_number) && !owner?.cardNumber;
+    }
+    return !allowed.length || txSchoolIds(t).some((sid) => allowed.includes(sid));
+  };
 
   const out: AutoMatch[] = [];
   const reconciledTxIds = new Set<number>(transactions.filter((t) => t.reconciled).map((t) => Number(t.id)));
@@ -459,7 +479,7 @@ export function autoMatchBankRows(
       if (!linkedToBank) return false;
       if (feeRow && isFeeExpenseTx(t)) return true;
       if (t.kind === 'کمک به مجموعه' && Number(t.school_id) === 0) return true;
-      return txMatchesAllowedSchools(t, owner.candidateSchoolIds);
+      return txMatchesAllowedSchools(t, owner.candidateSchoolIds, b, owner);
     });
     if (explicitHit) {
       take(
@@ -483,7 +503,7 @@ export function autoMatchBankRows(
       !used.has(t.id) &&
       Number(t.amount) === Number(b.amount) &&
       compatible(b, t) &&
-      txMatchesAllowedSchools(t, owner.candidateSchoolIds) &&
+      txMatchesAllowedSchools(t, owner.candidateSchoolIds, b, owner) &&
       safeDayDiff(b.date, t.date) <= CODE_MATCH_DAYS &&
       bankMatchesTxCode(b, t.tracking_code));
     if (hits.length === 1) { take(b, hits[0], 'reference', bankSchool); done.add(b.id); }
@@ -498,9 +518,26 @@ export function autoMatchBankRows(
     const bankSchool = owner.schoolId;
     const hits = eligible.filter((t) => {
       if (used.has(t.id) || Number(t.amount) !== Number(b.amount) || !compatible(b, t)) return false;
-      if (!txMatchesAllowedSchools(t, owner.candidateSchoolIds)) return false;
+      if (!txMatchesAllowedSchools(t, owner.candidateSchoolIds, b, owner)) return false;
       if (safeDayDiff(b.date, t.date) > WIDE_CODE_MATCH_DAYS) return false;
       const txCodes = extractBankCodes(t.tracking_code).filter((c) => c.length >= 4);
+      return txCodes.length > 0 && codes.some((bc) => txCodes.some((tc) => sameBankCode(bc, tc)));
+    });
+    if (hits.length === 1) { take(b, hits[0], 'reference', bankSchool); done.add(b.id); }
+  });
+
+  // Tier 1c — long-window fallback (±180 days) for strong >=6-char card-to-card/RRN codes + exact amount.
+  open.forEach((b) => {
+    if (done.has(b.id)) return;
+    const codes = bankRowCodes(b).filter((c) => c.length >= 6);
+    if (!codes.length) return;
+    const owner = ownerOfRow(b, ctx.registry, ctx.cards, ctx.account);
+    const bankSchool = owner.schoolId;
+    const hits = eligible.filter((t) => {
+      if (used.has(t.id) || Number(t.amount) !== Number(b.amount) || !compatible(b, t)) return false;
+      if (!txMatchesAllowedSchools(t, owner.candidateSchoolIds, b, owner)) return false;
+      if (safeDayDiff(b.date, t.date) > STRONG_CODE_MATCH_DAYS) return false;
+      const txCodes = extractBankCodes(t.tracking_code).filter((c) => c.length >= 6);
       return txCodes.length > 0 && codes.some((bc) => txCodes.some((tc) => sameBankCode(bc, tc)));
     });
     if (hits.length === 1) { take(b, hits[0], 'reference', bankSchool); done.add(b.id); }

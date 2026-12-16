@@ -8,6 +8,7 @@ import { describeFailedItem } from '../utils/outboxDescribe';
 import { ScreenType } from '../types';
 
 import { toPersianDigits } from '../utils/jalali';
+import { getThemePalette } from '../utils/themeColors';
 
 interface HeaderProps {
   title: string;
@@ -39,19 +40,30 @@ export const Header: React.FC<HeaderProps> = ({ title, showBack = true, onBack }
   const [openFailedKey, setOpenFailedKey] = React.useState<string | null>(null);
   const [showAllFailed, setShowAllFailed] = React.useState(false);
   const openFailed = openFailedKey ? failedSyncItems.find((i) => i.key === openFailedKey) : undefined;
+  const theme = React.useMemo(() => getThemePalette(accentColor), [accentColor]);
 
   const handleSyncClick = async () => {
     await syncWithGoogleSheets();
   };
 
   return (
-    <header className="sticky top-0 z-30 bg-[#f8f5f9]/95 backdrop-blur-md border-b border-[#e5dde8] px-4 py-3 transition-colors relative">
+    <header
+      className="sticky top-0 z-30 backdrop-blur-md px-4 py-3 transition-colors relative"
+      style={{
+        backgroundColor: `${theme.pageBg}f2`,
+        borderBottomWidth: 1,
+        borderColor: theme.borderSubtle,
+      }}
+    >
       {/* Hairline Progress Bar along the bottom of the Header during Sync */}
       {syncStatus === 'syncing' && (
         <div className="absolute bottom-0 left-0 right-0 h-1 bg-amber-100 overflow-hidden">
           <div
-            className="h-full bg-gradient-to-r from-amber-500 via-purple-600 to-emerald-500 transition-all duration-300 ease-out"
-            style={{ width: `${Math.max(6, syncProgress)}%` }}
+            className="h-full transition-all duration-300 ease-out"
+            style={{
+              width: `${Math.max(6, syncProgress)}%`,
+              background: `linear-gradient(to right, #f59e0b, ${theme.accent}, #10b981)`,
+            }}
           />
         </div>
       )}
@@ -62,7 +74,8 @@ export const Header: React.FC<HeaderProps> = ({ title, showBack = true, onBack }
             <button
               type="button"
               onClick={onBack || goBack}
-              className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-[#341648] hover:bg-white/80 active:scale-95 transition-all shadow-sm border border-[#e5dde8]"
+              className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-white/80 active:scale-95 transition-all shadow-sm"
+              style={{ color: theme.heading, borderWidth: 1, borderColor: theme.borderSubtle }}
               title="بازگشت به صفحه قبل"
               aria-label="بازگشت به صفحه قبل"
             >
@@ -76,12 +89,12 @@ export const Header: React.FC<HeaderProps> = ({ title, showBack = true, onBack }
             className="w-10 h-10 rounded-xl object-cover shadow-2xs border border-amber-300/60 shrink-0"
           />
           <div>
-            <div className="text-xs font-semibold text-[#62205f] flex items-center gap-1.5" style={{ color: accentColor }}>
+            <div className="text-xs font-semibold flex items-center gap-1.5" style={{ color: theme.accent }}>
               <span>مدرسة القرآن الکریم شهرضا</span>
-              <span className="text-[#a98ea0]">/</span>
+              <span className="opacity-50">/</span>
               <span>سیستم مالی</span>
             </div>
-            <h1 className="text-lg sm:text-xl font-black text-[#341648] leading-tight">{title}</h1>
+            <h1 className="text-lg sm:text-xl font-black leading-tight" style={{ color: theme.heading }}>{title}</h1>
           </div>
         </div>
 
@@ -122,11 +135,17 @@ export const Header: React.FC<HeaderProps> = ({ title, showBack = true, onBack }
           </button>
 
           {currentUser && (
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-[#e5dde8] shadow-xs text-xs font-medium text-[#302735]">
-              <UserCircle className="w-4 h-4 text-[#62205f]" style={{ color: accentColor }} />
+            <div
+              className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white shadow-xs text-xs font-medium text-[#302735]"
+              style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
+            >
+              <UserCircle className="w-4 h-4" style={{ color: theme.accent }} />
               <span className="truncate max-w-[150px]">{currentUser.name}</span>
               {currentUser.school_name && (
-                <span className="text-[10px] bg-[#f2eaf3] text-[#62205f] px-2 py-0.5 rounded-md font-bold">
+                <span
+                  className="text-[10px] px-2 py-0.5 rounded-md font-bold"
+                  style={{ backgroundColor: theme.softBg, color: theme.accent }}
+                >
                   {currentUser.school_name}
                 </span>
               )}
@@ -135,10 +154,11 @@ export const Header: React.FC<HeaderProps> = ({ title, showBack = true, onBack }
 
           <button
             onClick={() => setCurrentScreen('settings' as ScreenType)}
-            className="p-2.5 rounded-xl text-[#341648] hover:bg-white/80 active:scale-95 transition-all shadow-sm border border-[#e5dde8]"
+            className="p-2.5 rounded-xl hover:bg-white/80 active:scale-95 transition-all shadow-sm"
+            style={{ color: theme.heading, borderWidth: 1, borderColor: theme.borderSubtle }}
             title="تنظیمات سامانه"
           >
-            <Settings className="w-5 h-5 text-[#341648]" />
+            <Settings className="w-5 h-5" style={{ color: theme.heading }} />
           </button>
         </div>
       </div>

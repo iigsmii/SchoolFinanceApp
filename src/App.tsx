@@ -3,6 +3,7 @@ import { runTopBackHandler } from './hooks/useBackClose';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { useApp } from './context/AppContext';
+import { getThemePalette } from './utils/themeColors';
 import { LoginScreen } from './components/screens/LoginScreen';
 import { DashboardScreen } from './components/screens/DashboardScreen';
 import { StudentsScreen } from './components/screens/StudentsScreen';
@@ -39,7 +40,10 @@ export const App: React.FC = () => {
     showExitModal,
     setShowExitModal,
     logout,
+    accentColor,
   } = useApp();
+
+  const theme = getThemePalette(accentColor);
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
 
@@ -181,19 +185,25 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#f8f5f9] animate-in fade-in zoom-in-[0.98] duration-500 ease-out">
+    <div
+      className="min-h-screen animate-in fade-in zoom-in-[0.98] duration-500 ease-out transition-colors"
+      style={{ backgroundColor: theme.pageBg }}
+    >
       {renderScreen()}
 
       {/* Confirmation Modal when user presses Back on Dashboard to Exit App */}
       {showExitModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-[#e5dde8] text-center space-y-4">
+          <div
+            className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border text-center space-y-4"
+            style={{ borderColor: theme.borderSubtle }}
+          >
             <div className="w-14 h-14 mx-auto rounded-full bg-rose-100 text-rose-600 flex items-center justify-center shadow-xs">
               <AlertTriangle className="w-7 h-7 text-rose-600" />
             </div>
 
             <div>
-              <h3 className="text-lg font-black text-[#341648]">خروج از سامانه</h3>
+              <h3 className="text-lg font-black" style={{ color: theme.heading }}>خروج از سامانه</h3>
               <p className="text-xs text-gray-500 mt-2 leading-relaxed">
                 آیا مطمئن هستید که می‌خواهید از سیستم جامع امور مالی و حسابداری مدرسه القرآن الکریم خارج شوید؟
               </p>

@@ -31,7 +31,6 @@ import {
   AlertCircle,
   FileText,
   Database,
-  RefreshCw,
   CheckCircle2,
   MessageSquare,
   GraduationCap,
@@ -64,6 +63,7 @@ import {
 import { ScreenType } from '../../types';
 import { formatRial, toPersianDigits } from '../../utils/jalali';
 import { playClickSound } from '../../utils/soundEffects';
+import { getThemePalette } from '../../utils/themeColors';
 import {
   chequeAlerts,
   markRejectedSeen,
@@ -82,7 +82,7 @@ import {
   wasStaffGreetedRecently,
 } from '../../utils/staffBirthdays';
 
-const CHART_COLORS = ['#62205f', '#10b981', '#f59e0b', '#3b82f6', '#ec4899', '#8b5cf6', '#14b8a6', '#f43f5e'];
+const BASE_CHART_COLORS = ['#62205f', '#10b981', '#f59e0b', '#3b82f6', '#ec4899', '#8b5cf6', '#14b8a6', '#f43f5e'];
 
 type HubTabId = 'finance' | 'bank' | 'people' | 'admin';
 
@@ -93,6 +93,7 @@ interface DockItem {
   icon: LucideIcon;
   iconClass: string;
   tileBgClass: string;
+  useThemeAccent?: boolean;
   badgeCount?: number;
   badgeTone?: 'amber' | 'rose' | 'purple';
 }
@@ -101,6 +102,8 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
   const {
     currentUser,
     setCurrentScreen,
+    dashboardHubTab,
+    setDashboardHubTab,
     goBack,
     accentColor,
     schools,
@@ -117,8 +120,6 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     failedSyncItems,
     retryFailedSync,
     dismissFailedSync,
-    lastSyncTime,
-    syncWithGoogleSheets,
     feedbacks,
     staffMembers,
     smsLogs,
@@ -126,6 +127,10 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     reauthenticateOnline,
   } = useApp();
 
+  const theme = useMemo(() => getThemePalette(accentColor), [accentColor]);
+  const CHART_COLORS = useMemo(() => [theme.accent, ...BASE_CHART_COLORS.slice(1)], [theme.accent]);
+  const activeHubTab = dashboardHubTab;
+  const setActiveHubTab = setDashboardHubTab;
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
 
   const [reauthOpen, setReauthOpen] = useState(false);
@@ -151,7 +156,6 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [birthdayDismissTick, setBirthdayDismissTick] = useState(0);
 
-  const [activeHubTab, setActiveHubTab] = useState<HubTabId>('finance');
   const [alertsExpanded, setAlertsExpanded] = useState(false);
 
   const upcomingBirthdays = useMemo(
@@ -422,8 +426,9 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
             label: 'دستیار صوتی',
             subtitle: 'ثبت گفتاری شهریه و هزینه',
             icon: Mic,
-            iconClass: 'text-[#62205f]',
-            tileBgClass: 'bg-purple-50',
+            iconClass: '',
+            tileBgClass: '',
+            useThemeAccent: true,
           },
         ],
       },
@@ -502,8 +507,9 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
             label: 'پیامک شهریه',
             subtitle: 'یادآوری هوشمند به اولیا',
             icon: MessageSquare,
-            iconClass: 'text-[#62205f]',
-            tileBgClass: 'bg-purple-50',
+            iconClass: '',
+            tileBgClass: '',
+            useThemeAccent: true,
           },
           {
             id: 'announcements',
@@ -528,8 +534,9 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   label: 'صندوق نظرات',
                   subtitle: 'پیام‌ها و پیشنهادهای مدیران',
                   icon: MessageSquarePlus,
-                  iconClass: 'text-purple-700',
-                  tileBgClass: 'bg-purple-50',
+                  iconClass: '',
+                  tileBgClass: '',
+                  useThemeAccent: true,
                   badgeCount: pendingFeedbackCount > 0 ? pendingFeedbackCount : undefined,
                   badgeTone: 'purple' as const,
                 },
@@ -599,8 +606,9 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   label: 'ارسال بخشنامه',
                   subtitle: 'اطلاعیه رسمی برای مدیران',
                   icon: Megaphone,
-                  iconClass: 'text-purple-700',
-                  tileBgClass: 'bg-purple-50',
+                  iconClass: '',
+                  tileBgClass: '',
+                  useThemeAccent: true,
                 },
                 {
                   id: 'google_settings',
@@ -660,15 +668,24 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
   return (
     <div className="max-w-4xl mx-auto px-3 sm:px-4 py-3 sm:py-4 space-y-3">
       {overviewOnly && (
-        <div className="bg-white rounded-2xl border border-[#e5dde8] px-4 py-3 flex items-center justify-between gap-3">
+        <div
+          className="bg-white rounded-2xl px-4 py-3 flex items-center justify-between gap-3"
+          style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
+        >
           <div>
-            <h2 className="font-black text-[#341648] text-base">گزارش مالی و بدهکاران</h2>
+            <h2 className="font-black text-base" style={{ color: theme.heading }}>گزارش مالی و بدهکاران</h2>
             <p className="text-xs text-gray-500 mt-0.5">صورت وضعیت مالی، عملکرد و فهرست بدهکاران شهریه</p>
           </div>
           <button
             type="button"
             onClick={goBack}
-            className="px-3.5 py-2 min-h-[40px] rounded-xl bg-purple-50 hover:bg-purple-100 border border-purple-200 text-[#62205f] text-xs font-bold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5"
+            className="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5"
+            style={{
+              backgroundColor: theme.softBg,
+              borderWidth: 1,
+              borderColor: theme.softBorder,
+              color: theme.accent,
+            }}
           >
             <ArrowRight className="w-4 h-4" />
             <span>بازگشت به صفحه قبل</span>
@@ -679,57 +696,47 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
       {!overviewOnly && (
         <>
           {/* 1. Refined Neo-Bank Header */}
-          <header className="flex items-center justify-between gap-2 px-0.5" dir="rtl">
-            <div className="flex items-center gap-2.5 min-w-0">
+          <header className="flex items-start sm:items-center justify-between gap-2.5 px-0.5" dir="rtl">
+            <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
               <img
                 src="/app-logo.jpg"
                 alt="لوگو"
                 referrerPolicy="no-referrer"
-                className="w-10 h-10 rounded-2xl object-cover border border-[#e5dde8] shadow-2xs shrink-0"
+                className="w-10 h-10 rounded-2xl object-cover shadow-2xs shrink-0 mt-0.5 sm:mt-0"
+                style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
               />
-              <div className="min-w-0">
-                <div className="text-sm sm:text-base font-black font-neyrizi text-[#341648] truncate leading-tight">
+              <div className="min-w-0 flex-1">
+                <div
+                  className="text-sm sm:text-base font-black font-neyrizi leading-tight"
+                  style={{ color: theme.heading }}
+                >
                   مدرسة القرآن الکریم شهرضا
                 </div>
-                <div className="text-[11px] text-gray-500 truncate mt-0.5 flex items-center gap-1.5">
-                  <span className="font-semibold text-[#341648]">{currentUser?.name || 'مدیر محترم'}</span>
+                <div className="text-[11px] sm:text-xs text-gray-500 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
+                  <span className="font-bold" style={{ color: theme.heading }}>
+                    {currentUser?.name || 'مدیر محترم'}
+                  </span>
                   <span className="text-gray-300">|</span>
-                  <span className="text-[#62205f] font-medium truncate">{roleTitle}</span>
+                  <span className="font-semibold" style={{ color: theme.accent }}>
+                    {roleTitle}
+                  </span>
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => syncWithGoogleSheets()}
-                disabled={syncStatus === 'syncing'}
-                className={`min-h-[40px] px-3.5 py-1.5 rounded-2xl text-white text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-colors disabled:opacity-60 ${
-                  syncStatus === 'syncing'
-                    ? 'bg-amber-600'
-                    : 'bg-emerald-600 hover:bg-emerald-700'
-                }`}
-                title={lastSyncTime ? `آخرین همگام‌سازی: ${lastSyncTime}` : 'همگام‌سازی با شیت'}
-              >
-                <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
-                <span className="tabular-nums">
-                  {syncStatus === 'syncing' ? `${toPersianDigits(syncProgress)}٪` : 'همگام‌سازی'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  playClickSound();
-                  setCurrentScreen('settings');
-                }}
-                className="min-w-[40px] min-h-[40px] rounded-2xl bg-white hover:bg-gray-50 text-gray-700 border border-[#e5dde8] shadow-2xs flex items-center justify-center shrink-0 transition-colors"
-                title="تنظیمات"
-                aria-label="تنظیمات"
-              >
-                <Settings className="w-4 h-4 text-gray-600" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setCurrentScreen('settings');
+              }}
+              className="min-w-[42px] min-h-[42px] rounded-2xl bg-white hover:bg-gray-50 text-gray-700 shadow-2xs flex items-center justify-center shrink-0 transition-colors"
+              style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
+              title="تنظیمات"
+              aria-label="تنظیمات"
+            >
+              <Settings className="w-4 h-4" style={{ color: theme.accent }} />
+            </button>
           </header>
 
           {/* Compact Progress Strip while syncing */}
@@ -762,10 +769,8 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
 
           {/* 2. Modern Neo-Bank Hero Balance Card */}
           <section
-            className="rounded-3xl p-4 sm:p-5 text-white relative overflow-hidden shadow-lg"
-            style={{
-              background: 'linear-gradient(135deg, #210a33 0%, #4b184f 55%, #321145 100%)',
-            }}
+            className="rounded-3xl p-4 sm:p-5 text-white relative overflow-hidden shadow-lg transition-all"
+            style={{ background: theme.heroGradient }}
             dir="rtl"
           >
             {/* Subtle ambient geometric sheen */}
@@ -784,7 +789,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   allLabel="تراز کل مجموعه مدارس"
                 />
               ) : (
-                <span className="text-xs font-bold text-purple-100 truncate">
+                <span className="text-xs font-bold" style={{ color: theme.heroLabel }}>
                   تراز مالی {roleTitle}
                 </span>
               )}
@@ -793,7 +798,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
 
             <div className="relative mt-3.5 flex items-end justify-between gap-3">
               <div className="min-w-0">
-                <div className="text-[11px] text-purple-200/90 flex items-center gap-2">
+                <div className="text-[11px] flex items-center gap-2" style={{ color: theme.heroLabel }}>
                   <span>جمع وصولی شهریه</span>
                   <span className="text-emerald-300 font-bold tabular-nums">
                     ({toPersianDigits(financialMetrics.collectionRate)}٪ وصول شده)
@@ -801,7 +806,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 </div>
                 <div className="text-2xl sm:text-3xl font-black tabular-nums tracking-tight mt-1 text-white">
                   {formatRial(financialMetrics.totalTuitionCollected)}{' '}
-                  <span className="text-xs font-semibold text-purple-200/90">ریال</span>
+                  <span className="text-xs font-semibold" style={{ color: theme.heroLabel }}>ریال</span>
                 </div>
               </div>
 
@@ -835,7 +840,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 }}
                 className="hover:opacity-85 transition-opacity text-right min-w-0"
               >
-                <div className="text-[10px] text-purple-200/85 truncate tabular-nums">
+                <div className="text-[10px] truncate tabular-nums" style={{ color: theme.heroLabel }}>
                   مطالبات ({toPersianDigits(heroDebtorsCount)} نفر)
                 </div>
                 <div className="text-xs sm:text-sm font-black tabular-nums text-rose-200 mt-0.5 truncate">
@@ -851,7 +856,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 }}
                 className="hover:opacity-85 transition-opacity text-right min-w-0 border-r border-white/15 pr-2.5"
               >
-                <div className="text-[10px] text-purple-200/85 truncate">کل هزینه‌ها</div>
+                <div className="text-[10px] truncate" style={{ color: theme.heroLabel }}>کل هزینه‌ها</div>
                 <div className="text-xs sm:text-sm font-black tabular-nums text-amber-200 mt-0.5 truncate">
                   {formatRial(financialMetrics.totalExpenses)} <span className="text-[10px] font-normal">ریال</span>
                 </div>
@@ -865,7 +870,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 }}
                 className="hover:opacity-85 transition-opacity text-right min-w-0 border-r border-white/15 pr-2.5"
               >
-                <div className="text-[10px] text-purple-200/85 truncate">کمک به مجموعه</div>
+                <div className="text-[10px] truncate" style={{ color: theme.heroLabel }}>کمک به مجموعه</div>
                 <div className="text-xs sm:text-sm font-black tabular-nums text-emerald-200 mt-0.5 truncate">
                   {formatRial(financialMetrics.totalContributions)} <span className="text-[10px] font-normal">ریال</span>
                 </div>
@@ -883,13 +888,15 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   icon: CreditCard,
                   color: 'text-emerald-700',
                   bg: 'bg-emerald-50 border-emerald-200/80',
+                  useTheme: false,
                 },
                 {
                   id: 'expenses',
                   label: 'ثبت هزینه',
                   icon: Receipt,
-                  color: 'text-[#62205f]',
-                  bg: 'bg-purple-50 border-purple-200/80',
+                  color: '',
+                  bg: '',
+                  useTheme: true,
                 },
                 {
                   id: 'complex_contribution',
@@ -897,6 +904,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   icon: HeartHandshake,
                   color: 'text-teal-700',
                   bg: 'bg-teal-50 border-teal-200/80',
+                  useTheme: false,
                 },
                 {
                   id: 'bank_todo',
@@ -904,6 +912,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   icon: Landmark,
                   color: 'text-amber-700',
                   bg: 'bg-amber-50 border-amber-200/80',
+                  useTheme: false,
                 },
               ].map((q) => {
                 const Icon = q.icon;
@@ -912,12 +921,26 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                     key={q.id}
                     type="button"
                     onClick={() => handleDockItemClick(q.id)}
-                    className="flex flex-col items-center justify-center gap-1.5 py-3 px-1 rounded-2xl bg-white border border-[#e5dde8] hover:border-[#62205f] shadow-2xs active:scale-[0.98] transition-all"
+                    className="flex flex-col items-center justify-center gap-1.5 py-3 px-1 rounded-2xl bg-white shadow-2xs active:scale-[0.98] transition-all"
+                    style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
                   >
-                    <span className={`w-10 h-10 rounded-xl border flex items-center justify-center ${q.bg}`}>
-                      <Icon className={`w-5 h-5 ${q.color}`} />
+                    <span
+                      className={`w-10 h-10 rounded-xl border flex items-center justify-center ${q.useTheme ? '' : q.bg}`}
+                      style={
+                        q.useTheme
+                          ? { backgroundColor: theme.softBg, borderColor: theme.softBorder }
+                          : undefined
+                      }
+                    >
+                      <Icon
+                        className={`w-5 h-5 ${q.useTheme ? '' : q.color}`}
+                        style={q.useTheme ? { color: theme.accent } : undefined}
+                      />
                     </span>
-                    <span className="text-[11px] font-bold text-[#341648] whitespace-nowrap truncate max-w-full px-1">
+                    <span
+                      className="text-[11px] font-bold whitespace-nowrap truncate max-w-full px-1"
+                      style={{ color: theme.heading }}
+                    >
                       {q.label}
                     </span>
                   </button>
@@ -931,29 +954,34 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 playClickSound();
                 setIsVoiceModalOpen(true);
               }}
-              className="w-full px-3.5 py-2.5 rounded-2xl bg-white hover:bg-[#fcfaff] border border-[#e5dde8] hover:border-[#62205f] shadow-2xs flex items-center justify-between gap-3 transition-colors group"
+              className="w-full px-3.5 py-2.5 rounded-2xl bg-white shadow-2xs flex items-center justify-between gap-3 transition-colors group"
+              style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <span
                   className="w-9 h-9 rounded-xl text-white flex items-center justify-center shrink-0"
-                  style={{ backgroundColor: accentColor }}
+                  style={{ backgroundColor: theme.accent }}
                 >
                   <Mic className="w-4 h-4 text-amber-200" />
                 </span>
                 <div className="text-right min-w-0">
-                  <div className="text-xs font-black text-[#341648]">ثبت صوتی هوشمند شهریه و هزینه</div>
+                  <div className="text-xs font-black" style={{ color: theme.heading }}>ثبت صوتی هوشمند شهریه و هزینه</div>
                   <div className="text-[10px] text-gray-500 truncate">
                     مبلغ، تاریخ، دانش‌آموز و کد پیگیری را بگویید تا فرم خودکار پر شود
                   </div>
                 </div>
               </div>
-              <ChevronLeft className="w-4 h-4 text-gray-400 group-hover:text-[#62205f] shrink-0" />
+              <ChevronLeft className="w-4 h-4 shrink-0" style={{ color: theme.accent }} />
             </button>
           </section>
 
           {/* 4. Compact Collapsible Urgent Queue Bar (Zero Vertical Bloat) */}
           {hasActionQueue && (
-            <section className="bg-white rounded-2xl border border-[#e5dde8] overflow-hidden" dir="rtl">
+            <section
+              className="bg-white rounded-2xl overflow-hidden"
+              style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
+              dir="rtl"
+            >
               <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                   <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
@@ -1000,7 +1028,13 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                     <button
                       type="button"
                       onClick={() => setCurrentScreen('feedback')}
-                      className="px-2.5 py-1 rounded-xl bg-purple-50 hover:bg-purple-100 border border-purple-200 text-[#62205f] text-[11px] font-bold whitespace-nowrap tabular-nums"
+                      className="px-2.5 py-1 rounded-xl text-[11px] font-bold whitespace-nowrap tabular-nums"
+                      style={{
+                        backgroundColor: theme.softBg,
+                        borderWidth: 1,
+                        borderColor: theme.softBorder,
+                        color: theme.accent,
+                      }}
                     >
                       {toPersianDigits(pendingFeedbackCount)} نظر جدید ←
                     </button>
@@ -1037,7 +1071,8 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 <button
                   type="button"
                   onClick={() => setAlertsExpanded((v) => !v)}
-                  className="text-[11px] font-bold text-[#62205f] hover:underline flex items-center gap-0.5 whitespace-nowrap shrink-0 px-1.5 py-1"
+                  className="text-[11px] font-bold hover:underline flex items-center gap-0.5 whitespace-nowrap shrink-0 px-1.5 py-1"
+                  style={{ color: theme.accent }}
                 >
                   <span>{alertsExpanded ? 'بستن' : 'جزئیات'}</span>
                   {alertsExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -1045,7 +1080,10 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
               </div>
 
               {alertsExpanded && (
-                <div className="border-t border-[#f0eaf3] p-3 space-y-3 bg-[#fcfaff] text-xs">
+                <div
+                  className="p-3 space-y-3 text-xs"
+                  style={{ borderTopWidth: 1, borderColor: theme.borderSubtle, backgroundColor: theme.itemBg }}
+                >
                   {hasSyncAlert && (
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2 font-bold text-rose-900">
@@ -1073,7 +1111,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                             setReauthOpen(true);
                           }}
                           className="rounded-lg px-3 py-1.5 text-[11px] font-bold text-white"
-                          style={{ backgroundColor: accentColor }}
+                          style={{ backgroundColor: theme.accent }}
                         >
                           تأیید رمز و اتصال آنلاین
                         </button>
@@ -1115,7 +1153,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
 
                   {isSenior && pendingReviewCount > 0 && (
                     <div className="space-y-1.5">
-                      <div className="font-bold text-[#341648]">اسناد منتظر بررسی شما:</div>
+                      <div className="font-bold" style={{ color: theme.heading }}>اسناد منتظر بررسی شما:</div>
                       <div className="flex flex-wrap gap-1.5">
                         {pendingReviewQueue.slice(0, 6).map((t) => (
                           <button
@@ -1135,7 +1173,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
 
                   {isSenior && chequeAlertInfo && chequeAlertTotal > 0 && (
                     <div className="space-y-1.5">
-                      <div className="font-bold text-[#341648]">چک‌های نیازمند اقدام:</div>
+                      <div className="font-bold" style={{ color: theme.heading }}>چک‌های نیازمند اقدام:</div>
                       <div className="flex flex-wrap gap-1.5">
                         {chequeAlertInfo.pendingReview.slice(0, 4).map((c) => (
                           <button
@@ -1164,7 +1202,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   {showDashboardBirthdays && (
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-[#341648]">یادآوری تولد همکاران</span>
+                        <span className="font-bold" style={{ color: theme.heading }}>یادآوری تولد همکاران</span>
                         <div className="flex items-center gap-1.5">
                           {upcomingBirthdays.some((b) => b.hasValidPhone) && (
                             <button
@@ -1178,7 +1216,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                                 })
                               }
                               className="px-2.5 py-1 rounded-lg text-white text-[11px] font-bold flex items-center gap-1"
-                              style={{ backgroundColor: accentColor }}
+                              style={{ backgroundColor: theme.accent }}
                             >
                               <Send className="w-3 h-3" />
                               <span>تبریک به همه</span>
@@ -1196,7 +1234,10 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                           </button>
                         </div>
                       </div>
-                      <div className="divide-y divide-[#efe7f1] rounded-xl border border-[#e5dde8] bg-white overflow-hidden">
+                      <div
+                        className="divide-y rounded-xl bg-white overflow-hidden"
+                        style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
+                      >
                         {upcomingBirthdays.slice(0, 5).map((item) => {
                           const greeted = wasStaffGreetedRecently(item.staff, smsLogs, 10);
                           const schoolNames = getStaffSchoolNames(item.staff, schools).join('، ');
@@ -1210,12 +1251,15 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                                     className="w-7 h-7 rounded-lg object-cover shrink-0"
                                   />
                                 ) : (
-                                  <div className="w-7 h-7 rounded-lg bg-purple-50 text-[#62205f] flex items-center justify-center shrink-0">
+                                  <div
+                                    className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                                    style={{ backgroundColor: theme.softBg, color: theme.accent }}
+                                  >
                                     <UserIcon className="w-3.5 h-3.5" />
                                   </div>
                                 )}
                                 <div className="min-w-0">
-                                  <div className="font-bold text-[#341648] truncate">{item.staff.name}</div>
+                                  <div className="font-bold truncate" style={{ color: theme.heading }}>{item.staff.name}</div>
                                   <div className="text-[10px] text-gray-500 truncate">
                                     {formatBirthdayCountdownLabel(item.daysUntil)} · {item.jalaliDateLabel} · {schoolNames}
                                   </div>
@@ -1232,7 +1276,12 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                                       audience: 'birthdays_week',
                                     })
                                   }
-                                  className="px-2.5 py-1 rounded-lg border border-purple-200 text-[#62205f] text-[11px] font-bold shrink-0"
+                                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0"
+                                  style={{
+                                    borderWidth: 1,
+                                    borderColor: theme.softBorder,
+                                    color: theme.accent,
+                                  }}
                                 >
                                   {greeted ? 'ارسال مجدد' : 'تبریک'}
                                 </button>
@@ -1256,17 +1305,21 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
               onClick={() => !reauthBusy && setReauthOpen(false)}
             >
               <div
-                className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl border border-[#e5dde8] space-y-4"
+                className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4"
+                style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
                 onClick={(e) => e.stopPropagation()}
                 dir="rtl"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="w-9 h-9 rounded-xl bg-purple-50 text-[#62205f] flex items-center justify-center">
+                    <span
+                      className="w-9 h-9 rounded-xl flex items-center justify-center"
+                      style={{ backgroundColor: theme.softBg, color: theme.accent }}
+                    >
                       <Lock className="w-4 h-4" />
                     </span>
                     <div>
-                      <h3 className="text-sm font-black text-[#341648]">اتصال و همگام‌سازی آنلاین</h3>
+                      <h3 className="text-sm font-black" style={{ color: theme.heading }}>اتصال و همگام‌سازی آنلاین</h3>
                       <p className="text-[11px] text-gray-500">حساب: {currentUser?.name}</p>
                     </div>
                   </div>
@@ -1303,14 +1356,19 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   className="space-y-3"
                 >
                   <div>
-                    <label className="block text-xs font-bold text-[#341648] mb-1">رمز عبور خود را وارد کنید</label>
+                    <label className="block text-xs font-bold mb-1" style={{ color: theme.heading }}>رمز عبور خود را وارد کنید</label>
                     <input
                       type="password"
                       value={reauthPassword}
                       onChange={(e) => setReauthPassword(e.target.value)}
                       disabled={reauthBusy}
                       placeholder="••••••••"
-                      className="w-full px-3.5 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-sm font-mono focus:outline-hidden focus:border-[#62205f]"
+                      className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono focus:outline-hidden"
+                      style={{
+                        backgroundColor: theme.itemBg,
+                        borderWidth: 1,
+                        borderColor: theme.borderSubtle,
+                      }}
                       dir="ltr"
                       autoFocus
                     />
@@ -1328,7 +1386,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                       type="submit"
                       disabled={reauthBusy || !reauthPassword}
                       className="flex-1 py-2.5 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
-                      style={{ backgroundColor: accentColor }}
+                      style={{ backgroundColor: theme.accent }}
                     >
                       {reauthBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                       <span>{reauthBusy ? 'در حال اتصال...' : 'تأیید و ارسال صف'}</span>
@@ -1340,8 +1398,19 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           )}
 
           {/* 5. Single-Panel Fintech Hub with Segmented Bar & 2-Column Service Rows */}
-          <section className="bg-white rounded-3xl border border-[#e5dde8] overflow-hidden shadow-2xs" dir="rtl">
-            <div className="p-2 border-b border-[#f0eaf3] bg-[#f4eff7]">
+          <section
+            className="bg-white rounded-3xl overflow-hidden shadow-2xs"
+            style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
+            dir="rtl"
+          >
+            <div
+              className="p-2"
+              style={{
+                borderBottomWidth: 1,
+                borderColor: theme.borderSubtle,
+                backgroundColor: theme.tabTrackBg,
+              }}
+            >
               <div className="grid grid-cols-4 gap-1">
                 {hubTabs.map((tab) => {
                   const active = activeHubTab === tab.id;
@@ -1355,10 +1424,17 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                         setActiveHubTab(tab.id);
                       }}
                       className={`min-h-[40px] px-1.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold whitespace-nowrap transition-all flex items-center justify-center gap-1 ${
-                        active
-                          ? 'bg-white text-[#341648] shadow-xs border border-[#e5dde8]'
-                          : 'text-[#5c436b] hover:text-[#341648]'
+                        active ? 'bg-white shadow-xs' : 'hover:opacity-90'
                       }`}
+                      style={
+                        active
+                          ? {
+                              color: theme.accent,
+                              borderWidth: 1,
+                              borderColor: theme.softBorder,
+                            }
+                          : { color: theme.muted }
+                      }
                     >
                       <span className="truncate">{tab.label}</span>
                       {tabCount > 0 && (
@@ -1379,7 +1455,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   item.badgeTone === 'rose'
                     ? 'text-rose-700 bg-rose-50 border-rose-200'
                     : item.badgeTone === 'purple'
-                    ? 'text-[#62205f] bg-purple-50 border-purple-200'
+                    ? ''
                     : 'text-amber-800 bg-amber-50 border-amber-200';
 
                 return (
@@ -1387,25 +1463,49 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                     key={item.id}
                     type="button"
                     onClick={() => handleDockItemClick(item.id)}
-                    className="group flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl bg-[#fcfaff] hover:bg-[#f6eff8] border border-[#efe7f1] hover:border-[#cbb6d2] active:scale-[0.99] transition-all text-right min-h-[60px]"
+                    className="group flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl active:scale-[0.99] transition-all text-right min-h-[60px]"
+                    style={{
+                      backgroundColor: theme.itemBg,
+                      borderWidth: 1,
+                      borderColor: theme.borderSubtle,
+                    }}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <div className={`w-10 h-10 rounded-xl ${item.tileBgClass} flex items-center justify-center shrink-0`}>
-                        <Icon className={`w-4 h-4 ${item.iconClass}`} />
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                          item.useThemeAccent ? '' : item.tileBgClass
+                        }`}
+                        style={item.useThemeAccent ? { backgroundColor: theme.softBg } : undefined}
+                      >
+                        <Icon
+                          className={`w-4 h-4 ${item.useThemeAccent ? '' : item.iconClass}`}
+                          style={item.useThemeAccent ? { color: theme.accent } : undefined}
+                        />
                       </div>
                       <div className="min-w-0">
-                        <div className="text-xs font-black text-[#341648] truncate">{item.label}</div>
+                        <div className="text-xs font-black truncate" style={{ color: theme.heading }}>{item.label}</div>
                         <div className="text-[10px] text-gray-500 truncate mt-0.5">{item.subtitle}</div>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {item.badgeCount !== undefined && item.badgeCount > 0 && (
-                        <span className={`px-2 py-0.5 rounded-lg border text-[10px] font-black tabular-nums ${toneColor}`}>
+                        <span
+                          className={`px-2 py-0.5 rounded-lg border text-[10px] font-black tabular-nums ${toneColor}`}
+                          style={
+                            item.badgeTone === 'purple'
+                              ? {
+                                  backgroundColor: theme.softBg,
+                                  borderColor: theme.softBorder,
+                                  color: theme.accent,
+                                }
+                              : undefined
+                          }
+                        >
                           {toPersianDigits(item.badgeCount)}
                         </span>
                       )}
-                      <ChevronLeft className="w-4 h-4 text-gray-400 group-hover:text-[#62205f]" />
+                      <ChevronLeft className="w-4 h-4 shrink-0" style={{ color: theme.accent }} />
                     </div>
                   </button>
                 );
@@ -1418,14 +1518,29 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
       {/* Financial Overview & Debtors (overviewOnly mode) */}
       {overviewOnly && (
         <>
-          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-[#e5dde8] space-y-5" dir="rtl">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-[#f0eaf3] gap-2">
+          <div
+            className="bg-white rounded-2xl p-4 sm:p-5 space-y-5"
+            style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
+            dir="rtl"
+          >
+            <div
+              className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 gap-2"
+              style={{ borderBottomWidth: 1, borderColor: theme.borderSubtle }}
+            >
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-purple-50 border border-purple-200 flex items-center justify-center text-[#62205f] shrink-0">
+                <div
+                  className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: theme.softBg,
+                    borderWidth: 1,
+                    borderColor: theme.softBorder,
+                    color: theme.accent,
+                  }}
+                >
                   <TrendingUp className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm sm:text-base font-black text-[#341648]">
+                  <h3 className="text-sm sm:text-base font-black" style={{ color: theme.heading }}>
                     صورت وضعیت مالی و عملکرد {isSenior && selectedFinancialSchoolId === 0 ? 'کل مجموعه مدارس' : ''}
                   </h3>
                   <p className="text-[11px] text-gray-500">
@@ -1441,23 +1556,30 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                     schools={schools}
                     value={selectedFinancialSchoolId}
                     onChange={(value) => setSelectedFinancialSchoolId(Number(value))}
-                    className="min-h-[40px] px-3 py-1.5 rounded-xl border border-[#e5dde8] bg-[#fcfaff] text-xs font-bold text-[#341648] focus:border-[#62205f] outline-hidden"
+                    className="min-h-[40px] px-3 py-1.5 rounded-xl border border-[#e5dde8] bg-[#fcfaff] text-xs font-bold text-[#341648] outline-hidden"
                     includeAll
                     allValue={0}
                     allLabel="همه مراکز و مهدها (کل مجموعه)"
                   />
                 </div>
               ) : (
-                <div className="text-xs text-[#62205f] font-bold">
+                <div className="text-xs font-bold" style={{ color: theme.accent }}>
                   {currentUser?.school_name}
                 </div>
               )}
             </div>
 
-            <div className="rounded-2xl border border-[#e5dde8] bg-[#fcfaff] overflow-hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 divide-x divide-x-reverse divide-[#eae0ed]">
+            <div
+              className="rounded-2xl overflow-hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 divide-x divide-x-reverse divide-gray-200"
+              style={{
+                borderWidth: 1,
+                borderColor: theme.borderSubtle,
+                backgroundColor: theme.itemBg,
+              }}
+            >
               <div className="p-3.5">
                 <div className="text-[11px] text-gray-500 font-medium">شهریه مصوب</div>
-                <div className="text-sm sm:text-base font-black text-[#341648] mt-1 font-mono tabular-nums">
+                <div className="text-sm sm:text-base font-black mt-1 font-mono tabular-nums" style={{ color: theme.heading }}>
                   {formatRial(financialMetrics.totalTuitionAssigned)}
                 </div>
                 <div className="text-[11px] text-gray-400 mt-0.5">ریال</div>
@@ -1578,13 +1700,17 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           </div>
 
           {isSenior && selectedFinancialSchoolId === 0 && (
-            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-[#e5dde8] space-y-3" dir="rtl">
+            <div
+              className="bg-white rounded-2xl p-4 sm:p-5 space-y-3"
+              style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
+              dir="rtl"
+            >
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-black text-[#341648]">مقایسه عملکرد مالی مدارس</h3>
+                  <h3 className="text-sm font-black" style={{ color: theme.heading }}>مقایسه عملکرد مالی مدارس</h3>
                   <p className="text-[11px] text-gray-500 mt-0.5">مقایسه وصول شهریه، بدهی و هزینه‌ها در تمام واحدهای آموزشی</p>
                 </div>
-                <span className="text-[11px] font-bold text-[#62205f]">مدیریت ارشد</span>
+                <span className="text-[11px] font-bold" style={{ color: theme.accent }}>مدیریت ارشد</span>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[680px] text-xs text-right">
@@ -1612,7 +1738,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                       const rate = assigned > 0 ? Math.min(100, Math.round((collected / assigned) * 100)) : 100;
                       return (
                         <tr key={school.id}>
-                          <td className="py-2.5 px-2 font-bold text-[#341648]">{school.name}</td>
+                          <td className="py-2.5 px-2 font-bold" style={{ color: theme.heading }}>{school.name}</td>
                           <td className="py-2.5 px-2 font-mono tabular-nums">{formatRial(assigned)}</td>
                           <td className="py-2.5 px-2 font-mono tabular-nums text-emerald-700">{formatRial(collected)}</td>
                           <td className="py-2.5 px-2 font-mono tabular-nums text-teal-700">{formatRial(contributions)}</td>
@@ -1654,14 +1780,21 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
 
           <TuitionMonthlyChart transactions={financialTxs} accentColor={accentColor} />
 
-          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-[#e5dde8] space-y-4" dir="rtl">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-[#f0eaf3] gap-2">
+          <div
+            className="bg-white rounded-2xl p-4 sm:p-5 space-y-4"
+            style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
+            dir="rtl"
+          >
+            <div
+              className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 gap-2"
+              style={{ borderBottomWidth: 1, borderColor: theme.borderSubtle }}
+            >
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600 shrink-0">
                   <AlertCircle className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm sm:text-base font-black text-[#341648]">
+                  <h3 className="text-sm sm:text-base font-black" style={{ color: theme.heading }}>
                     لیست بدهکاران شهریه · {toPersianDigits(gradeFilteredDebtors.length)} نفر
                   </h3>
                   <p className="text-[11px] text-gray-500">
@@ -1674,7 +1807,13 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 <select
                   value={selectedDebtorGrade}
                   onChange={(e) => setSelectedDebtorGrade(e.target.value)}
-                  className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-[#e5dde8] bg-[#fcfaff] text-xs font-bold text-[#341648]"
+                  className="min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold"
+                  style={{
+                    borderWidth: 1,
+                    borderColor: theme.borderSubtle,
+                    backgroundColor: theme.itemBg,
+                    color: theme.heading,
+                  }}
                   aria-label="فیلتر پایه تحصیلی بدهکاران"
                 >
                   <option value="all">همه پایه‌ها</option>
@@ -1683,12 +1822,20 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   ))}
                 </select>
 
-                <div className="flex items-center gap-1 bg-[#fcfaff] min-h-[38px] px-2.5 py-1 rounded-xl border border-[#e5dde8] text-xs">
+                <div
+                  className="flex items-center gap-1 min-h-[38px] px-2.5 py-1 rounded-xl text-xs"
+                  style={{
+                    borderWidth: 1,
+                    borderColor: theme.borderSubtle,
+                    backgroundColor: theme.itemBg,
+                  }}
+                >
                   <ArrowUpDown className="w-3.5 h-3.5 text-gray-500" />
                   <select
                     value={debtorSortBy}
                     onChange={(e) => setDebtorSortBy(e.target.value as any)}
-                    className="bg-transparent text-xs font-bold text-[#341648] outline-hidden cursor-pointer"
+                    className="bg-transparent text-xs font-bold outline-hidden cursor-pointer"
+                    style={{ color: theme.heading }}
                   >
                     <option value="debt_desc">بیشترین بدهی (پیش‌فرض)</option>
                     <option value="debt_asc">کمترین بدهی</option>
@@ -1702,7 +1849,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   type="button"
                   onClick={() => setShowAllDebtors(!showAllDebtors)}
                   className="text-xs font-bold hover:underline px-2 py-1"
-                  style={{ color: accentColor }}
+                  style={{ color: theme.accent }}
                 >
                   {showAllDebtors ? 'نمایش خلاصه (۵ نفر)' : `مشاهده همه (${toPersianDigits(gradeFilteredDebtors.length)} نفر)`}
                 </button>
@@ -1711,21 +1858,30 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
 
             {gradeDebtorSummary.length > 0 && (
               <div className="space-y-2">
-                <div className="text-xs font-bold text-[#341648]">خلاصه بدهکاران به تفکیک پایه</div>
+                <div className="text-xs font-bold" style={{ color: theme.heading }}>خلاصه بدهکاران به تفکیک پایه</div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
                   {gradeDebtorSummary.map((item) => (
                     <button
                       key={item.grade}
                       type="button"
                       onClick={() => setSelectedDebtorGrade(selectedDebtorGrade === item.grade ? 'all' : item.grade)}
-                      className={`rounded-xl border p-2.5 text-right transition-colors ${
+                      className="rounded-xl p-2.5 text-right transition-colors"
+                      style={
                         selectedDebtorGrade === item.grade
-                          ? 'border-[#62205f] bg-purple-50'
-                          : 'border-[#e5dde8] bg-[#fcfaff] hover:border-purple-300'
-                      }`}
+                          ? {
+                              borderWidth: 1,
+                              borderColor: theme.accent,
+                              backgroundColor: theme.softBg,
+                            }
+                          : {
+                              borderWidth: 1,
+                              borderColor: theme.borderSubtle,
+                              backgroundColor: theme.itemBg,
+                            }
+                      }
                     >
                       <div className="text-[11px] text-gray-500">پایه {item.grade}</div>
-                      <div className="text-xs font-black text-[#341648] mt-1">{toPersianDigits(item.count)} بدهکار</div>
+                      <div className="text-xs font-black mt-1" style={{ color: theme.heading }}>{toPersianDigits(item.count)} بدهکار</div>
                       <div className="text-[11px] font-bold text-rose-700 mt-0.5 font-mono tabular-nums">
                         {formatRial(item.debt)} ریال
                       </div>
@@ -1736,7 +1892,8 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   <button
                     type="button"
                     onClick={() => setSelectedDebtorGrade('all')}
-                    className="text-xs font-bold text-purple-700 hover:underline"
+                    className="text-xs font-bold hover:underline"
+                    style={{ color: theme.accent }}
                   >
                     حذف فیلتر پایه
                   </button>
@@ -1753,15 +1910,25 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
             />
 
             {displayedDebtors.length === 0 ? (
-              <div className="p-6 text-center text-xs text-gray-400 bg-[#fcfaff] rounded-xl border border-[#ede5ef]">
+              <div
+                className="p-6 text-center text-xs text-gray-400 rounded-xl"
+                style={{
+                  backgroundColor: theme.itemBg,
+                  borderWidth: 1,
+                  borderColor: theme.borderSubtle,
+                }}
+              >
                 هیچ دانش‌آموزی با شرایط انتخابی دارای بدهی معوقه نیست.
               </div>
             ) : (
-              <div className="divide-y divide-[#f0eaf3] rounded-2xl border border-[#e5dde8] overflow-hidden">
+              <div
+                className="divide-y rounded-2xl overflow-hidden"
+                style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
+              >
                 {displayedDebtors.map((item, idx) => (
                   <div
                     key={item.student.id}
-                    className="p-3.5 bg-white hover:bg-[#fcfaff] transition-colors flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 text-xs"
+                    className="p-3.5 bg-white hover:bg-gray-50/80 transition-colors flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 text-xs"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="w-7 h-7 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-bold font-mono tabular-nums text-xs flex items-center justify-center shrink-0">
@@ -1769,8 +1936,8 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                       </span>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-bold text-[#341648] text-xs sm:text-sm">{item.student.name}</span>
-                          <span className="text-[11px] text-[#62205f] font-semibold">پایه {item.student.grade}</span>
+                          <span className="font-bold text-xs sm:text-sm" style={{ color: theme.heading }}>{item.student.name}</span>
+                          <span className="text-[11px] font-semibold" style={{ color: theme.accent }}>پایه {item.student.grade}</span>
                           {isSenior && item.student.school_name && (
                             <span className="text-[11px] text-gray-500">· {item.student.school_name}</span>
                           )}
@@ -1787,7 +1954,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                           {item.student.mother_phone && (
                             <span className="inline-flex items-center gap-1">
                               <span>مادر:</span>
-                              <a href={`tel:${item.student.mother_phone}`} className="font-mono text-purple-600 hover:underline">
+                              <a href={`tel:${item.student.mother_phone}`} className="font-mono text-teal-700 hover:underline">
                                 {item.student.mother_phone}
                               </a>
                             </span>
@@ -1811,7 +1978,13 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                             setNavHint('statement', `student:${item.student.id}`);
                             setCurrentScreen('statement');
                           }}
-                          className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#fcfaff] border border-purple-200 text-[#62205f] font-bold text-[11px] hover:bg-purple-50 whitespace-nowrap"
+                          className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl font-bold text-[11px] whitespace-nowrap"
+                          style={{
+                            backgroundColor: theme.itemBg,
+                            borderWidth: 1,
+                            borderColor: theme.softBorder,
+                            color: theme.accent,
+                          }}
                           title="مشاهده گردش حساب دانش‌آموز"
                         >
                           <FileText className="w-3.5 h-3.5 shrink-0" />
