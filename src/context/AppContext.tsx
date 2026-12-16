@@ -274,6 +274,7 @@ interface AppContextType {
   // Expense ops
   addExpense: (data: {
     category_id: string;
+    category_name?: string;
     amount: number;
     date: string;
     tracking_code: string;
@@ -2500,7 +2501,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       debit: data.amount,
       credit: 0,
       expense_category_id: data.category_id,
-      expense_category_name: cat?.name || 'هزینه‌های متفرقه',
+      expense_category_name: data.category_name || cat?.name || 'هزینه‌های متفرقه',
       tracking_code: data.tracking_code,
       payment_method: data.payment_source,
       payment_source: data.payment_source,
@@ -2508,7 +2509,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       linked_account_name: data.linked_account_name,
       bank_transaction_id: data.bank_transaction_id,
       comment: data.comment,
-      description: data.comment || `هزینه ${cat?.name || 'مدرسه'}`,
+      description: data.comment || `هزینه ${data.category_name || cat?.name || 'مدرسه'}`,
       reconciled: Boolean(data.bank_transaction_id),
       review_status: initReviewStatus,
       registered_by: currentUser?.id,
@@ -2526,7 +2527,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
                 ...item,
                 reconciled: true,
                 matched_transaction_id: newId,
-                assigned_purpose: cat?.name || data.comment,
+                assigned_purpose: data.category_name || cat?.name || data.comment,
                 school_id: schoolId,
                 school_name: schoolObj?.name || item.school_name,
               }
@@ -2537,7 +2538,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     playTransactionSound();
     logActivity(
       'ثبت هزینه',
-      `ثبت هزینه ${cat?.name} به مبلغ ${data.amount.toLocaleString('fa-IR')} ریال (${isSeniorUser ? 'تأییدشده' : 'در انتظار تأیید ارشد'})`,
+      `ثبت هزینه ${data.category_name || cat?.name || 'مدرسه'} به مبلغ ${data.amount.toLocaleString('fa-IR')} ریال (${isSeniorUser ? 'تأییدشده' : 'در انتظار تأیید ارشد'})`,
       'transaction',
       newId
     );
@@ -3912,15 +3913,25 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     setPayrollPayments((prev) => [newPayment, ...prev]);
     queue('payroll_add', buildPayrollPayload(newPayment), { type: 'payroll', id: newId });
 
-    // Also record automatically as an Expense in school accounting
+    // ثبت خودکار هر پرداخت پرسنلی در سرفصل مستقل هزینه‌های همان مدرسه
+    const expenseCategoryName = paymentData.payment_type === 'salary'
+      ? 'حقوق کارکنان'
+      : paymentData.payment_type === 'insurance'
+      ? 'بیمه کارکنان'
+      : paymentData.payment_type === 'advance'
+      ? 'مساعده کارکنان'
+      : 'مزایا و پاداش کارکنان';
     const expenseTitle = paymentData.payment_type === 'salary'
       ? `پرداخت حقوق ${newPayment.month_name} - ${newPayment.staff_name}`
       : paymentData.payment_type === 'insurance'
       ? `پرداخت حق بیمه تامین اجتماعی ${newPayment.month_name} - ${newPayment.staff_name}`
+      : paymentData.payment_type === 'advance'
+      ? `پرداخت مساعده ${newPayment.month_name} - ${newPayment.staff_name}`
       : `پرداخت مزایا/پاداش ${newPayment.month_name} - ${newPayment.staff_name}`;
 
     addExpense({
       category_id: '4',
+      category_name: expenseCategoryName,
       amount: newPayment.net_paid_amount,
       date: newPayment.payment_date,
       tracking_code: newPayment.tracking_code || `PAY-${Date.now()}`,
