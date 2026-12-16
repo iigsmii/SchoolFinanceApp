@@ -247,7 +247,12 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
       } else if (t.kind === 'هزینه') {
         const amt = t.debit || t.amount || 0;
         totalExpenses += amt;
-        const catName = t.expense_category_name || 'سایر هزینه‌ها';
+        const expenseText = `${t.comment || ''} ${t.description || ''}`;
+        const catName = expenseText.includes('پرداخت حق بیمه')
+          ? 'بیمه کارکنان'
+          : expenseText.includes('پرداخت حقوق')
+          ? 'حقوق کارکنان'
+          : t.expense_category_name || 'سایر هزینه‌ها';
         expenseByCategory[catName] = (expenseByCategory[catName] || 0) + amt;
       }
     });
