@@ -2470,6 +2470,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
   const addExpense = (data: {
     category_id: string;
+    category_name?: string;
     amount: number;
     date: string;
     tracking_code: string;
