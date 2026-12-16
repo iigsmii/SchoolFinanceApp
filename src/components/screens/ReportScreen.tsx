@@ -88,7 +88,11 @@ export const ReportScreen: React.FC = () => {
       if (t.kind === 'شهریه_بدهی') {
         grossTuition += toTuitionAmount(t.debit ?? t.amount);
       } else if (t.kind === 'تخفیف_شهریه' || t.payment_method?.includes('تخفیف')) {
-        tuitionDiscounts += toTuitionAmount(t.credit ?? t.amount);
+        const amt = toTuitionAmount(t.credit ?? t.amount);
+        tuitionDiscounts += amt;
+        totalExpenses += amt;
+        const key = 'تخفیف شهریه';
+        costsByCategory[key] = (costsByCategory[key] || 0) + amt;
       } else if (t.kind === 'شهریه') {
         collectedTuition += toTuitionAmount(t.credit ?? t.amount);
       } else if (t.kind === 'کمک به مجموعه') {
@@ -103,10 +107,10 @@ export const ReportScreen: React.FC = () => {
       }
     });
 
-    const netTuitionIncome = Math.max(0, grossTuition - tuitionDiscounts);
+    const netTuitionIncome = grossTuition;
     const totalRevenues = netTuitionIncome + complexContributions + otherIncome;
     const netSurplusOrDeficit = totalRevenues - totalExpenses; // مازاد یا کسری مالی دوره
-    const uncollectedDebt = Math.max(0, netTuitionIncome - collectedTuition);
+    const uncollectedDebt = Math.max(0, grossTuition - tuitionDiscounts - collectedTuition);
 
     return {
       grossTuition,
@@ -280,12 +284,8 @@ export const ReportScreen: React.FC = () => {
                     <span>۱. درآمد ناخالص شهریه مصوب:</span>
                     <span className="font-mono font-bold text-gray-800">{formatRial(financialSummary.grossTuition)} ریال</span>
                   </div>
-                  <div className="flex justify-between py-1 text-rose-600 pr-3">
-                    <span>۲. کسر می‌شود: تخفیف‌های مصوب:</span>
-                    <span className="font-mono font-bold">({formatRial(financialSummary.tuitionDiscounts)}) ریال</span>
-                  </div>
                   <div className="flex justify-between py-1.5 font-bold text-emerald-800 bg-emerald-50/60 px-3 rounded-lg mt-1">
-                    <span>خالص درآمد حاصل از شهریه:</span>
+                    <span>۲. درآمد حاصل از شهریه:</span>
                     <span className="font-mono">{formatRial(financialSummary.netTuitionIncome)} ریال</span>
                   </div>
                   <div className="flex justify-between py-1 text-teal-700 pr-3 mt-1">
