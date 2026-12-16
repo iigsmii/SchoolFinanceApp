@@ -267,7 +267,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     const comparisonData = [
       { name: 'شهریه مصوب', amount: Math.round(totalTuitionAssigned / 1000000), color: '#3b82f6' },
       { name: 'وصولی', amount: Math.round(totalTuitionCollected / 1000000), color: '#10b981' },
-      { name: 'کمک به مجموعه', amount: Math.round(totalContributions / 1000000), color: '#0d9488' },
+      { name: 'کمک به مدرسه', amount: Math.round(totalContributions / 1000000), color: '#0d9488' },
       { name: 'مانده بدهی', amount: Math.round(totalOutstandingDebt / 1000000), color: '#f43f5e' },
       { name: 'کل هزینه‌ها', amount: Math.round(totalExpenses / 1000000), color: '#f59e0b' },
     ];
