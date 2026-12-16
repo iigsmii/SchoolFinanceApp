@@ -230,10 +230,6 @@ export const TuitionScreen: React.FC = () => {
       setActionNotice('درخواست حذف این پرداخت در انتظار تصمیم مدیر ارشد است.');
       return;
     }
-    if (getTransactionReconcileLock(tx, reconcileLookup).effectivelyReconciled) {
-      setActionNotice('این پرداخت با صورتحساب بانک تطبیق شده است؛ برای ویرایش ابتدا تطبیق بانکی آن را لغو کنید.');
-      return;
-    }
     setEditingPayment(tx);
     setFormAmount(Number(tx.amount || 0).toLocaleString('en-US'));
     setFormJalaliDate(tx.date ? jalaliFromGregorian(String(tx.date).slice(0, 10)) : todayJalali());

@@ -93,13 +93,15 @@ test('approved records can be edited but are re-queued for approval',()=>{
   assert.equal(run("findRow_('Expenses',1).obj.amount"),80);
   assert.equal(run("findRow_('Expenses',1).obj.review_status"),'pending');
 });
-test('approved records reconciled with a live bank match cannot be edited',()=>{
+test('approved records reconciled with a live bank match can be edited and are re-queued for approval',()=>{
   appendObj_('Expenses',{id:950,date:'2026-10-15',school_id:'1',category:'test',amount:70,description:'locked',tracking_code:'LK1',created_by:2,created_at:'',reconciled:true,approved:true,payment_source:'bank'});
   appendObj_('Transactions',{id:950,date:'2026-10-15',school_id:'1',kind:'expense',amount:70,description:'locked',tracking_code:'LK1',created_by:2,created_at:'',reconciled:true,approved:true,source_id:950,payment_source:'bank'});
   appendObj_('Bank',{id:950,date:'2026-10-15',school_id:'1',amount:70,tracking_code:'LK1',matched_transaction_id:950,matched:true,approved:false});
-  assert.throws(()=>call('transactionUpdate_',{token:senior,id:950,amount:80}),/تطبیق/);
-  assert.equal(run("findRow_('Transactions',950).obj.amount"),70);
-  assert.equal(run("findRow_('Expenses',950).obj.amount"),70);
+  const res=call('transactionUpdate_',{token:senior,id:950,amount:80,description:'edited'});
+  assert.equal(res.review_status,'pending');
+  assert.equal(run("findRow_('Transactions',950).obj.amount"),80);
+  assert.equal(run("findRow_('Expenses',950).obj.amount"),80);
+  assert.equal(run("findRow_('Transactions',950).obj.reconciled"),true);
 });
 test('manual matching preserves separate approval',()=>{
   store.Transactions.appendRow([6,'2026-10-15','1','payment',500,'','T1','',2,'',false,false,8,'کارت به کارت']);

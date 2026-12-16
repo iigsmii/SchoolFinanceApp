@@ -79,9 +79,6 @@ export const StatementScreen: React.FC = () => {
     const mine = isSenior || String(tx.registered_by ?? '') === String(currentUser?.id ?? '');
     if (!mine) return { ok: false };
     if ((tx.review_status || 'approved') === 'delete_pending') return { ok: false, reason: 'درخواست حذف این سند در انتظار تصمیم مدیر ارشد است.' };
-    if (getTransactionReconcileLock(tx, reconcileLookup).effectivelyReconciled) {
-      return { ok: false, reason: 'با صورتحساب بانک تطبیق شده؛ ابتدا تطبیق بانکی را لغو کنید.' };
-    }
     if (tx.kind === 'شهریه' && cheques.some((cheque) => Number(cheque.tuition_id) === Number(tx.id) && cheque.status !== 'returned' && cheque.status !== 'bounced')) {
       return { ok: false, reason: 'این پرداخت از روی چک ثبت شده؛ آن را از صفحه چک‌ها ویرایش کنید.' };
     }

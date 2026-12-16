@@ -155,7 +155,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   const [resolveSchoolId, setResolveSchoolId] = useState<number>(0);
   const [resolveStudentSearch, setResolveStudentSearch] = useState('');
   const [resolveSelectedStudent, setResolveSelectedStudent] = useState<Student | null>(null);
-  const [resolveCategoryId, setResolveCategoryId] = useState<string>(categories[0]?.id || '1');
+  const [resolveCategoryId, setResolveCategoryId] = useState<string>('');
   const [resolveComment, setResolveComment] = useState('');
   const [resolvePaymentSource, setResolvePaymentSource] = useState<'bank' | 'petty_cash'>('bank');
   const [resolveModalError, setResolveModalError] = useState('');
@@ -828,9 +828,9 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     // Auto select bank fee category if stream is fees
     if (stream === 'fees') {
       const feeCat = categories.find((c) => c.id === '10' || c.name.includes('کارمزد'));
-      if (feeCat) setResolveCategoryId(feeCat.id);
+      setResolveCategoryId(feeCat ? feeCat.id : '');
     } else {
-      setResolveCategoryId(categories[0]?.id || '1');
+      setResolveCategoryId('');
     }
   };
 
@@ -855,6 +855,10 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
       const comment = resolveComment.trim() || resolveRow.description || 'تراکنش بانکی ثبت‌شده';
       if (resolveMode === 'expense' && !resolveSchoolId) {
         setResolveModalError('مدرسه‌ی این هزینه را انتخاب کنید.');
+        return;
+      }
+      if (resolveMode === 'expense' && !resolveCategoryId) {
+        setResolveModalError('سرفصل هزینه را انتخاب کنید.');
         return;
       }
 
@@ -2686,6 +2690,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                         onChange={(e) => setResolveCategoryId(e.target.value)}
                         className="w-full text-xs p-2.5 rounded-xl border border-gray-200 bg-gray-50"
                       >
+                        <option value="">— انتخاب سرفصل هزینه —</option>
                         {categories.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name}

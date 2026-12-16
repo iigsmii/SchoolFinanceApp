@@ -157,7 +157,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
   // Editable form state populated by AI / parser
   const [formKind, setFormKind] = useState<VoiceTransactionKind>(defaultKind);
   const [formSchoolId, setFormSchoolId] = useState<number>(resolvedDefaultSchoolId);
-  const [formCategoryId, setFormCategoryId] = useState<string>(activeCategories[0]?.id || '1');
+  const [formCategoryId, setFormCategoryId] = useState<string>('');
   const [formStudentId, setFormStudentId] = useState<number | undefined>(undefined);
   const [studentPickerQuery, setStudentPickerQuery] = useState('');
   const [formAmount, setFormAmount] = useState('');
@@ -602,6 +602,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     setAnalysisNote('');
     setAnalyzeError('');
     setFormAmount('');
+    setFormCategoryId('');
     setFormTrackingCode('');
     setFormDescription('');
     setFormAttachment('');
@@ -635,6 +636,10 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     }
 
     if (formKind === 'expense') {
+      if (!formCategoryId) {
+        setSubmitError('لطفاً سرفصل هزینه را انتخاب کنید.');
+        return;
+      }
       if (formPaymentSource === 'petty_cash' && !activePettyCard) {
         setSubmitError(
           'کارت تن‌خواهی برای این مرکز ثبت نشده است؛ روش پرداخت را به «حساب شخصی مدیر» یا «حساب بانکی مدرسه» تغییر دهید.'
@@ -643,7 +648,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
       }
 
       addExpense({
-        category_id: formCategoryId || activeCategories[0]?.id || '1',
+        category_id: formCategoryId,
         amount: amt,
         date: isoDate,
         tracking_code: latinDigits(formTrackingCode).replace(/\D/g, ''),
@@ -954,6 +959,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
                     onChange={(e) => setFormCategoryId(e.target.value)}
                     className="w-full rounded-xl border border-[#e5dde8] bg-[#fcfaff] px-3 py-2.5 text-xs font-bold text-[#341648]"
                   >
+                    <option value="">— انتخاب سرفصل هزینه —</option>
                     {activeCategories.map((cat) => (
                       <option key={cat.id} value={cat.id}>
                         {cat.name}

@@ -139,7 +139,7 @@ export const ExpensesScreen: React.FC = () => {
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
   // Form State
-  const [formCategoryId, setFormCategoryId] = useState<string>(categories[0]?.id || '1');
+  const [formCategoryId, setFormCategoryId] = useState<string>('');
   const [formAmount, setFormAmount] = useState('');
   const [formJalaliDate, setFormJalaliDate] = useState(todayJalali());
   const [formTracking, setFormTracking] = useState('');
@@ -567,7 +567,7 @@ export const ExpensesScreen: React.FC = () => {
   const openAddModal = () => {
     setLinkedBankExpense(null);
     setEditingExpense(null);
-    setFormCategoryId(categories[0]?.id || '1');
+    setFormCategoryId('');
     setFormAmount('');
     setFormJalaliDate(todayJalali());
     setFormTracking('');
@@ -604,13 +604,8 @@ export const ExpensesScreen: React.FC = () => {
       setActionNotice('درخواست حذف این هزینه در انتظار تصمیم مدیر ارشد است.');
       return;
     }
-    const { effectivelyReconciled } = getTransactionReconcileLock(t, reconcileLookup);
-    if (effectivelyReconciled) {
-      setActionNotice('این هزینه با صورتحساب بانک تطبیق شده است؛ برای ویرایش ابتدا تطبیق بانکی آن را از بخش تراکنش‌ها یا صورتحساب بانک لغو کنید.');
-      return;
-    }
     setEditingExpense(t);
-    setFormCategoryId(String(t.expense_category_id || '1'));
+    setFormCategoryId(String(t.expense_category_id || ''));
     setFormAmount(Number(t.amount).toLocaleString('en-US'));
     setFormJalaliDate(jalaliFromGregorian(t.date));
     setFormTracking(latinDigits(String(t.tracking_code || '')));
@@ -636,7 +631,7 @@ export const ExpensesScreen: React.FC = () => {
           const activeCats = categories.filter((c) => c.active !== false);
           const feeCat = activeCats.find((c) => c.id === '10' || c.name.includes('کارمزد'));
           const isFee = /کارمزد|ابونمان|آبونمان/i.test(String(prefill.description || ''));
-          setFormCategoryId(isFee && feeCat ? feeCat.id : (activeCats[0]?.id || categories[0]?.id || '1'));
+          setFormCategoryId(isFee && feeCat ? feeCat.id : '');
           setFormAmount(Number(prefill.amount || 0).toLocaleString('en-US'));
           setFormJalaliDate(prefill.date ? jalaliFromGregorian(String(prefill.date).slice(0, 10)) : todayJalali());
           setFormTracking(latinDigits(String(prefill.tracking_code || '')).trim());
@@ -662,6 +657,11 @@ export const ExpensesScreen: React.FC = () => {
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+
+    if (!formCategoryId) {
+      setFormError('لطفاً نوع هزینه (سرفصل) را انتخاب کنید.');
+      return;
+    }
 
     const amt = Number(latinDigits(formAmount).replace(/[,٬]/g, '').trim());
     if (isNaN(amt) || amt <= 0) {
@@ -1268,16 +1268,12 @@ export const ExpensesScreen: React.FC = () => {
                             </div>
                           )}
 
-                          {effectivelyReconciled || isDeletePending ? (
+                          {isDeletePending ? (
                             <button
                               type="button"
                               onClick={() => openEditModal(t)}
                               className="p-2 text-gray-400 hover:bg-gray-50 rounded-xl transition-colors"
-                              title={
-                                isDeletePending
-                                  ? 'درخواست حذف این هزینه در انتظار تصمیم مدیر ارشد است'
-                                  : 'با صورتحساب بانک تطبیق شده؛ برای ویرایش ابتدا تطبیق بانکی را لغو کنید'
-                              }
+                              title="درخواست حذف این هزینه در انتظار تصمیم مدیر ارشد است"
                             >
                               <Lock className="w-4 h-4" />
                             </button>
@@ -1376,6 +1372,7 @@ export const ExpensesScreen: React.FC = () => {
                   onChange={(e) => setFormCategoryId(e.target.value)}
                   className="w-full px-4 py-3 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-sm font-semibold text-[#302735] focus:outline-hidden focus:border-[#62205f]"
                 >
+                  <option value="">— انتخاب سرفصل هزینه —</option>
                   {categories
                     .filter((c) => c.active || c.id === formCategoryId)
                     .map((c) => (

@@ -1551,7 +1551,6 @@ function tuitionUpdate_(b) {
   if(u.role!=='senior' && String(hit.obj.created_by)!==String(u.id)) throw new Error('فقط ثبت‌کننده یا مدیر ارشد می‌تواند ویرایش کند.');
   const r=hit.obj;
   assertNoPendingDelete_(r);
-  assertEditableForEdit_('Tuition',r);
   if(String(r.type)==='payment') assertNotChequePayment_(r.id);
   const amount=b.amount!==undefined?amount_(b.amount):Number(r.amount);
   if(!Number.isSafeInteger(amount)||amount<=0)throw new Error('مبلغ نامعتبر است.');
@@ -1675,7 +1674,6 @@ function expenseUpdate_(b) {
   if(u.role!=='senior' && String(hit.obj.created_by)!==String(u.id)) throw new Error('فقط ثبت‌کننده یا مدیر ارشد می‌تواند ویرایش کند.');
   const r=hit.obj;
   assertNoPendingDelete_(r);
-  assertEditableForEdit_('Expenses',r);
   const tracking=b.tracking_code!==undefined?String(b.tracking_code):String(r.tracking_code);
   if(!tracking.trim()) throw new Error('شماره پیگیری الزامی است.');
   let newCategory=b.category!==undefined?String(b.category):String(r.category||'');
@@ -1830,7 +1828,6 @@ function transactionUpdate_(b) {
   const hit=findRow_('Transactions',b.id);
   if(!hit) throw new Error('تراکنش یافت نشد.');
   assertNoPendingDelete_(hit.obj);
-  assertEditableForEdit_('Transactions',hit.obj);
   if(u.role!=='senior' && String(hit.obj.created_by)!==String(u.id)) throw new Error('دسترسی مجاز نیست.');
   const kind=String(hit.obj.kind||'');
   const sourceId=hit.obj.source_id;

@@ -385,7 +385,6 @@ export const TransactionsScreen: React.FC = () => {
     const mine = isSenior || String(t.registered_by ?? '') === String(currentUser?.id ?? '');
     if (!mine) return { ok: false };
     if ((t.review_status || 'approved') === 'delete_pending') return { ok: false, reason: 'درخواست حذف این سند در انتظار تصمیم مدیر ارشد است.' };
-    if (isEffectivelyReconciled(t)) return { ok: false, reason: 'با صورتحساب بانک تطبیق شده؛ برای ویرایش ابتدا تطبیق بانکی را لغو کنید.' };
     if (t.kind === 'شهریه' && cheques.some((c) => Number(c.tuition_id) === Number(t.id) && c.status !== 'returned' && c.status !== 'bounced'))
       return { ok: false, reason: 'این پرداخت از روی چک ثبت شده؛ آن را از صفحه‌ی چک‌ها ویرایش کنید.' };
     return { ok: true };
@@ -497,13 +496,14 @@ export const TransactionsScreen: React.FC = () => {
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             {[
               { id: 'all', label: 'همه تراکنش‌ها', count: counts.total, color: 'gray' },
-              ...(isSenior ? [{ id: 'needs_action', label: 'نیازمند اقدام', count: counts.pendingManagerActions, color: 'amber' }] : []),
-              { id: 'pending', label: 'در انتظار تأیید', count: counts.pending, color: 'amber' },
+              isSenior
+                ? { id: 'needs_action', label: 'نیازمند تأیید و اقدام', count: counts.pendingManagerActions, color: 'amber' }
+                : { id: 'pending', label: 'در انتظار تأیید', count: counts.pending, color: 'amber' },
               { id: 'approved', label: 'تأیید شده (سبز)', count: counts.approved, color: 'emerald' },
               { id: 'rejected', label: 'رد شده (قرمز)', count: counts.rejected, color: 'rose' },
               { id: 'bank_reconciled', label: 'تطبیق یافته با بانک', count: counts.bankReconciled, color: 'teal' },
               { id: 'bank_pending', label: 'در انتظار تطبیق', count: counts.bankPending, color: 'indigo' },
-              ...(counts.deletePending > 0 ? [{ id: 'delete_pending', label: 'درخواست حذف', count: counts.deletePending, color: 'orange' }] : []),
+              ...(!isSenior && counts.deletePending > 0 ? [{ id: 'delete_pending', label: 'درخواست حذف', count: counts.deletePending, color: 'orange' }] : []),
             ].map((st) => {
               const active = filterStatus === st.id;
               return (

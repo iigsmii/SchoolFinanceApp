@@ -47,8 +47,9 @@ import {
   Mic,
   User as UserIcon,
   HeartHandshake,
-  Search,
   ChevronLeft,
+  ChevronDown,
+  ChevronUp,
   FileBarChart2,
   type LucideIcon,
 } from 'lucide-react';
@@ -84,26 +85,16 @@ import {
 
 const CHART_COLORS = ['#62205f', '#10b981', '#f59e0b', '#3b82f6', '#ec4899', '#8b5cf6', '#14b8a6', '#f43f5e'];
 
-type WorkflowCategoryId = 'operations' | 'ledger' | 'people' | 'management';
-type CategoryFilterId = 'all' | WorkflowCategoryId;
+type HubTabId = 'finance' | 'bank' | 'people' | 'admin';
 
-interface WorkflowItem {
+interface DockItem {
   id: string;
   label: string;
-  description: string;
   icon: LucideIcon;
-  iconColor: string;
-  seniorOnly?: boolean;
+  iconClass: string;
+  tileBgClass: string;
   badgeCount?: number;
   badgeTone?: 'amber' | 'rose' | 'purple';
-  keywords?: string;
-}
-
-interface WorkflowCategory {
-  id: WorkflowCategoryId;
-  title: string;
-  subtitle: string;
-  items: WorkflowItem[];
 }
 
 export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overviewOnly = false }) => {
@@ -163,8 +154,8 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [birthdayDismissTick, setBirthdayDismissTick] = useState(0);
 
-  const [activeCategory, setActiveCategory] = useState<CategoryFilterId>('all');
-  const [moduleSearchQuery, setModuleSearchQuery] = useState('');
+  const [activeHubTab, setActiveHubTab] = useState<HubTabId>('finance');
+  const [alertsExpanded, setAlertsExpanded] = useState(false);
 
   const upcomingBirthdays = useMemo(
     () => getUpcomingStaffBirthdays(staffMembers, currentUser, schools, 7),
@@ -416,292 +407,230 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     : debtorsList.filter((item) => item.student.grade === selectedDebtorGrade);
   const displayedDebtors = showAllDebtors ? gradeFilteredDebtors : gradeFilteredDebtors.slice(0, 5);
 
-  const workflowCategories: WorkflowCategory[] = useMemo(() => {
+  const hubTabs: Array<{ id: HubTabId; label: string; items: DockItem[] }> = useMemo(() => {
     const outboxTotal = pendingSyncCount + failedSyncItems.length;
-    const raw: WorkflowCategory[] = [
+    return [
       {
-        id: 'operations',
-        title: 'عملیات مالی و ثبت سریع',
-        subtitle: 'ثبت دریافتی‌ها، هزینه‌ها و امور روزمره',
-        items: [
-          {
-            id: 'tuition',
-            label: 'دریافت شهریه',
-            description: 'ثبت پرداخت، اقساط و صدور قبض',
-            icon: CreditCard,
-            iconColor: 'text-emerald-700',
-            keywords: 'شهریه واریز قسط پرداخت تخفیف',
-          },
-          {
-            id: 'expenses',
-            label: 'ثبت هزینه و تن‌خواه',
-            description: 'ثبت هزینه‌های مرکز و بارگذاری رسید',
-            icon: Receipt,
-            iconColor: 'text-[#62205f]',
-            keywords: 'هزینه قبض خرید فاکتور تنخواه',
-          },
-          {
-            id: 'bank_todo',
-            label: 'در انتظار اقدام بانکی',
-            description: 'تعیین تکلیف واریزها و برداشت‌های بانک',
-            icon: Landmark,
-            iconColor: 'text-amber-700',
-            keywords: 'بانک پوز واریز برداشت تطبیق',
-          },
-          {
-            id: 'complex_contribution',
-            label: 'کمک به مجموعه',
-            description: 'ثبت هدایا و مشارکت‌های مالی',
-            icon: HeartHandshake,
-            iconColor: 'text-teal-700',
-            keywords: 'کمک هدیه مشارکت خیر مجموعه ستاد',
-          },
-          {
-            id: 'voice_tx',
-            label: 'ثبت صوتی تراکنش',
-            description: 'ثبت سریع شهریه یا هزینه با گفتار',
-            icon: Mic,
-            iconColor: 'text-purple-700',
-            keywords: 'صوت صدا هوشمند سریع',
-          },
-        ],
-      },
-      {
-        id: 'ledger',
-        title: 'بانک، چک‌ها و دفاتر حسابداری',
-        subtitle: 'اسناد مالی، تطبیق بانکی و وضعیت چک‌ها',
+        id: 'finance',
+        label: 'اسناد و گزارش',
         items: [
           {
             id: 'transactions',
             label: 'دفتر تراکنش‌ها',
-            description: 'جستجو، فیلتر و پیگیری تمام اسناد',
             icon: ArrowLeftRight,
-            iconColor: 'text-indigo-700',
+            iconClass: 'text-indigo-700',
+            tileBgClass: 'bg-indigo-50',
             badgeCount: isSenior && pendingReviewCount > 0 ? pendingReviewCount : undefined,
             badgeTone: 'amber',
-            keywords: 'سند اسناد تایید حذف رد شده',
           },
           {
-            id: 'cheque_list',
-            label: 'فهرست چک‌ها',
-            description: 'پیگیری سررسید و وضعیت چک‌های ثبت‌شده',
+            id: isSenior ? 'cheques' : 'cheque_list',
+            label: isSenior ? 'مدیریت چک‌ها' : 'فهرست چک‌ها',
             icon: FileCheck,
-            iconColor: 'text-amber-700',
-            keywords: 'چک سررسید لیست',
+            iconClass: 'text-amber-700',
+            tileBgClass: 'bg-amber-50',
+            badgeCount: isSenior && chequeAlertTotal > 0 ? chequeAlertTotal : undefined,
+            badgeTone: 'amber',
           },
           {
             id: 'statement',
-            label: 'گردش حساب دانش‌آموز',
-            description: 'کاردکس مالی و ریز بدهی و واریزها',
+            label: 'گردش حساب',
             icon: BookOpen,
-            iconColor: 'text-teal-700',
-            keywords: 'کاردکس صورتحساب پرینت',
+            iconClass: 'text-teal-700',
+            tileBgClass: 'bg-teal-50',
+          },
+          {
+            id: 'voice_tx',
+            label: 'ثبت صوتی',
+            icon: Mic,
+            iconClass: 'text-[#62205f]',
+            tileBgClass: 'bg-purple-50',
+          },
+          {
+            id: 'finance_overview',
+            label: 'بدهکاران و آمار',
+            icon: TrendingUp,
+            iconClass: 'text-rose-700',
+            tileBgClass: 'bg-rose-50',
+          },
+          {
+            id: 'report',
+            label: 'صورت سود و زیان',
+            icon: FileBarChart2,
+            iconClass: 'text-emerald-700',
+            tileBgClass: 'bg-emerald-50',
+          },
+        ],
+      },
+      {
+        id: 'bank',
+        label: 'بانک و تن‌خواه',
+        items: [
+          {
+            id: 'bank_todo',
+            label: 'اقدام بانکی',
+            icon: Landmark,
+            iconClass: 'text-amber-700',
+            tileBgClass: 'bg-amber-50',
           },
           {
             id: 'claim',
-            label: 'طلب و تن‌خواه مدیر',
-            description: 'مشاهده و تسویه هزینه‌های شخصی مدیر',
+            label: 'طلب تن‌خواه',
             icon: Wallet,
-            iconColor: 'text-rose-700',
-            keywords: 'طلب تسویه تنخواه مدیر',
+            iconClass: 'text-rose-700',
+            tileBgClass: 'bg-rose-50',
           },
-          {
-            id: 'cheques',
-            label: 'تأیید چک صیادی',
-            description: 'بررسی، سرحساب‌کردن و وصول چک‌ها',
-            icon: FileCheck,
-            iconColor: 'text-sky-700',
-            seniorOnly: true,
-            badgeCount: chequeAlertTotal > 0 ? chequeAlertTotal : undefined,
-            badgeTone: 'amber',
-            keywords: 'صیادی چک وصول تایید',
-          },
-          {
-            id: 'bank',
-            label: 'تطبیق صورتحساب بانک',
-            description: 'انطباق گردش فایل بانکی با تراکنش‌ها',
-            icon: Landmark,
-            iconColor: 'text-emerald-700',
-            seniorOnly: true,
-            keywords: 'اکسل بانک تطبیق مغایرت',
-          },
-          {
-            id: 'bank_accounts',
-            label: 'حساب‌های بانکی',
-            description: 'مدیریت شماره حساب‌ها و پایانه‌های پوز',
-            icon: Landmark,
-            iconColor: 'text-emerald-800',
-            seniorOnly: true,
-            keywords: 'شبا کارت پوز حساب',
-          },
+          ...(isSenior
+            ? [
+                {
+                  id: 'bank',
+                  label: 'تطبیق بانک',
+                  icon: Landmark,
+                  iconClass: 'text-emerald-700',
+                  tileBgClass: 'bg-emerald-50',
+                },
+                {
+                  id: 'bank_accounts',
+                  label: 'حساب‌های بانکی',
+                  icon: Landmark,
+                  iconClass: 'text-teal-700',
+                  tileBgClass: 'bg-teal-50',
+                },
+                {
+                  id: 'export',
+                  label: 'خروجی پارسیان',
+                  icon: FileSpreadsheet,
+                  iconClass: 'text-indigo-700',
+                  tileBgClass: 'bg-indigo-50',
+                },
+              ]
+            : []),
         ],
       },
       {
         id: 'people',
-        title: 'دانش‌آموزان، پرسنل و ارتباطات',
-        subtitle: 'مدیریت افراد، پیامک‌های گروهی و بازخورد',
+        label: 'افراد و پیامک',
         items: [
           {
             id: 'students',
             label: 'دانش‌آموزان',
-            description: 'پرونده، پایه تحصیلی و اطلاعات تماس',
             icon: Users,
-            iconColor: 'text-blue-700',
-            keywords: 'شاگرد ثبت نام پرونده کد ملی',
+            iconClass: 'text-blue-700',
+            tileBgClass: 'bg-blue-50',
           },
           {
             id: 'staff',
-            label: 'معلمان، پرسنل و حقوق',
-            description: 'کادر آموزشی، پرداخت حقوق و بیمه',
+            label: 'پرسنل و حقوق',
             icon: GraduationCap,
-            iconColor: 'text-amber-700',
-            keywords: 'استاد مربی معلم بیمه حقوق فیش',
+            iconClass: 'text-amber-700',
+            tileBgClass: 'bg-amber-50',
           },
           {
             id: 'sms_reminders',
-            label: 'پیامک یادآوری شهریه',
-            description: 'ارسال پیامک بدهی به اولیای دانش‌آموزان',
+            label: 'پیامک شهریه',
             icon: MessageSquare,
-            iconColor: 'text-purple-700',
-            keywords: 'اس ام اس پیامک بدهکار یادآوری',
+            iconClass: 'text-[#62205f]',
+            tileBgClass: 'bg-purple-50',
           },
           {
             id: 'announcements',
-            label: 'اطلاع‌رسانی به والدین',
-            description: 'ارسال اطلاعیه‌ها و پیام‌های عمومی مرکز',
+            label: 'پیام به والدین',
             icon: Megaphone,
-            iconColor: 'text-amber-700',
-            keywords: 'والدین اطلاعیه پیام',
+            iconClass: 'text-orange-700',
+            tileBgClass: 'bg-orange-50',
           },
           {
             id: 'staff_sms',
-            label: 'پیامک مناسبت پرسنل',
-            description: 'تبریک تولد و مناسبت‌های همکاران',
+            label: 'پیامک همکاران',
             icon: Cake,
-            iconColor: 'text-rose-700',
-            keywords: 'تولد مناسبت عید تبریک همکار',
+            iconClass: 'text-rose-700',
+            tileBgClass: 'bg-rose-50',
           },
-          {
-            id: 'feedback_modal',
-            label: 'انتقادات و پیشنهادات',
-            description: 'ارسال گزارش خطا یا پیشنهاد به مدیریت ارشد',
-            icon: MessageSquarePlus,
-            iconColor: 'text-rose-700',
-            keywords: 'باگ خطا تیکت پشتیبانی پیشنهاد',
-          },
+          ...(isSenior
+            ? [
+                {
+                  id: 'feedback',
+                  label: 'صندوق نظرات',
+                  icon: MessageSquarePlus,
+                  iconClass: 'text-purple-700',
+                  tileBgClass: 'bg-purple-50',
+                  badgeCount: pendingFeedbackCount > 0 ? pendingFeedbackCount : undefined,
+                  badgeTone: 'purple' as const,
+                },
+              ]
+            : [
+                {
+                  id: 'feedback_modal',
+                  label: 'ارسال بازخورد',
+                  icon: MessageSquarePlus,
+                  iconClass: 'text-rose-700',
+                  tileBgClass: 'bg-rose-50',
+                },
+              ]),
         ],
       },
       {
-        id: 'management',
-        title: 'گزارش‌ها، همگام‌سازی و راهبری',
-        subtitle: 'گزارش‌های تحلیلی، صف ارسال و تنظیمات سیستم',
+        id: 'admin',
+        label: 'مدیریت و تنظیمات',
         items: [
-          {
-            id: 'finance_overview',
-            label: 'گزارش مالی و بدهکاران',
-            description: 'نمودارها، مقایسه مراکز و لیست بدهکاران',
-            icon: TrendingUp,
-            iconColor: 'text-[#62205f]',
-            keywords: 'نمودار آمار بدهکار گزارش عملکرد',
-          },
-          {
-            id: 'report',
-            label: 'صورت‌های مالی و تراز',
-            description: 'گزارش سود و زیان، هزینه‌ها و تراز مرکز',
-            icon: FileBarChart2,
-            iconColor: 'text-indigo-700',
-            keywords: 'ترازنامه سود زیان گزارش جامع',
-          },
-          {
-            id: 'outbox',
-            label: 'صف ارسال اطلاعات',
-            description: 'وضعیت تغییرات در صف همگام‌سازی ابری',
-            icon: ArrowLeftRight,
-            iconColor: 'text-amber-700',
-            badgeCount: outboxTotal > 0 ? outboxTotal : undefined,
-            badgeTone: failedSyncItems.length > 0 ? 'rose' : 'amber',
-            keywords: 'صف همگام سازی خطا ارسال',
-          },
-          {
-            id: 'activity',
-            label: 'تاریخچه فعالیت‌ها',
-            description: 'مرور ثبت‌ها و رویدادهای اخیر کاربر',
-            icon: ClipboardList,
-            iconColor: 'text-slate-700',
-            keywords: 'لاگ سابقه تاریخچه',
-          },
           {
             id: 'settings',
             label: 'تنظیمات و امنیت',
-            description: 'ورود با اثر انگشت، ظاهر و حساب کاربری',
             icon: Settings,
-            iconColor: 'text-gray-700',
-            keywords: 'اثر انگشت بیومتریک رمز رنگ تنظیمات',
+            iconClass: 'text-gray-700',
+            tileBgClass: 'bg-gray-100',
           },
           {
-            id: 'export',
-            label: 'خروجی حسابداری پارسیان',
-            description: 'دریافت فایل سند حسابداری پارسیان',
-            icon: FileSpreadsheet,
-            iconColor: 'text-teal-700',
-            seniorOnly: true,
-            keywords: 'اکسل پارسیان سند حسابداری',
+            id: 'outbox',
+            label: 'صف ارسال ابری',
+            icon: ArrowLeftRight,
+            iconClass: 'text-amber-700',
+            tileBgClass: 'bg-amber-50',
+            badgeCount: outboxTotal > 0 ? outboxTotal : undefined,
+            badgeTone: failedSyncItems.length > 0 ? 'rose' : 'amber',
           },
           {
-            id: 'managers',
-            label: 'مدیران و دسترسی‌ها',
-            description: 'تعریف مدیران مراکز و کارت تن‌خواه',
-            icon: UserCog,
-            iconColor: 'text-indigo-700',
-            seniorOnly: true,
-            keywords: 'کاربر مدیر رمز تنخواه',
+            id: 'activity',
+            label: 'تاریخچه فعالیت',
+            icon: ClipboardList,
+            iconClass: 'text-slate-700',
+            tileBgClass: 'bg-slate-100',
           },
-          {
-            id: 'schools',
-            label: 'واحدهای آموزشی',
-            description: 'مدیریت مدارس، مهدها و کد تفصیلی',
-            icon: Building2,
-            iconColor: 'text-amber-700',
-            seniorOnly: true,
-            keywords: 'مدرسه مهد مرکز کد تفصیلی',
-          },
-          {
-            id: 'feedback',
-            label: 'صندوق بازخورد مدیران',
-            description: 'پاسخ به گزارش‌ها و پیشنهادات همکاران',
-            icon: MessageSquare,
-            iconColor: 'text-rose-700',
-            seniorOnly: true,
-            badgeCount: pendingFeedbackCount > 0 ? pendingFeedbackCount : undefined,
-            badgeTone: 'purple',
-            keywords: 'بازخورد پیام مدیران تیکت',
-          },
-          {
-            id: 'messages',
-            label: 'ارسال بخشنامه',
-            description: 'ارسال پیام و ابلاغیه به مدیران مراکز',
-            icon: Megaphone,
-            iconColor: 'text-purple-700',
-            seniorOnly: true,
-            keywords: 'بخشنامه ابلاغیه مدیران',
-          },
-          {
-            id: 'google_settings',
-            label: 'تنظیمات گوگل‌شیت',
-            description: 'پیکربندی اتصال و ساختار شیت ابری',
-            icon: Database,
-            iconColor: 'text-emerald-700',
-            seniorOnly: true,
-            keywords: 'شیت اسکریپت ابری گوگل',
-          },
+          ...(isSenior
+            ? [
+                {
+                  id: 'managers',
+                  label: 'مدیران مدارس',
+                  icon: UserCog,
+                  iconClass: 'text-indigo-700',
+                  tileBgClass: 'bg-indigo-50',
+                },
+                {
+                  id: 'schools',
+                  label: 'واحدهای آموزشی',
+                  icon: Building2,
+                  iconClass: 'text-amber-700',
+                  tileBgClass: 'bg-amber-50',
+                },
+                {
+                  id: 'messages',
+                  label: 'ارسال بخشنامه',
+                  icon: Megaphone,
+                  iconClass: 'text-purple-700',
+                  tileBgClass: 'bg-purple-50',
+                },
+                {
+                  id: 'google_settings',
+                  label: 'تنظیمات گوگل',
+                  icon: Database,
+                  iconClass: 'text-emerald-700',
+                  tileBgClass: 'bg-emerald-50',
+                },
+              ]
+            : []),
         ],
       },
     ];
-
-    return raw.map((cat) => ({
-      ...cat,
-      items: cat.items.filter((item) => !item.seniorOnly || isSenior),
-    }));
   }, [
     isSenior,
     pendingReviewCount,
@@ -711,27 +640,9 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     pendingFeedbackCount,
   ]);
 
-  const filteredCategories = useMemo(() => {
-    const query = moduleSearchQuery.trim().toLowerCase();
-    return workflowCategories
-      .filter((cat) => activeCategory === 'all' || cat.id === activeCategory)
-      .map((cat) => {
-        if (!query) return cat;
-        const catMatches = cat.title.toLowerCase().includes(query) || cat.subtitle.toLowerCase().includes(query);
-        const items = catMatches
-          ? cat.items
-          : cat.items.filter(
-              (item) =>
-                item.label.toLowerCase().includes(query) ||
-                item.description.toLowerCase().includes(query) ||
-                (item.keywords && item.keywords.toLowerCase().includes(query))
-            );
-        return { ...cat, items };
-      })
-      .filter((cat) => cat.items.length > 0);
-  }, [workflowCategories, activeCategory, moduleSearchQuery]);
+  const activeTabObj = hubTabs.find((t) => t.id === activeHubTab) || hubTabs[0];
 
-  const handleWorkflowItemClick = (itemId: string) => {
+  const handleDockItemClick = (itemId: string) => {
     playClickSound();
     if (itemId === 'voice_tx') {
       setIsVoiceModalOpen(true);
@@ -751,18 +662,19 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     }
   };
 
-  const hasUrgentQueueItems =
+  const hasSyncAlert = Boolean(syncError || failedSyncItems.length > 0 || pendingSyncCount > 0);
+  const hasActionQueue =
     (isSenior && pendingReviewCount > 0) ||
     (!isSenior && unseenRejected.length > 0) ||
     (isSenior && chequeAlertTotal > 0) ||
-    (isSenior && pendingFeedbackCount > 0);
+    (isSenior && pendingFeedbackCount > 0) ||
+    showDashboardBirthdays ||
+    hasSyncAlert;
 
   const roleTitle = currentUser?.school_name || (isSenior ? 'مدیریت ارشد مجموعه' : 'مدیر مرکز');
-  const greetingPrefix =
-    currentUser?.gender === 'female' ? 'سرکار خانم' : currentUser?.gender === 'male' ? 'جناب آقای' : '';
 
   return (
-    <div className="max-w-6xl mx-auto px-3 sm:px-5 py-3.5 sm:py-5 space-y-4">
+    <div className="max-w-4xl mx-auto px-3 sm:px-4 py-3 sm:py-4 space-y-3">
       {overviewOnly && (
         <div className="bg-white rounded-2xl border border-[#e5dde8] px-4 py-3 flex items-center justify-between gap-3">
           <div>
@@ -781,149 +693,110 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
 
       {!overviewOnly && (
         <>
-          {/* 1. Unified Institutional Header & Sync Bar */}
-          <header className="bg-white rounded-2xl border border-[#e5dde8] overflow-hidden" dir="rtl">
-            <div className="px-4 py-3 sm:px-5 sm:py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <img
-                  src="/app-logo.jpg"
-                  alt="لوگو"
-                  referrerPolicy="no-referrer"
-                  className="w-10 h-10 rounded-xl object-cover border border-[#e5dde8] shrink-0"
-                />
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-                    <h1 className="text-base sm:text-lg font-black font-neyrizi text-[#341648] tracking-wide truncate">
-                      مدرسة القرآن الکریم شهرضا
-                    </h1>
-                    <span className="text-gray-300 hidden sm:inline">·</span>
-                    <DashboardClock variant="light" />
-                  </div>
-                  <div className="text-xs text-gray-600 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span className="font-bold text-[#341648]">
-                      خوش آمدید، {greetingPrefix}{greetingPrefix ? ' ' : ''}{currentUser?.name || 'مدیر محترم'}
-                    </span>
-                    <span className="text-gray-300">·</span>
-                    <span className="text-[#62205f] font-medium">{roleTitle}</span>
-                  </div>
+          {/* 1. Slim Neo-Bank Top Bar */}
+          <header className="flex items-center justify-between gap-2 px-1" dir="rtl">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src="/app-logo.jpg"
+                alt="لوگو"
+                referrerPolicy="no-referrer"
+                className="w-9 h-9 rounded-xl object-cover border border-[#e5dde8] shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-sm sm:text-base font-black font-neyrizi text-[#341648] truncate leading-tight">
+                  مدرسة القرآن الکریم شهرضا
                 </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 pt-2.5 lg:pt-0 border-t lg:border-t-0 border-[#f2ebf4]">
-                <div className="flex items-center gap-2 text-[11px] min-w-0">
-                  <Database className={`w-3.5 h-3.5 shrink-0 ${isConnectedToGoogleSheets ? 'text-emerald-600' : 'text-[#62205f]'}`} />
-                  <span className={`font-bold whitespace-nowrap ${isConnectedToGoogleSheets ? 'text-emerald-700' : 'text-amber-700'}`}>
-                    {isConnectedToGoogleSheets ? 'متصل به گوگل‌شیت' : 'حالت آفلاین'}
-                  </span>
-                  {lastSyncTime && (
-                    <>
-                      <span className="text-gray-300">·</span>
-                      <span className="text-gray-500 truncate">آخرین بروزرسانی: {lastSyncTime}</span>
-                    </>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <label className="min-h-[40px] px-3 py-2 rounded-xl bg-[#fcfaff] hover:bg-gray-50 text-[#341648] border border-[#e5dde8] text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors">
-                    <Upload className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>بارگذاری اکسل</span>
-                    <input
-                      type="file"
-                      accept=".xlsx,.xls,.csv"
-                      onChange={handleOfflineExcelUpload}
-                      className="hidden"
-                    />
-                  </label>
-
-                  {isConnectedToGoogleSheets ? (
-                    <button
-                      type="button"
-                      onClick={() => syncWithGoogleSheets()}
-                      disabled={syncStatus === 'syncing'}
-                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-60"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
-                      <span>{syncStatus === 'syncing' ? `همگام‌سازی (${toPersianDigits(syncProgress)}٪)` : 'همگام‌سازی'}</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => connectWithGoogle()}
-                      disabled={syncStatus === 'syncing'}
-                      className="min-h-[40px] px-3.5 py-2 rounded-xl text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-60"
-                      style={{ backgroundColor: accentColor }}
-                    >
-                      <Cloud className="w-3.5 h-3.5 shrink-0" />
-                      <span>اتصال ابری</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClickSound();
-                      setCurrentScreen('settings');
-                    }}
-                    className="min-w-[40px] min-h-[40px] rounded-xl bg-[#fcfaff] hover:bg-gray-100 text-gray-700 border border-[#e5dde8] flex items-center justify-center shrink-0 transition-colors"
-                    title="تنظیمات"
-                    aria-label="تنظیمات"
-                  >
-                    <Settings className="w-4 h-4 text-gray-600" />
-                  </button>
+                <div className="text-[11px] text-gray-500 truncate mt-0.5">
+                  {currentUser?.name || 'مدیر محترم'} · <span className="text-[#62205f] font-medium">{roleTitle}</span>
                 </div>
               </div>
             </div>
 
-            {syncStatus === 'syncing' && (
-              <div className="border-t border-[#f2ebf4] bg-amber-50/70 px-4 py-2 space-y-1.5" dir="rtl">
-                <div className="flex items-center justify-between text-[11px] text-amber-900 font-bold">
-                  <div className="flex items-center gap-1.5">
-                    <RefreshCw className="w-3 h-3 animate-spin text-amber-600 shrink-0" />
-                    <span>{syncStageText || 'در حال همگام‌سازی داده‌های ابری...'}</span>
-                  </div>
-                  <span className="font-mono tabular-nums text-xs font-black">{toPersianDigits(syncProgress)}٪</span>
-                </div>
-                <div className="w-full h-1.5 bg-amber-200/70 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-amber-600 transition-all duration-300 ease-out rounded-full"
-                    style={{ width: `${Math.max(6, syncProgress)}%` }}
-                  />
-                </div>
-              </div>
-            )}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <label
+                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-white hover:bg-gray-50 text-[#341648] border border-[#e5dde8] text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                title="بارگذاری فایل اکسل آفلاین"
+              >
+                <Upload className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="hidden sm:inline">اکسل</span>
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={handleOfflineExcelUpload}
+                  className="hidden"
+                />
+              </label>
+
+              {isConnectedToGoogleSheets ? (
+                <button
+                  type="button"
+                  onClick={() => syncWithGoogleSheets()}
+                  disabled={syncStatus === 'syncing'}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-60"
+                  title={lastSyncTime ? `آخرین همگام‌سازی: ${lastSyncTime}` : 'همگام‌سازی ابری'}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
+                  <span>{syncStatus === 'syncing' ? `${toPersianDigits(syncProgress)}٪` : 'همگام‌سازی'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => connectWithGoogle()}
+                  disabled={syncStatus === 'syncing'}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl text-white text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap transition-opacity hover:opacity-90 disabled:opacity-60"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  <Cloud className="w-3.5 h-3.5 shrink-0" />
+                  <span>اتصال ابری</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setCurrentScreen('settings');
+                }}
+                className="min-w-[38px] min-h-[38px] rounded-xl bg-white hover:bg-gray-50 text-gray-700 border border-[#e5dde8] flex items-center justify-center shrink-0"
+                title="تنظیمات"
+                aria-label="تنظیمات"
+              >
+                <Settings className="w-4 h-4 text-gray-600" />
+              </button>
+            </div>
           </header>
 
-          {/* Local Success Notices */}
+          {/* Compact Progress Strip while syncing */}
+          {syncStatus === 'syncing' && (
+            <div className="rounded-xl px-3 py-2 bg-amber-50 border border-amber-200 space-y-1" dir="rtl">
+              <div className="flex items-center justify-between text-[11px] text-amber-900 font-bold">
+                <span>{syncStageText || 'در حال همگام‌سازی داده‌ها...'}</span>
+                <span className="font-mono tabular-nums">{toPersianDigits(syncProgress)}٪</span>
+              </div>
+              <div className="w-full h-1 bg-amber-200/70 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-amber-600 transition-all duration-300 rounded-full"
+                  style={{ width: `${Math.max(6, syncProgress)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Toast Notices */}
           {(offlineSuccessNotice || contributionSuccessNotice) && (
-            <div className="space-y-2" dir="rtl">
+            <div className="space-y-1.5" dir="rtl">
               {offlineSuccessNotice && (
-                <div className="px-4 py-2.5 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-900 text-xs font-semibold flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>{offlineSuccessNotice}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setOfflineSuccessNotice(null)}
-                    className="text-emerald-700 hover:bg-emerald-100 p-1.5 rounded-lg"
-                    aria-label="بستن"
-                  >
+                <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 text-xs font-semibold flex items-center justify-between gap-2">
+                  <span className="truncate">{offlineSuccessNotice}</span>
+                  <button type="button" onClick={() => setOfflineSuccessNotice(null)} className="text-emerald-700 p-1">
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
               )}
               {contributionSuccessNotice && (
-                <div className="px-4 py-2.5 bg-teal-50 border border-teal-200 rounded-2xl text-teal-900 text-xs font-semibold flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
-                    <span>{contributionSuccessNotice}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setContributionSuccessNotice(null)}
-                    className="text-teal-700 hover:bg-teal-100 p-1.5 rounded-lg"
-                    aria-label="بستن"
-                  >
+                <div className="px-3 py-2 bg-teal-50 border border-teal-200 rounded-xl text-teal-900 text-xs font-semibold flex items-center justify-between gap-2">
+                  <span className="truncate">{contributionSuccessNotice}</span>
+                  <button type="button" onClick={() => setContributionSuccessNotice(null)} className="text-teal-700 p-1">
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -931,108 +804,423 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
             </div>
           )}
 
-          {/* Sync Errors & Outbox Queue */}
-          {(syncError || failedSyncItems.length > 0 || pendingSyncCount > 0) && (
-            <section
-              className={`rounded-2xl border p-4 space-y-3 ${
-                failedSyncItems.length > 0 || syncError
-                  ? 'border-rose-200 bg-rose-50/50'
-                  : 'border-amber-200 bg-amber-50/50'
-              }`}
-              dir="rtl"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div
-                  className={`flex items-center gap-2 font-black text-xs sm:text-sm ${
-                    failedSyncItems.length > 0 || syncError ? 'text-rose-900' : 'text-amber-900'
-                  }`}
-                >
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>
-                    {failedSyncItems.length > 0
-                      ? `${failedSyncItems.length.toLocaleString('fa-IR')} مورد در گوگل‌شیت ثبت نشد`
-                      : syncError
-                      ? 'خطا در همگام‌سازی ابری'
-                      : `${pendingSyncCount.toLocaleString('fa-IR')} تغییر در صف ارسال`}
-                  </span>
+          {/* 2. Fintech Hero Wallet Card */}
+          <section
+            className="rounded-3xl p-4 sm:p-5 text-white relative overflow-hidden"
+            style={{
+              background: 'linear-gradient(135deg, #270e3b 0%, #571d56 62%, #361449 100%)',
+            }}
+            dir="rtl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-purple-200 truncate">
+                {isSenior ? 'تراز کل مجموعه مدارس' : roleTitle}
+              </span>
+              <DashboardClock variant="dark" />
+            </div>
+
+            <div className="mt-3 flex items-end justify-between gap-3">
+              <div>
+                <div className="text-[11px] text-purple-200/90">
+                  وصولی شهریه · {toPersianDigits(pulseMetrics.collectionRate)}٪ از مصوب
                 </div>
-                {failedSyncItems.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={retryFailedSync}
-                    className="rounded-xl bg-rose-700 hover:bg-rose-800 px-3 py-1.5 min-h-[36px] text-xs font-bold text-white whitespace-nowrap shrink-0 transition-colors"
-                  >
-                    تلاش مجدد برای همه
-                  </button>
-                )}
+                <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums tracking-tight mt-0.5">
+                  {formatRial(pulseMetrics.totalCollected)}{' '}
+                  <span className="text-xs font-sans font-semibold text-purple-200">ریال</span>
+                </div>
               </div>
 
-              {syncError && (
-                <div className="rounded-xl border border-rose-200 bg-white p-3 space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setCurrentScreen('settings')}
-                    className="w-full text-right text-xs text-rose-800 font-semibold"
-                  >
-                    {syncError}
-                    <span className="block mt-1 text-[11px] font-black underline decoration-dotted">
-                      بررسی در تنظیمات ←
-                    </span>
-                  </button>
-                  {isOfflineSession && (
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setCurrentScreen('finance_overview');
+                }}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <span>گزارش مالی</span>
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="mt-4 pt-3 border-t border-white/15 grid grid-cols-3 gap-2 text-right">
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setCurrentScreen('finance_overview');
+                }}
+                className="hover:opacity-85 transition-opacity text-right min-w-0"
+              >
+                <div className="text-[10px] text-purple-200/80 truncate">
+                  بدهی معوق ({toPersianDigits(pulseMetrics.debtorsCount)} نفر)
+                </div>
+                <div className="text-xs sm:text-sm font-black font-mono tabular-nums text-rose-200 mt-0.5 truncate">
+                  {formatRial(pulseMetrics.outstandingDebt)}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setCurrentScreen('expenses');
+                }}
+                className="hover:opacity-85 transition-opacity text-right min-w-0 border-r border-white/15 pr-2.5"
+              >
+                <div className="text-[10px] text-purple-200/80 truncate">کل هزینه‌ها</div>
+                <div className="text-xs sm:text-sm font-black font-mono tabular-nums text-amber-200 mt-0.5 truncate">
+                  {formatRial(pulseMetrics.totalExpenses)}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setCurrentScreen('report');
+                }}
+                className="hover:opacity-85 transition-opacity text-right min-w-0 border-r border-white/15 pr-2.5"
+              >
+                <div className="text-[10px] text-purple-200/80 truncate">کمک به مجموعه</div>
+                <div className="text-xs sm:text-sm font-black font-mono tabular-nums text-emerald-200 mt-0.5 truncate">
+                  {formatRial(pulseMetrics.totalContributions)}
+                </div>
+              </button>
+            </div>
+          </section>
+
+          {/* 3. BluBank-Style 4-Action Quick Dock */}
+          <section className="grid grid-cols-4 gap-2" dir="rtl">
+            {[
+              {
+                id: 'tuition',
+                label: 'دریافت شهریه',
+                icon: CreditCard,
+                color: 'text-emerald-700',
+                bg: 'bg-emerald-50 border-emerald-200/80',
+              },
+              {
+                id: 'expenses',
+                label: 'ثبت هزینه',
+                icon: Receipt,
+                color: 'text-[#62205f]',
+                bg: 'bg-purple-50 border-purple-200/80',
+              },
+              {
+                id: 'complex_contribution',
+                label: 'کمک مجموعه',
+                icon: HeartHandshake,
+                color: 'text-teal-700',
+                bg: 'bg-teal-50 border-teal-200/80',
+              },
+              {
+                id: 'bank_todo',
+                label: 'اقدام بانکی',
+                icon: Landmark,
+                color: 'text-amber-700',
+                bg: 'bg-amber-50 border-amber-200/80',
+              },
+            ].map((q) => {
+              const Icon = q.icon;
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => handleDockItemClick(q.id)}
+                  className="flex flex-col items-center justify-center gap-1.5 py-2.5 px-1 rounded-2xl bg-white border border-[#e5dde8] hover:border-[#62205f] active:scale-[0.98] transition-all"
+                >
+                  <span className={`w-10 h-10 rounded-xl border flex items-center justify-center ${q.bg}`}>
+                    <Icon className={`w-5 h-5 ${q.color}`} />
+                  </span>
+                  <span className="text-[11px] font-bold text-[#341648] whitespace-nowrap truncate max-w-full px-1">
+                    {q.label}
+                  </span>
+                </button>
+              );
+            })}
+          </section>
+
+          {/* 4. Compact Collapsible Urgent Queue Bar (Zero Vertical Bloat) */}
+          {hasActionQueue && (
+            <section className="bg-white rounded-2xl border border-[#e5dde8] overflow-hidden" dir="rtl">
+              <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  {isSenior && pendingReviewCount > 0 && (
                     <button
                       type="button"
                       onClick={() => {
-                        setReauthError('');
-                        setReauthPassword('');
-                        setReauthOpen(true);
+                        setNavHint('transactions', 'needs_action');
+                        setCurrentScreen('transactions');
                       }}
-                      className="rounded-xl px-3.5 py-2 min-h-[40px] text-xs font-bold text-white whitespace-nowrap"
-                      style={{ backgroundColor: accentColor }}
+                      className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-bold whitespace-nowrap"
                     >
-                      تأیید و اتصال آنلاین
+                      {toPersianDigits(pendingReviewCount)} منتظر تأیید ←
+                    </button>
+                  )}
+                  {!isSenior && unseenRejected.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (currentUser) markRejectedSeen(currentUser.id, unseenRejected.map((t) => t.id));
+                        setNavHint('transactions', 'rejected');
+                        setRejectedSeenTick((n) => n + 1);
+                        setCurrentScreen('transactions');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-[11px] font-bold whitespace-nowrap"
+                    >
+                      {toPersianDigits(unseenRejected.length)} سند ردشده ←
+                    </button>
+                  )}
+                  {isSenior && chequeAlertTotal > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (chequeAlertInfo?.pendingReview.length) setNavHint('cheques', 'review');
+                        else setNavHint('cheques', 'collect');
+                        setCurrentScreen('cheques');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-[11px] font-bold whitespace-nowrap"
+                    >
+                      {toPersianDigits(chequeAlertTotal)} چک ←
+                    </button>
+                  )}
+                  {isSenior && pendingFeedbackCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setCurrentScreen('feedback')}
+                      className="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 border border-purple-200 text-[#62205f] text-[11px] font-bold whitespace-nowrap"
+                    >
+                      {toPersianDigits(pendingFeedbackCount)} نظر جدید ←
+                    </button>
+                  )}
+                  {hasSyncAlert && (
+                    <button
+                      type="button"
+                      onClick={() => setAlertsExpanded((v) => !v)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap ${
+                        syncError || failedSyncItems.length > 0
+                          ? 'bg-rose-50 border-rose-200 text-rose-800'
+                          : 'bg-amber-50 border-amber-200 text-amber-800'
+                      }`}
+                    >
+                      {failedSyncItems.length > 0
+                        ? `${toPersianDigits(failedSyncItems.length)} خطای همگام‌سازی`
+                        : syncError
+                        ? 'خطای اتصال ابری'
+                        : `${toPersianDigits(pendingSyncCount)} در صف ارسال`}
+                    </button>
+                  )}
+                  {showDashboardBirthdays && (
+                    <button
+                      type="button"
+                      onClick={() => setAlertsExpanded((v) => !v)}
+                      className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-bold whitespace-nowrap inline-flex items-center gap-1"
+                    >
+                      <Cake className="w-3 h-3" />
+                      <span>{toPersianDigits(upcomingBirthdays.length)} تولد همکار</span>
                     </button>
                   )}
                 </div>
-              )}
 
-              {pendingSyncCount > 0 && failedSyncItems.length === 0 && !syncError && (
-                <p className="text-xs leading-6 text-amber-900">
-                  این تغییرها روی دستگاه ذخیره شده‌اند و با اتصال به اینترنت خودکار به گوگل‌شیت می‌روند.
-                </p>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setAlertsExpanded((v) => !v)}
+                  className="text-[11px] font-bold text-[#62205f] hover:underline flex items-center gap-0.5 whitespace-nowrap shrink-0 px-1.5 py-1"
+                >
+                  <span>{alertsExpanded ? 'بستن' : 'جزئیات'}</span>
+                  {alertsExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+              </div>
 
-              {failedSyncItems.length > 0 && (
-                <div className="divide-y divide-rose-100 rounded-xl bg-white border border-rose-200 overflow-hidden">
-                  {failedSyncItems.slice(0, 6).map((item) => {
-                    const info = describeFailedItem(item, { students, schools, transactions, bankTransactions, cheques });
-                    return (
-                      <div key={item.key} className="p-3 flex items-center justify-between gap-2">
-                        <button type="button" onClick={() => setOpenFailedKey(item.key)} className="min-w-0 flex-1 text-right">
-                          <span className="block text-xs font-black text-rose-900">
-                            {item.label}
-                            {info.summary ? ` — ${info.summary}` : ''}
-                            {item.needs_review ? ' — نتیجه نامطمئن؛ بررسی دستی لازم' : ''}
-                          </span>
-                          {item.error && <span className="block mt-0.5 text-[11px] text-rose-700 break-words">{item.error}</span>}
-                          <span className="block mt-1 text-[11px] font-bold text-purple-800">مشاهده رکورد و چاره‌جویی ←</span>
-                        </button>
+              {alertsExpanded && (
+                <div className="border-t border-[#f0eaf3] p-3 space-y-3 bg-[#fcfaff] text-xs">
+                  {hasSyncAlert && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 font-bold text-rose-900">
+                        <span>
+                          {failedSyncItems.length > 0
+                            ? `${toPersianDigits(failedSyncItems.length)} مورد در گوگل‌شیت ثبت نشد`
+                            : syncError || `${toPersianDigits(pendingSyncCount)} تغییر در صف ارسال`}
+                        </span>
+                        {failedSyncItems.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={retryFailedSync}
+                            className="rounded-lg bg-rose-700 text-white px-2.5 py-1 text-[11px] font-bold"
+                          >
+                            تلاش مجدد
+                          </button>
+                        )}
+                      </div>
+                      {syncError && isOfflineSession && (
                         <button
                           type="button"
-                          disabled={item.needs_review}
-                          onClick={() => dismissFailedSync(item.key)}
-                          className="shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-gray-600 border border-gray-200 hover:bg-gray-50 disabled:opacity-40"
-                          title={item.needs_review ? 'نتیجه باید در شیت بررسی شود' : undefined}
+                          onClick={() => {
+                            setReauthError('');
+                            setReauthPassword('');
+                            setReauthOpen(true);
+                          }}
+                          className="rounded-lg px-3 py-1.5 text-[11px] font-bold text-white"
+                          style={{ backgroundColor: accentColor }}
                         >
-                          {item.needs_review ? 'بررسی' : 'حذف'}
+                          تأیید رمز و اتصال آنلاین
                         </button>
+                      )}
+                      {failedSyncItems.slice(0, 5).map((item) => {
+                        const info = describeFailedItem(item, { students, schools, transactions, bankTransactions, cheques });
+                        return (
+                          <div key={item.key} className="rounded-xl bg-white border border-rose-200 p-2.5 flex items-center justify-between gap-2">
+                            <button type="button" onClick={() => setOpenFailedKey(item.key)} className="text-right min-w-0 flex-1">
+                              <div className="font-bold text-rose-900 truncate">
+                                {item.label}{info.summary ? ` — ${info.summary}` : ''}
+                              </div>
+                              {item.error && <div className="text-[10px] text-rose-700 truncate">{item.error}</div>}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={item.needs_review}
+                              onClick={() => dismissFailedSync(item.key)}
+                              className="px-2 py-1 text-[10px] font-bold text-gray-600 border border-gray-200 rounded-lg disabled:opacity-40"
+                            >
+                              {item.needs_review ? 'بررسی' : 'حذف'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {isSenior && pendingReviewCount > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="font-bold text-[#341648]">اسناد منتظر بررسی شما:</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {pendingReviewQueue.slice(0, 6).map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => openAlertTransaction(t.id)}
+                            className="rounded-lg border border-amber-200 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-950 hover:bg-amber-50"
+                          >
+                            {t.review_status === 'delete_pending' ? 'حذف · ' : ''}سند #{toPersianDigits(t.id)} ·{' '}
+                            {t.student_name || t.expense_category_name || t.description || 'تراکنش'} ·{' '}
+                            <span className="font-mono">{formatRial(t.amount || t.debit || t.credit || 0)}</span>
+                          </button>
+                        ))}
                       </div>
-                    );
-                  })}
-                  {failedSyncItems.length > 6 && (
-                    <p className="p-2 text-[11px] text-rose-800 text-center bg-rose-50/40">
-                      و {(failedSyncItems.length - 6).toLocaleString('fa-IR')} مورد دیگر (در تنظیمات همگام‌سازی)
-                    </p>
+                    </div>
+                  )}
+
+                  {isSenior && chequeAlertInfo && chequeAlertTotal > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="font-bold text-[#341648]">چک‌های نیازمند اقدام:</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {chequeAlertInfo.pendingReview.slice(0, 4).map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => openAlertCheque(c.id, 'review')}
+                            className="rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[11px] font-bold text-sky-900"
+                          >
+                            {c.student_name} · چک #{toPersianDigits(c.id)} (تأیید)
+                          </button>
+                        ))}
+                        {chequeAlertInfo.dueForCollection.slice(0, 4).map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => openAlertCheque(c.id, 'collect')}
+                            className="rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[11px] font-bold text-sky-900"
+                          >
+                            {c.student_name} · چک #{toPersianDigits(c.id)} (وصول)
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {showDashboardBirthdays && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[#341648]">یادآوری تولد همکاران</span>
+                        <div className="flex items-center gap-1.5">
+                          {upcomingBirthdays.some((b) => b.hasValidPhone) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setStaffSmsModal({
+                                  open: true,
+                                  templateId: 'birthday_warm',
+                                  staffIds: upcomingBirthdays.filter((b) => b.hasValidPhone).map((b) => b.staff.id),
+                                  audience: 'birthdays_week',
+                                })
+                              }
+                              className="px-2.5 py-1 rounded-lg text-white text-[11px] font-bold flex items-center gap-1"
+                              style={{ backgroundColor: accentColor }}
+                            >
+                              <Send className="w-3 h-3" />
+                              <span>تبریک به همه</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (currentUser) dismissBirthdayBannerToday(currentUser.id);
+                              setBirthdayDismissTick((n) => n + 1);
+                            }}
+                            className="px-2 py-1 text-[11px] text-gray-500 hover:text-gray-800"
+                          >
+                            بستن امروز
+                          </button>
+                        </div>
+                      </div>
+                      <div className="divide-y divide-[#efe7f1] rounded-xl border border-[#e5dde8] bg-white overflow-hidden">
+                        {upcomingBirthdays.slice(0, 5).map((item) => {
+                          const greeted = wasStaffGreetedRecently(item.staff, smsLogs, 10);
+                          const schoolNames = getStaffSchoolNames(item.staff, schools).join('، ');
+                          return (
+                            <div key={item.staff.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                {item.staff.photo_url ? (
+                                  <AttachmentImg
+                                    src={item.staff.photo_url}
+                                    alt={item.staff.name}
+                                    className="w-7 h-7 rounded-lg object-cover shrink-0"
+                                  />
+                                ) : (
+                                  <div className="w-7 h-7 rounded-lg bg-purple-50 text-[#62205f] flex items-center justify-center shrink-0">
+                                    <UserIcon className="w-3.5 h-3.5" />
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="font-bold text-[#341648] truncate">{item.staff.name}</div>
+                                  <div className="text-[10px] text-gray-500 truncate">
+                                    {formatBirthdayCountdownLabel(item.daysUntil)} · {item.jalaliDateLabel} · {schoolNames}
+                                  </div>
+                                </div>
+                              </div>
+                              {item.hasValidPhone && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setStaffSmsModal({
+                                      open: true,
+                                      templateId: 'birthday_warm',
+                                      staffIds: [item.staff.id],
+                                      audience: 'birthdays_week',
+                                    })
+                                  }
+                                  className="px-2.5 py-1 rounded-lg border border-purple-200 text-[#62205f] text-[11px] font-bold shrink-0"
+                                >
+                                  {greeted ? 'ارسال مجدد' : 'تبریک'}
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
                 </div>
               )}
@@ -1130,564 +1318,79 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
             </div>
           )}
 
-          {/* 2. Consolidated Urgent Action Center */}
-          {hasUrgentQueueItems && (
-            <section className="bg-white rounded-2xl border border-[#e5dde8] overflow-hidden" dir="rtl">
-              <div className="px-4 py-2.5 bg-[#fcfaff] border-b border-[#efe7f1] flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-black text-[#341648]">
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>کارتابل اقدام فوری</span>
-                </div>
-                <span className="text-[11px] text-gray-500">مواردی که نیاز به بررسی یا اصلاح دارند</span>
-              </div>
-
-              <div className="divide-y divide-[#f1eaf3]">
-                {isSenior && pendingReviewCount > 0 && (
-                  <div className="p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                    <div className="space-y-1.5 min-w-0 flex-1">
-                      <div className="text-xs sm:text-sm font-black text-[#341648]">
-                        {toPersianDigits(pendingReviewCount)} تراکنش یا درخواست حذف منتظر تأیید شماست
-                      </div>
-                      <p className="text-[11px] text-gray-500">
-                        تراکنش‌های ثبت‌شده یا درخواست‌های حذف را بررسی و تأیید یا رد کنید.
-                      </p>
-                      <div className="pt-1 flex flex-wrap gap-1.5">
-                        {pendingReviewQueue.slice(0, 6).map((t) => (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => openAlertTransaction(t.id)}
-                            className="rounded-lg border border-amber-200 bg-amber-50/70 hover:bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-950 transition-colors"
-                          >
-                            {t.review_status === 'delete_pending' ? 'حذف · ' : ''}سند #{toPersianDigits(t.id)} ·{' '}
-                            {t.student_name || t.expense_category_name || t.description || 'تراکنش'} ·{' '}
-                            <span className="font-mono tabular-nums">{formatRial(t.amount || t.debit || t.credit || 0)}</span> ریال
-                          </button>
-                        ))}
-                        {pendingReviewCount > 6 && (
-                          <span className="self-center text-[11px] text-gray-500">
-                            و {toPersianDigits(pendingReviewCount - 6)} مورد دیگر
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNavHint('transactions', 'needs_action');
-                        setCurrentScreen('transactions');
-                      }}
-                      className="min-h-[40px] px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-                    >
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>بررسی ({toPersianDigits(pendingReviewCount)})</span>
-                    </button>
-                  </div>
-                )}
-
-                {!isSenior && unseenRejected.length > 0 && (
-                  <div className="p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                    <div className="space-y-1.5 min-w-0 flex-1">
-                      <div className="text-xs sm:text-sm font-black text-rose-900">
-                        {toPersianDigits(unseenRejected.length)} تراکنش یا هزینهٔ ثبت‌شدهٔ شما رد شد
-                      </div>
-                      <p className="text-[11px] text-rose-700">
-                        {unseenRejected[0].rejection_reason
-                          ? `دلیل رد (آخرین مورد): ${unseenRejected[0].rejection_reason}`
-                          : 'برای مشاهده دلیل رد و اصلاح یا ثبت مجدد، فهرست ردشده‌ها را باز کنید.'}
-                      </p>
-                      <div className="pt-1 flex flex-wrap gap-1.5">
-                        {unseenRejected.slice(0, 6).map((t) => (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => {
-                              if (currentUser) markRejectedSeen(currentUser.id, [t.id]);
-                              openAlertTransaction(t.id);
-                            }}
-                            className="rounded-lg border border-rose-200 bg-rose-50/70 hover:bg-rose-100 px-2.5 py-1 text-[11px] font-bold text-rose-900 transition-colors"
-                          >
-                            سند #{toPersianDigits(t.id)} · {t.student_name || t.expense_category_name || t.description || 'تراکنش'}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (currentUser) markRejectedSeen(currentUser.id, unseenRejected.map((t) => t.id));
-                          setNavHint('transactions', 'rejected');
-                          setRejectedSeenTick((n) => n + 1);
-                          setCurrentScreen('transactions');
-                        }}
-                        className="min-h-[40px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold whitespace-nowrap transition-colors"
-                      >
-                        مشاهده ردشده‌ها ({toPersianDigits(unseenRejected.length)})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (currentUser) markRejectedSeen(currentUser.id, unseenRejected.map((t) => t.id));
-                          setRejectedSeenTick((n) => n + 1);
-                        }}
-                        className="min-w-[40px] min-h-[40px] rounded-xl text-rose-700 hover:bg-rose-50 flex items-center justify-center"
-                        aria-label="بستن هشدار"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {isSenior && chequeAlertInfo && chequeAlertTotal > 0 && (
-                  <div className="p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                    <div className="space-y-1.5 min-w-0 flex-1">
-                      <div className="text-xs sm:text-sm font-black text-[#341648]">
-                        {toPersianDigits(chequeAlertTotal)} چک نیازمند تأیید یا پیگیری وصول است
-                      </div>
-                      <div className="text-[11px] text-gray-600 flex flex-wrap gap-x-3 gap-y-0.5">
-                        {chequeAlertInfo.pendingReview.length > 0 && (
-                          <span>{toPersianDigits(chequeAlertInfo.pendingReview.length)} چک در انتظار تأیید</span>
-                        )}
-                        {chequeAlertInfo.dueForCollection.length > 0 && (
-                          <span>{toPersianDigits(chequeAlertInfo.dueForCollection.length)} چک سررسید شده منتظر تأیید وصول</span>
-                        )}
-                        {chequeAlertInfo.notOnAccount.length > 0 && (
-                          <span>{toPersianDigits(chequeAlertInfo.notOnAccount.length)} چک هنوز سرحساب نشده</span>
-                        )}
-                      </div>
-                      <div className="pt-1 flex flex-wrap gap-1.5">
-                        {chequeAlertInfo.pendingReview.slice(0, 4).map((c) => (
-                          <button
-                            key={c.id}
-                            type="button"
-                            onClick={() => openAlertCheque(c.id, 'review')}
-                            className="rounded-lg border border-sky-200 bg-sky-50/70 hover:bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-sky-900"
-                          >
-                            {c.student_name} · چک #{toPersianDigits(c.id)} · بررسی
-                          </button>
-                        ))}
-                        {chequeAlertInfo.dueForCollection.slice(0, 4).map((c) => (
-                          <button
-                            key={c.id}
-                            type="button"
-                            onClick={() => openAlertCheque(c.id, 'collect')}
-                            className="rounded-lg border border-sky-200 bg-sky-50/70 hover:bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-sky-900"
-                          >
-                            {c.student_name} · چک #{toPersianDigits(c.id)} · تأیید وصول
-                          </button>
-                        ))}
-                        {chequeAlertInfo.notOnAccount.slice(0, 4).map((c) => (
-                          <button
-                            key={c.id}
-                            type="button"
-                            onClick={() => openAlertCheque(c.id, 'collect')}
-                            className="rounded-lg border border-sky-200 bg-sky-50/70 hover:bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-sky-900"
-                          >
-                            {c.student_name} · چک #{toPersianDigits(c.id)} · سرحساب‌کردن
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (chequeAlertInfo.pendingReview.length > 0) setNavHint('cheques', 'review');
-                        else setNavHint('cheques', 'collect');
-                        setCurrentScreen('cheques');
-                      }}
-                      className="min-h-[40px] px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
-                    >
-                      بررسی چک‌ها ({toPersianDigits(chequeAlertTotal)})
-                    </button>
-                  </div>
-                )}
-
-                {isSenior && pendingFeedbackCount > 0 && (
-                  <div className="p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-xs sm:text-sm font-black text-[#341648]">
-                        {toPersianDigits(pendingFeedbackCount)} پیام و گزارش جدید در صندوق بازخورد مدیران
-                      </div>
-                      <p className="text-[11px] text-gray-500 mt-0.5">
-                        همکاران مراکز پیشنهاد یا گزارش خطا ارسال کرده‌اند.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClickSound();
-                        setCurrentScreen('feedback');
-                      }}
-                      className="min-h-[40px] px-4 py-2 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-                      style={{ backgroundColor: accentColor }}
-                    >
-                      <MessageSquare className="w-4 h-4 shrink-0" />
-                      <span>مشاهده صندوق نظرات</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-
-          {/* Upcoming Staff Birthdays */}
-          {showDashboardBirthdays && (
-            <section className="rounded-2xl bg-white border border-[#e5dde8] overflow-hidden" dir="rtl">
-              <div className="px-4 py-3 border-b border-[#f0eaf3] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200/80 text-amber-700 flex items-center justify-center shrink-0">
-                    <Cake className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="text-xs sm:text-sm font-black text-[#341648] truncate">
-                      یادآوری تولد همکاران · {toPersianDigits(upcomingBirthdays.length)} نفر در ۷ روز آینده
-                    </h3>
-                    <p className="text-[11px] text-gray-500 mt-0.5 truncate">
-                      ارسال پیامک تبریک تولد یا مناسبت‌ها با نام همکار
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-auto">
-                  {upcomingBirthdays.some((b) => b.hasValidPhone) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClickSound();
-                        setStaffSmsModal({
-                          open: true,
-                          templateId: 'birthday_warm',
-                          staffIds: upcomingBirthdays.filter((b) => b.hasValidPhone).map((b) => b.staff.id),
-                          audience: 'birthdays_week',
-                        });
-                      }}
-                      className="min-h-[40px] px-3.5 py-2 rounded-xl text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-opacity hover:opacity-90"
-                      style={{ backgroundColor: accentColor }}
-                    >
-                      <Send className="w-3.5 h-3.5 shrink-0" />
-                      <span>تبریک به همه</span>
-                    </button>
-                  )}
+          {/* 5. Single-Panel Segmented Workspace Dock (Zero Long Scroll) */}
+          <section className="bg-white rounded-3xl border border-[#e5dde8] overflow-hidden" dir="rtl">
+            <div className="p-2 border-b border-[#f0eaf3] bg-[#fcfaff] grid grid-cols-4 gap-1">
+              {hubTabs.map((tab) => {
+                const active = activeHubTab === tab.id;
+                const tabCount = tab.items.reduce((sum, i) => sum + (i.badgeCount || 0), 0);
+                return (
                   <button
+                    key={tab.id}
                     type="button"
                     onClick={() => {
-                      if (currentUser) dismissBirthdayBannerToday(currentUser.id);
-                      setBirthdayDismissTick((n) => n + 1);
+                      playClickSound();
+                      setActiveHubTab(tab.id);
                     }}
-                    className="min-w-[40px] min-h-[40px] rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100 flex items-center justify-center"
-                    title="مخفی کردن تا فردا"
-                    aria-label="بستن یادآوری تولد امروز"
+                    className={`min-h-[40px] px-2 py-2 rounded-xl text-[11px] sm:text-xs font-bold whitespace-nowrap transition-all flex items-center justify-center gap-1 ${
+                      active
+                        ? 'text-white shadow-xs'
+                        : 'text-[#5c436b] hover:bg-white hover:text-[#341648]'
+                    }`}
+                    style={active ? { backgroundColor: accentColor } : undefined}
                   >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="divide-y divide-[#f2ebf4]">
-                {upcomingBirthdays.slice(0, 6).map((item) => {
-                  const greeted = wasStaffGreetedRecently(item.staff, smsLogs, 10);
-                  const schoolNames = getStaffSchoolNames(item.staff, schools).join('، ');
-                  return (
-                    <div
-                      key={item.staff.id}
-                      className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {item.staff.photo_url ? (
-                          <div className="w-9 h-9 rounded-xl overflow-hidden border border-[#e5dde8] bg-white shrink-0">
-                            <AttachmentImg
-                              src={item.staff.photo_url}
-                              alt={item.staff.name}
-                              className="w-full h-full object-cover"
-                            />
-                          </div>
-                        ) : (
-                          <div className="w-9 h-9 rounded-xl bg-[#fcfaff] border border-[#e5dde8] text-[#62205f] flex items-center justify-center shrink-0">
-                            <UserIcon className="w-4 h-4" />
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <div className="font-bold text-[#341648] truncate">{item.staff.name}</div>
-                          <div className="text-[11px] text-gray-500 mt-0.5 truncate">
-                            {formatBirthdayCountdownLabel(item.daysUntil)} · {item.jalaliDateLabel} · {item.staff.role_title} · {schoolNames}
-                            {greeted ? ' · تبریک ارسال شد' : ''}
-                          </div>
-                        </div>
-                      </div>
-
-                      {item.hasValidPhone ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playClickSound();
-                            setStaffSmsModal({
-                              open: true,
-                              templateId: 'birthday_warm',
-                              staffIds: [item.staff.id],
-                              audience: 'birthdays_week',
-                            });
-                          }}
-                          className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#fcfaff] border border-purple-200 hover:bg-purple-50 text-[#62205f] text-xs font-bold shrink-0 whitespace-nowrap"
-                        >
-                          {greeted ? 'ارسال مجدد' : 'ارسال تبریک'}
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-rose-600 font-semibold shrink-0 whitespace-nowrap">
-                          بدون موبایل معتبر
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* 3. Live Operational & Financial Pulse Strip */}
-          <section className="bg-white rounded-2xl border border-[#e5dde8] overflow-hidden" dir="rtl">
-            <div className="px-4 py-2.5 border-b border-[#f0eaf3] flex items-center justify-between gap-2">
-              <div className="text-xs font-black text-[#341648]">
-                نمای لحظه‌ای · {isSenior ? 'کل مجموعه مدارس' : roleTitle}
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  playClickSound();
-                  setCurrentScreen('finance_overview');
-                }}
-                className="text-xs font-bold text-[#62205f] hover:underline flex items-center gap-1 whitespace-nowrap shrink-0"
-                style={{ color: accentColor }}
-              >
-                <span>گزارش تحلیلی و بدهکاران</span>
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-x-reverse divide-[#f0eaf3]">
-              <button
-                type="button"
-                onClick={() => {
-                  playClickSound();
-                  setCurrentScreen('students');
-                }}
-                className="p-3.5 sm:px-4 text-right hover:bg-[#fcfaff] transition-colors"
-              >
-                <div className="text-[11px] text-gray-500 font-medium">دانش‌آموزان در محدوده</div>
-                <div className="text-base sm:text-lg font-black text-[#341648] mt-1 font-mono tabular-nums">
-                  {toPersianDigits(pulseMetrics.studentCount)} نفر
-                </div>
-                <div className="text-[11px] text-rose-700 font-semibold mt-0.5 font-mono tabular-nums">
-                  {toPersianDigits(pulseMetrics.debtorsCount)} دانش‌آموز بدهکار
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  playClickSound();
-                  setCurrentScreen('tuition');
-                }}
-                className="p-3.5 sm:px-4 text-right hover:bg-[#fcfaff] transition-colors"
-              >
-                <div className="text-[11px] text-gray-500 font-medium">وصولی شهریه</div>
-                <div className="text-base sm:text-lg font-black text-emerald-700 mt-1 font-mono tabular-nums">
-                  {formatRial(pulseMetrics.totalCollected)} <span className="text-[11px] font-sans font-normal">ریال</span>
-                </div>
-                <div className="text-[11px] text-emerald-700 font-semibold mt-0.5 font-mono tabular-nums">
-                  {toPersianDigits(pulseMetrics.collectionRate)}٪ از شهریه مصوب
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  playClickSound();
-                  setCurrentScreen('finance_overview');
-                }}
-                className="p-3.5 sm:px-4 text-right hover:bg-[#fcfaff] transition-colors"
-              >
-                <div className="text-[11px] text-gray-500 font-medium">مانده بدهی معوقه</div>
-                <div className="text-base sm:text-lg font-black text-rose-700 mt-1 font-mono tabular-nums">
-                  {formatRial(pulseMetrics.outstandingDebt)} <span className="text-[11px] font-sans font-normal">ریال</span>
-                </div>
-                <div className="text-[11px] text-gray-500 mt-0.5">
-                  مطالبات ثبت‌شده از اولیا
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  playClickSound();
-                  setCurrentScreen('report');
-                }}
-                className="p-3.5 sm:px-4 text-right hover:bg-[#fcfaff] transition-colors"
-              >
-                <div className="text-[11px] text-gray-500 font-medium">هزینه‌ها و کمک به مجموعه</div>
-                <div className="text-base sm:text-lg font-black text-amber-800 mt-1 font-mono tabular-nums">
-                  {formatRial(pulseMetrics.totalExpenses)} <span className="text-[11px] font-sans font-normal">ریال</span>
-                </div>
-                <div className="text-[11px] text-teal-700 font-semibold mt-0.5 font-mono tabular-nums">
-                  کمک‌ها: {formatRial(pulseMetrics.totalContributions)} ریال
-                </div>
-              </button>
-            </div>
-          </section>
-
-          {/* 4. Categorized Command & Workflow Hub */}
-          <section className="space-y-3.5" dir="rtl">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-              {/* Category Filter Bar */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
-                {(
-                  [
-                    { id: 'all', label: 'همه بخش‌ها' },
-                    { id: 'operations', label: 'عملیات روزانه' },
-                    { id: 'ledger', label: 'بانک و دفاتر' },
-                    { id: 'people', label: 'افراد و پیامک' },
-                    { id: 'management', label: 'گزارش و مدیریت' },
-                  ] as const
-                ).map((tab) => {
-                  const active = activeCategory === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => {
-                        playClickSound();
-                        setActiveCategory(tab.id);
-                      }}
-                      className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors border ${
-                        active
-                          ? 'text-white border-transparent'
-                          : 'bg-white text-[#341648] border-[#e5dde8] hover:border-[#cbb6d2]'
-                      }`}
-                      style={active ? { backgroundColor: accentColor } : undefined}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Quick Jump Search */}
-              <div className="relative w-full md:w-64 shrink-0">
-                <Search className="w-4 h-4 text-gray-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={moduleSearchQuery}
-                  onChange={(e) => setModuleSearchQuery(e.target.value)}
-                  placeholder="جستجوی سریع بخش (مثلاً چک، حقوق...)"
-                  className="w-full min-h-[40px] pr-9 pl-8 py-2 rounded-xl bg-white border border-[#e5dde8] text-xs text-[#341648] placeholder:text-gray-400 focus:outline-hidden focus:border-[#62205f]"
-                />
-                {moduleSearchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setModuleSearchQuery('')}
-                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5"
-                    aria-label="پاک کردن جستجو"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {filteredCategories.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-[#e5dde8] p-8 text-center space-y-2">
-                <div className="text-sm font-bold text-[#341648]">بخشی با این عبارت پیدا نشد</div>
-                <p className="text-xs text-gray-500">عبارت دیگری جستجو کنید یا فیلتر دسته‌بندی را روی «همه بخش‌ها» بگذارید.</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setModuleSearchQuery('');
-                    setActiveCategory('all');
-                  }}
-                  className="mt-1 px-4 py-2 rounded-xl text-xs font-bold text-white"
-                  style={{ backgroundColor: accentColor }}
-                >
-                  نمایش همه بخش‌ها
-                </button>
-              </div>
-            ) : (
-              <div
-                className={`grid gap-4 ${
-                  activeCategory === 'all' && !moduleSearchQuery.trim()
-                    ? 'grid-cols-1 lg:grid-cols-2'
-                    : 'grid-cols-1'
-                }`}
-              >
-                {filteredCategories.map((category) => (
-                  <div
-                    key={category.id}
-                    className="bg-white rounded-2xl border border-[#e5dde8] overflow-hidden flex flex-col"
-                  >
-                    <div className="px-4 py-3 border-b border-[#f0eaf3] flex items-center justify-between gap-2 bg-[#fcfaff]">
-                      <div>
-                        <h2 className="text-sm font-black text-[#341648]">{category.title}</h2>
-                        <p className="text-[11px] text-gray-500 mt-0.5">{category.subtitle}</p>
-                      </div>
-                      <span className="text-[11px] text-gray-400 font-mono tabular-nums shrink-0">
-                        {toPersianDigits(category.items.length)} بخش
+                    <span className="truncate">{tab.label}</span>
+                    {tabCount > 0 && (
+                      <span
+                        className={`text-[10px] font-mono tabular-nums ${
+                          active ? 'text-amber-200' : 'text-amber-700'
+                        }`}
+                      >
+                        ({toPersianDigits(tabCount)})
                       </span>
-                    </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
 
-                    <div
-                      className={`p-2.5 grid gap-1.5 ${
-                        activeCategory !== 'all' || moduleSearchQuery.trim()
-                          ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-                          : 'grid-cols-1 sm:grid-cols-2'
-                      }`}
-                    >
-                      {category.items.map((item) => {
-                        const Icon = item.icon;
-                        const countTone =
-                          item.badgeTone === 'rose'
-                            ? 'text-rose-700'
-                            : item.badgeTone === 'purple'
-                            ? 'text-[#62205f]'
-                            : 'text-amber-700';
+            <div className="p-3 grid grid-cols-3 sm:grid-cols-4 gap-2">
+              {activeTabObj.items.map((item) => {
+                const Icon = item.icon;
+                const toneColor =
+                  item.badgeTone === 'rose'
+                    ? 'text-rose-700'
+                    : item.badgeTone === 'purple'
+                    ? 'text-[#62205f]'
+                    : 'text-amber-700';
 
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => handleWorkflowItemClick(item.id)}
-                            className="min-h-[56px] px-3 py-2.5 rounded-xl bg-[#fcfaff] hover:bg-[#f4ebf7] border border-transparent hover:border-[#dccae2] flex items-center gap-3 text-right transition-colors group"
-                          >
-                            <div className="w-9 h-9 rounded-xl bg-white border border-[#eadfed] flex items-center justify-center shrink-0">
-                              <Icon className={`w-4 h-4 ${item.iconColor}`} />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-[#341648] truncate">
-                                  {item.label}
-                                </span>
-                                {item.badgeCount !== undefined && item.badgeCount > 0 && (
-                                  <span className={`text-[11px] font-black font-mono tabular-nums shrink-0 ${countTone}`}>
-                                    {toPersianDigits(item.badgeCount)} مورد
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[11px] text-gray-500 truncate mt-0.5">
-                                {item.description}
-                              </div>
-                            </div>
-                          </button>
-                        );
-                      })}
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleDockItemClick(item.id)}
+                    className="relative flex flex-col items-center justify-center p-2.5 rounded-2xl bg-[#fcfaff] hover:bg-[#f4ecf7] border border-[#efe7f1] hover:border-[#cbb6d2] active:scale-[0.98] transition-all text-center min-h-[82px]"
+                  >
+                    {item.badgeCount !== undefined && item.badgeCount > 0 && (
+                      <span className={`absolute top-1.5 left-2 text-[10px] font-black font-mono tabular-nums ${toneColor}`}>
+                        {toPersianDigits(item.badgeCount)}
+                      </span>
+                    )}
+                    <div className={`w-9 h-9 rounded-xl ${item.tileBgClass} flex items-center justify-center mb-1.5`}>
+                      <Icon className={`w-4 h-4 ${item.iconClass}`} />
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
+                    <span className="text-[11px] font-bold text-[#341648] leading-tight line-clamp-1">
+                      {item.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </section>
         </>
       )}
 
-      {/* 5. Financial Overview & Debtors (overviewOnly mode) */}
+      {/* Financial Overview & Debtors (overviewOnly mode) */}
       {overviewOnly && (
         <>
           <div className="bg-white rounded-2xl p-4 sm:p-5 border border-[#e5dde8] space-y-5" dir="rtl">
@@ -1726,7 +1429,6 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
               )}
             </div>
 
-            {/* Clean Hairline KPI Strip */}
             <div className="rounded-2xl border border-[#e5dde8] bg-[#fcfaff] overflow-hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 divide-x divide-x-reverse divide-[#eae0ed]">
               <div className="p-3.5">
                 <div className="text-[11px] text-gray-500 font-medium">شهریه مصوب</div>
@@ -1771,7 +1473,6 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
               </div>
             </div>
 
-            {/* Collection Rate Progress */}
             <div className="space-y-1.5">
               <div className="flex justify-between text-xs text-gray-600 font-medium">
                 <span>درصد وصول شهریه‌های مصوب</span>
@@ -1787,7 +1488,6 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
               </div>
             </div>
 
-            {/* Chart & Expense Breakdown */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
               <div className="border border-[#ede5ef] rounded-2xl p-3.5 space-y-2">
                 <div className="text-xs font-bold text-[#341648]">
@@ -1929,7 +1629,6 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
 
           <TuitionMonthlyChart transactions={financialTxs} accentColor={accentColor} />
 
-          {/* Sortable Full Debtors List */}
           <div className="bg-white rounded-2xl p-4 sm:p-5 border border-[#e5dde8] space-y-4" dir="rtl">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-[#f0eaf3] gap-2">
               <div className="flex items-center gap-2.5">
