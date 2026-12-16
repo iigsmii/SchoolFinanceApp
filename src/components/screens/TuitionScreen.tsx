@@ -135,7 +135,7 @@ export const TuitionScreen: React.FC = () => {
   const [installmentCount, setInstallmentCount] = useState<number>(3);
 
   // Discount state
-  const [discountReason, setDiscountReason] = useState('فرزند فرهنگی و همکار');
+  const [discountReason, setDiscountReason] = useState('نامه از آقای گلزاری');
 
   // Single Debt / Payment Form state
   const [formAmount, setFormAmount] = useState('');
@@ -277,8 +277,9 @@ export const TuitionScreen: React.FC = () => {
     }
     setFormAmount('');
     setFormJalaliDate(todayJalali());
-    setDiscountReason('فرزند فرهنگی و همکار');
-    setFormDesc('تخفیف مصوب فرزند همکار');
+    setDiscountReason('نامه از آقای گلزاری');
+    setFormDesc('تخفیف طبق نامه از آقای گلزاری');
+    setFormAttachment('');
     setFormError('');
     setModalType('discount');
   };
@@ -386,6 +387,10 @@ export const TuitionScreen: React.FC = () => {
       setFormError('مبلغ تخفیف را به ریال وارد کنید.');
       return;
     }
+    if (!formAttachment || !formAttachment.trim()) {
+      setFormError('بارگذاری تصویر نامه یا مستند تخفیف الزامی است.');
+      return;
+    }
     try {
       const isoDate = jalaliToIso(formJalaliDate);
       addTuitionDiscount({
@@ -395,6 +400,7 @@ export const TuitionScreen: React.FC = () => {
         description: formDesc.trim() || `تخفیف شهریه (${discountReason})`,
         discount_reason: discountReason,
         school_id: selectedStudent!.school_id,
+        attachment_url: formAttachment,
       });
       setModalType(null);
     } catch (err) {
@@ -723,7 +729,7 @@ export const TuitionScreen: React.FC = () => {
                 className="py-3 px-3 rounded-xl text-[#341648] bg-amber-100 hover:bg-amber-200 border border-amber-300 font-bold text-xs sm:text-sm shadow-xs active:scale-95 transition-all flex items-center justify-center gap-1.5"
               >
                 <Sparkles className="w-4 h-4 text-amber-700 shrink-0" />
-                <span>ثبت تخفیف و بورسیه</span>
+                <span>ثبت تخفیف</span>
               </button>
             </div>
           </div>
@@ -791,7 +797,7 @@ export const TuitionScreen: React.FC = () => {
                                 : 'bg-emerald-100 text-emerald-800'
                             }`}
                           >
-                            {isDebt ? 'بدهی ثبت‌شده' : isDiscount ? 'تخفیف و بورسیه' : 'پرداخت شهریه'}
+                            {isDebt ? 'بدهی ثبت‌شده' : isDiscount ? 'تخفیف' : 'پرداخت شهریه'}
                           </span>
                           <span className="font-bold text-sm font-mono text-[#341648]">
                             {formatRial(tx.amount)} ریال
@@ -1416,6 +1422,7 @@ export const TuitionScreen: React.FC = () => {
                 </label>
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   {[
+                    'نامه از آقای گلزاری',
                     'فرزند فرهنگی و همکار',
                     'چندفرزندی (فرزند دوم یا سوم)',
                     'حافظ یا قاری قرآن',
@@ -1474,6 +1481,14 @@ export const TuitionScreen: React.FC = () => {
                 value={formJalaliDate}
                 onChange={setFormJalaliDate}
                 required
+              />
+
+              <ReceiptImageUploader
+                value={formAttachment}
+                onChange={setFormAttachment}
+                required={true}
+                label="تصویر نامه یا مستند تخفیف"
+                helperText="تصویر نامه یا مدرک تأیید تخفیف الزامی است و به پرونده مالی مدرسه پیوست می‌شود."
               />
 
               <div>
