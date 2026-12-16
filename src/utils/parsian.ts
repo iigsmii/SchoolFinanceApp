@@ -418,7 +418,12 @@ export function generateParsianJournalEntries(
       const amount = t.debit || t.amount || 0;
       if (amount <= 0) continue;
 
-      const catName = t.expense_category_name || (t.expense_category_id ? categoryMap.get(String(t.expense_category_id))?.name : undefined) || 'هزینه‌های جاری و عمومی';
+      const expenseText = `${t.comment || ''} ${t.description || ''}`;
+      const catName = expenseText.includes('پرداخت حق بیمه')
+        ? 'بیمه کارکنان'
+        : expenseText.includes('پرداخت حقوق')
+        ? 'حقوق کارکنان'
+        : t.expense_category_name || (t.expense_category_id ? categoryMap.get(String(t.expense_category_id))?.name : undefined) || 'هزینه‌های جاری و عمومی';
       const catMoeenCode = String(t.expense_category_id || '2'); // ۲ = متفرقه در کدینگ پارسیان مدارس
       const isPettyCash = t.payment_source === 'petty_cash';
       // هزینه‌ای که مدیر از جیب خودش داده، بدهی مدرسه به مدیر است (نه خروج از بانک)
