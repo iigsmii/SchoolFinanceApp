@@ -55,6 +55,7 @@ import {
   WIDE_CODE_MATCH_DAYS,
   type AutoMatch,
 } from '../utils/bankReconcile';
+import { canDeleteTransaction } from '../utils/transactionPermissions';
 import { jalaliFromGregorian, todayGregorian, todayJalali, latinDigits } from '../utils/jalali';
 import {
   computeStaffPayroll,
@@ -2306,6 +2307,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const tx = transactions.find((t) => t.id === id);
     if (!tx) return;
     const isSeniorUser = currentUser?.role === 'senior' || currentUser?.role === 'admin';
+    if (!canDeleteTransaction(isSeniorUser, tx.registered_by, currentUser?.id)) return;
     if ((tx.review_status || 'approved') === 'approved' && !isSeniorUser) {
       setTransactions((prev) => prev.map((t) => t.id === id ? { ...t, review_status: 'delete_pending' } : t));
       logActivity('درخواست حذف تراکنش', `درخواست حذف تراکنش تأییدشده شناسه ${id} برای بررسی مدیر ارشد`, 'transaction', id);

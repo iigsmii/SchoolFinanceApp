@@ -60,6 +60,7 @@ import { ScreenType } from '../../types';
 import { formatRial, toPersianDigits } from '../../utils/jalali';
 import { playClickSound } from '../../utils/soundEffects';
 import { chequeAlerts, markRejectedSeen, myRejectedTransactions, seenRejectedIds, setNavHint } from '../../utils/alerts';
+import { isManagerReviewQueueItem } from '../../utils/reviewStatus';
 import { getStaffSchoolNames } from '../../utils/staffHelpers';
 import {
   dismissBirthdayBannerToday,
@@ -166,7 +167,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
 
   // Pending items for Senior Manager review
   const pendingReviewCount = useMemo(() => {
-    return transactions.filter((t) => (t.review_status === 'pending' || t.review_status === 'delete_pending') && t.kind !== 'شهریه_بدهی').length;
+    return transactions.filter((t) => isManagerReviewQueueItem(t.review_status, t.kind)).length;
   }, [transactions]);
 
   // مدیر: تراکنش‌های ردشده‌ای که هنوز ندیده است؛ مدیر ارشد: چک‌های نیازمند تأیید
@@ -704,16 +705,16 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
             </div>
             <div>
               <div className="text-xs sm:text-sm font-black flex items-center gap-1.5 text-amber-950">
-                <span>{pendingReviewCount.toLocaleString('fa-IR')} تراکنش و هزینه جدید در انتظار تأیید شماست</span>
+                <span>{pendingReviewCount.toLocaleString('fa-IR')} تراکنش یا درخواست حذف نیازمند اقدام شماست</span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-600 text-white animate-pulse">
                   نیاز به اقدام
                 </span>
               </div>
               <p className="text-[11px] text-amber-800 mt-0.5">
-                توسط مدیران مدارس ثبت شده و برای اعمال قطعی و نمایش با رنگ سبز نیاز به تأیید مدیریت ارشد دارد.
+                دربارهٔ تأیید تراکنش‌های جدید یا درخواست‌های حذف تصمیم بگیرید.
               </p>
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {transactions.filter((t) => (t.review_status === 'pending' || t.review_status === 'delete_pending') && t.kind !== 'شهریه_بدهی').slice(0, 8).map((t) => (
+                {transactions.filter((t) => isManagerReviewQueueItem(t.review_status, t.kind)).slice(0, 8).map((t) => (
                   <button key={t.id} type="button" onClick={() => openAlertTransaction(t.id)} className="rounded-lg border border-amber-300 bg-white/80 px-2 py-1 text-[10px] font-bold text-amber-900 hover:bg-amber-100">
                     {t.review_status === 'delete_pending' ? 'درخواست حذف · ' : ''}سند #{t.id} · {t.student_name || t.expense_category_name || t.description || 'تراکنش'} · {formatRial(t.amount || t.debit || t.credit || 0)} ریال
                     <span className="mr-1 underline">مشاهده ←</span>
@@ -724,7 +725,10 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
             </div>
           </div>
           <button
-            onClick={() => setCurrentScreen('transactions')}
+            onClick={() => {
+              setNavHint('transactions', 'needs_action');
+              setCurrentScreen('transactions');
+            }}
             className="w-full sm:w-auto px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black shadow-sm active:scale-95 transition-all flex items-center justify-center gap-1.5 shrink-0"
           >
             <CheckCircle2 className="w-4 h-4" />

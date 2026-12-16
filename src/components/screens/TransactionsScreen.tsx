@@ -31,6 +31,10 @@ import {
 } from 'lucide-react';
 import { Transaction, BankTransaction } from '../../types';
 import { isBankEligibleTransaction } from '../../utils/bankReconcile';
+import { canDeleteTransaction } from '../../utils/transactionPermissions';
+import { initialTransactionStatusFilter, matchesTransactionStatus, safeTransactionPage } from '../../utils/transactionsScreen';
+import type { TransactionStatusFilter } from '../../utils/transactionsScreen';
+import { isManagerReviewQueueItem } from '../../utils/reviewStatus';
 import { AttachmentImg } from '../AttachmentImg';
 import { AttachmentViewer } from '../AttachmentViewer';
 import { VoiceTransactionModal } from '../VoiceTransactionModal';
@@ -74,7 +78,7 @@ export const TransactionsScreen: React.FC = () => {
   const [focusTransactionId] = useState<number | null>(initialTransactionId && Number.isFinite(initialTransactionId) ? initialTransactionId : null);
 
   const [filterKind, setFilterKind] = useState<'all' | 'debt' | 'payment' | 'expense' | 'contribution'>('all');
-  const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'delete_pending' | 'bank_reconciled' | 'bank_pending'>(() => (initialTransactionHint === 'rejected' ? 'rejected' : 'all'));
+  const [filterStatus, setFilterStatus] = useState<TransactionStatusFilter>(() => initialTransactionStatusFilter(initialTransactionHint));
   const [searchQuery, setSearchQuery] = useState('');
   const deferredQuery = useDeferredValue(searchQuery);
   const [filterAccount, setFilterAccount] = useState('all');
@@ -100,6 +104,7 @@ export const TransactionsScreen: React.FC = () => {
   const [rejectionReasonInput, setRejectionReasonInput] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const rejectModalIsDeleteRequest = rejectModalTx?.review_status === 'delete_pending';
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [isContributionModalOpen, setIsContributionModalOpen] = useState(false);
 
@@ -157,6 +162,7 @@ export const TransactionsScreen: React.FC = () => {
 
   const counts = useMemo(() => {
     let pending = 0;
+    let pendingManagerActions = 0;
     let approved = 0;
     let rejected = 0;
     let deletePending = 0;
@@ -164,16 +170,21 @@ export const TransactionsScreen: React.FC = () => {
     let bankPending = 0;
     scopedTxs.forEach((t) => {
       const st = t.review_status || 'approved';
-      if (st === 'pending') pending++;
+      if (isManagerReviewQueueItem(st, t.kind)) pendingManagerActions++;
+      if (st === 'pending') {
+        pending++;
+      }
       else if (st === 'approved') approved++;
       else if (st === 'rejected') rejected++;
-      else if (st === 'delete_pending') deletePending++;
+      else if (st === 'delete_pending') {
+        deletePending++;
+      }
       if (isBankEligibleTransaction(t, cheques)) {
         if (isEffectivelyReconciled(t)) bankReconciled++;
         else bankPending++;
       }
     });
-    return { pending, approved, rejected, deletePending, bankReconciled, bankPending, total: scopedTxs.length };
+    return { pending, pendingManagerActions, approved, rejected, deletePending, bankReconciled, bankPending, total: scopedTxs.length };
   }, [scopedTxs, cheques, bankById, reconciledBankByTxId]);
 
   const linkedAccounts = useMemo(() => {
@@ -184,7 +195,6 @@ export const TransactionsScreen: React.FC = () => {
 
   const filtered = useMemo(() => {
     return scopedTxs.filter((t) => {
-      if (focusTransactionId && Number(t.id) === Number(focusTransactionId)) return true;
       if (filterAccount !== 'all' && t.linked_account_name !== filterAccount) return false;
       if (filterKind === 'debt' && t.kind !== 'شهریه_بدهی') return false;
       if (filterKind === 'payment' && t.kind !== 'شهریه') return false;
@@ -193,11 +203,12 @@ export const TransactionsScreen: React.FC = () => {
 
       const st = t.review_status || 'approved';
       const effectiveRec = isEffectivelyReconciled(t);
+      if (filterStatus === 'needs_action' && !isManagerReviewQueueItem(st, t.kind)) return false;
       if (filterStatus === 'bank_reconciled') {
         if (!(isBankEligibleTx(t) && effectiveRec)) return false;
       } else if (filterStatus === 'bank_pending') {
         if (!(isBankEligibleTx(t) && !effectiveRec)) return false;
-      } else if (filterStatus !== 'all' && st !== filterStatus) {
+      } else if (!matchesTransactionStatus(st, filterStatus)) {
         return false;
       }
 
@@ -227,6 +238,10 @@ export const TransactionsScreen: React.FC = () => {
       return byDate !== 0 ? byDate : Number(b.id) - Number(a.id);
     });
   }, [scopedTxs, filterAccount, filterKind, filterStatus, deferredQuery, focusTransactionId, bankById, reconciledBankByTxId]);
+
+  useEffect(() => {
+    setTransactionPage((page) => safeTransactionPage(page, filtered.length, TRANSACTION_PAGE_SIZE));
+  }, [filtered.length]);
 
   useEffect(() => {
     if (!focusTransactionId) return;
@@ -349,9 +364,10 @@ export const TransactionsScreen: React.FC = () => {
   };
 
   const transactionPageCount = Math.max(1, Math.ceil(filtered.length / TRANSACTION_PAGE_SIZE));
+  const effectiveTransactionPage = safeTransactionPage(transactionPage, filtered.length, TRANSACTION_PAGE_SIZE);
   const visibleTransactions = filtered.slice(
-    transactionPage * TRANSACTION_PAGE_SIZE,
-    (transactionPage + 1) * TRANSACTION_PAGE_SIZE
+    effectiveTransactionPage * TRANSACTION_PAGE_SIZE,
+    (effectiveTransactionPage + 1) * TRANSACTION_PAGE_SIZE
   );
 
   const handleApprove = async (txId: number) => {
@@ -454,9 +470,9 @@ export const TransactionsScreen: React.FC = () => {
               وضعیت تراکنش و تطبیق با بانک:
             </span>
             <div className="flex items-center gap-2">
-              {isSenior && counts.pending + counts.deletePending > 0 && (
+              {isSenior && counts.pendingManagerActions > 0 && (
                 <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 animate-pulse">
-                  {counts.pending + counts.deletePending} مورد در انتظار بررسی شما
+                  {counts.pendingManagerActions} مورد در انتظار بررسی شما
                 </span>
               )}
               <button
@@ -481,6 +497,7 @@ export const TransactionsScreen: React.FC = () => {
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             {[
               { id: 'all', label: 'همه تراکنش‌ها', count: counts.total, color: 'gray' },
+              ...(isSenior ? [{ id: 'needs_action', label: 'نیازمند اقدام', count: counts.pendingManagerActions, color: 'amber' }] : []),
               { id: 'pending', label: 'در انتظار تأیید', count: counts.pending, color: 'amber' },
               { id: 'approved', label: 'تأیید شده (سبز)', count: counts.approved, color: 'emerald' },
               { id: 'rejected', label: 'رد شده (قرمز)', count: counts.rejected, color: 'rose' },
@@ -500,7 +517,7 @@ export const TransactionsScreen: React.FC = () => {
                         ? 'bg-emerald-600 text-white shadow-xs'
                         : st.id === 'rejected'
                         ? 'bg-rose-600 text-white shadow-xs'
-                        : st.id === 'pending'
+                        : (st.id === 'pending' || st.id === 'needs_action')
                         ? 'bg-amber-500 text-white shadow-xs'
                         : st.id === 'bank_reconciled'
                         ? 'bg-teal-600 text-white shadow-xs'
@@ -661,7 +678,7 @@ export const TransactionsScreen: React.FC = () => {
         {/* Transactions List */}
         <div className="space-y-3">
           <div className="text-xs text-gray-500 font-semibold flex items-center justify-between">
-            <span>نمایش {filtered.length === 0 ? 0 : transactionPage * TRANSACTION_PAGE_SIZE + 1} تا {Math.min((transactionPage + 1) * TRANSACTION_PAGE_SIZE, filtered.length)} از {filtered.length.toLocaleString('fa-IR')} تراکنش</span>
+            <span>نمایش {filtered.length === 0 ? 0 : effectiveTransactionPage * TRANSACTION_PAGE_SIZE + 1} تا {Math.min((effectiveTransactionPage + 1) * TRANSACTION_PAGE_SIZE, filtered.length)} از {filtered.length.toLocaleString('fa-IR')} تراکنش</span>
           </div>
 
           {filtered.length === 0 ? (
@@ -688,6 +705,8 @@ export const TransactionsScreen: React.FC = () => {
                 ? 'border-emerald-300 bg-emerald-50/15'
                 : isRejected
                 ? 'border-rose-300 bg-rose-50/25'
+                : status === 'delete_pending'
+                ? 'border-orange-300 bg-orange-50/20'
                 : 'border-amber-300 bg-amber-50/20';
 
               return (
@@ -951,7 +970,7 @@ export const TransactionsScreen: React.FC = () => {
                         }
                         return null;
                       })()}
-                      {status !== 'delete_pending' && (() => {
+                      {status !== 'delete_pending' && canDeleteTransaction(isSenior, t.registered_by, currentUser?.id) && (() => {
                         const matchedBank = resolveLinkedReconciledBank(t);
                         const effectivelyRec = Boolean(t.reconciled || matchedBank);
                         const linkedBankId = Number(
@@ -1010,9 +1029,9 @@ export const TransactionsScreen: React.FC = () => {
           )}
           {filtered.length > TRANSACTION_PAGE_SIZE && (
             <div className="flex items-center justify-center gap-3 rounded-2xl border border-[#e5dde8] bg-white p-3">
-              <button type="button" onClick={() => setTransactionPage((page) => Math.max(0, page - 1))} disabled={transactionPage === 0} className="rounded-xl border border-[#e5dde8] px-4 py-2 text-xs font-bold text-[#341648] disabled:cursor-not-allowed disabled:opacity-40">صفحه قبل</button>
-              <span className="text-xs font-semibold text-gray-600">صفحه { (transactionPage + 1).toLocaleString('fa-IR') } از {transactionPageCount.toLocaleString('fa-IR')}</span>
-              <button type="button" onClick={() => setTransactionPage((page) => Math.min(transactionPageCount - 1, page + 1))} disabled={transactionPage >= transactionPageCount - 1} className="rounded-xl border border-[#e5dde8] px-4 py-2 text-xs font-bold text-[#341648] disabled:cursor-not-allowed disabled:opacity-40">صفحه بعد</button>
+              <button type="button" onClick={() => setTransactionPage((page) => Math.max(0, page - 1))} disabled={effectiveTransactionPage === 0} className="rounded-xl border border-[#e5dde8] px-4 py-2 text-xs font-bold text-[#341648] disabled:cursor-not-allowed disabled:opacity-40">صفحه قبل</button>
+              <span className="text-xs font-semibold text-gray-600">صفحه { (effectiveTransactionPage + 1).toLocaleString('fa-IR') } از {transactionPageCount.toLocaleString('fa-IR')}</span>
+              <button type="button" onClick={() => setTransactionPage((page) => Math.min(transactionPageCount - 1, page + 1))} disabled={effectiveTransactionPage >= transactionPageCount - 1} className="rounded-xl border border-[#e5dde8] px-4 py-2 text-xs font-bold text-[#341648] disabled:cursor-not-allowed disabled:opacity-40">صفحه بعد</button>
             </div>
           )}
         </div>
@@ -1097,7 +1116,7 @@ export const TransactionsScreen: React.FC = () => {
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div className="flex items-center gap-2 text-rose-700 font-bold text-sm">
                 <XCircle className="w-5 h-5 text-rose-600" />
-                <span>رد تراکنش شناسه {rejectModalTx.id}</span>
+                <span>{rejectModalIsDeleteRequest ? 'رد درخواست حذف سند' : 'رد تراکنش'} شناسه {rejectModalTx.id}</span>
               </div>
               <button
                 type="button"
@@ -1109,13 +1128,15 @@ export const TransactionsScreen: React.FC = () => {
             </div>
 
             <p className="text-xs text-gray-600 leading-relaxed">
-              لطفاً علت رد این تراکنش را ثبت فرمایید تا در سامانه و برای مدیر شعبه نمایش داده شود:
+              {rejectModalIsDeleteRequest
+                ? 'با رد درخواست حذف، سند فعال می‌ماند. علت رد را برای ثبت سوابق وارد کنید:'
+                : 'لطفاً علت رد این تراکنش را ثبت فرمایید تا در سامانه و برای مدیر شعبه نمایش داده شود:'}
             </p>
 
             <textarea
               value={rejectionReasonInput}
               onChange={(e) => setRejectionReasonInput(e.target.value)}
-              placeholder="مثال: شماره پیگیری با گردش حساب همخوانی ندارد، عکس رسید ناخواناست و..."
+              placeholder={rejectModalIsDeleteRequest ? 'مثال: این سند باید به‌عنوان سابقه باقی بماند...' : 'مثال: شماره پیگیری با گردش حساب همخوانی ندارد، عکس رسید ناخواناست و...'}
               rows={3}
               className="w-full p-3 text-xs bg-[#fdfcfd] rounded-2xl border border-gray-300 focus:outline-hidden focus:border-rose-500"
             />
@@ -1127,7 +1148,7 @@ export const TransactionsScreen: React.FC = () => {
                 disabled={isSubmittingReview}
                 className="flex-1 py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-md active:scale-95 transition-all"
               >
-                تأیید رد تراکنش (قرمز)
+                {rejectModalIsDeleteRequest ? 'رد درخواست حذف' : 'تأیید رد تراکنش (قرمز)'}
               </button>
               <button
                 type="button"

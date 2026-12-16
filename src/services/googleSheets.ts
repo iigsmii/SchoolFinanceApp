@@ -17,6 +17,7 @@ import {
 } from '../types';
 import { buildParsianCode } from '../utils/parsian';
 import { isBankFeeText } from '../utils/bankReconcile';
+import { resolveReviewStatus } from '../utils/reviewStatus';
 import { jalaliFromGregorian, todayGregorian } from '../utils/jalali';
 import { parseSchoolIdList } from '../utils/staffHelpers';
 import { parseTuitionAmount } from '../utils/debt';
@@ -1245,15 +1246,6 @@ export const loadDataFromAppsScript = async (
       ledgerToAppId.set(String(l.id), group === 'e' ? 100000 + Number(l.source_id) : Number(l.source_id));
     }
   });
-  const reviewOf = (row: any, forceApproved: boolean): 'approved' | 'rejected' | 'pending' | 'delete_pending' => {
-    if (forceApproved) return 'approved';
-    const rs = String(row.review_status || row.status || '').toLowerCase();
-    if (rs === 'delete_pending') return 'delete_pending';
-    if (rs === 'rejected') return 'rejected';
-    if (rs === 'approved' || truthy(row.approved)) return 'approved';
-    return 'pending';
-  };
-
   rawTuition.forEach((t: any, idx: number) => {
     const isDebt = t.type === 'debt' || String(t.type || '').includes('بدهی');
     const isDiscount = !isDebt && (String(t.kind || '') === 'تخفیف_شهریه' || String(t.payment_source || '') === 'تخفیف / بورسیه');
@@ -1262,7 +1254,7 @@ export const loadDataFromAppsScript = async (
     const stId = Number(t.student_id);
     const stObj = students.find((s) => s.id === stId);
     const scId = Number(t.school_id) || stObj?.school_id || 1;
-    const reviewStatus = reviewOf(t, isDebt || isDiscount);
+    const reviewStatus = resolveReviewStatus(t, isDebt || isDiscount);
     const imgUrl = t.image_url || t.attachment_url || t.attachment || '';
     const tid = Number(t.id) || 200 + idx;
     const explicitBankId = Number(t.bank_transaction_id || ledgerBankId.get(`t:${t.id}`) || 0) || undefined;
@@ -1307,7 +1299,7 @@ export const loadDataFromAppsScript = async (
       String(e.category_id || '') === '10' ||
       String(e.category || '').includes('کارمزد') ||
       isBankFeeText(desc);
-    const reviewStatus = reviewOf(e, isFee);
+    const reviewStatus = resolveReviewStatus(e, isFee);
     const imgUrl = e.image_url || e.attachment_url || e.attachment || '';
 
     transactions.push({
@@ -1371,7 +1363,7 @@ export const loadDataFromAppsScript = async (
       bank_transaction_id: l.bank_transaction_id !== '' && l.bank_transaction_id !== undefined ? Number(l.bank_transaction_id) : undefined,
       registered_by: l.created_by,
       reconciled: truthy(l.reconciled),
-      review_status: isClaimSettlement ? 'approved' : reviewOf(l, false),
+      review_status: isClaimSettlement ? 'approved' : resolveReviewStatus(l),
       rejection_reason: l.rejection_reason || undefined,
       attachment_url: imgUrl,
     });
