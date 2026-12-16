@@ -102,7 +102,12 @@ export const ReportScreen: React.FC = () => {
       } else if (t.kind === 'هزینه') {
         const amt = toTuitionAmount(t.debit ?? t.amount);
         totalExpenses += amt;
-        const key = t.expense_category_name || 'سایر هزینه‌ها';
+        const expenseText = `${t.comment || ''} ${t.description || ''}`;
+        const key = expenseText.includes('پرداخت حق بیمه')
+          ? 'بیمه کارکنان'
+          : expenseText.includes('پرداخت حقوق')
+          ? 'حقوق کارکنان'
+          : t.expense_category_name || 'سایر هزینه‌ها';
         costsByCategory[key] = (costsByCategory[key] || 0) + amt;
       }
     });
