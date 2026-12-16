@@ -353,7 +353,7 @@ async function startServer() {
     const categories = sanitizeContextList<CategoryContextItem>(body.categories, 80, {
       id: { type: 'string', max: 32 }, name: { type: 'string', max: 120 },
     });
-    const students = sanitizeContextList<StudentContextItem>(body.students, 250, {
+    const students = sanitizeContextList<StudentContextItem>(body.students, 1000, {
       id: { type: 'number' }, name: { type: 'string', max: 120 }, grade: { type: 'string', max: 32 },
       school_id: { type: 'number' },
     });
@@ -368,10 +368,10 @@ async function startServer() {
       '   - If speaker explicitly says "تومان" or "تومن", set currency_spoken="toman" and multiply by 10 for amount_rial.',
       '   - If speaker omits the currency unit (e.g. "دویست هزار بابت خرید ماژیک" or "سه میلیون و پانصد شهریه علی"), assume colloquial Toman: set currency_spoken="assumed_toman" and multiply by 10 for amount_rial.',
       '   - Handle Persian colloquial numbers: "تومن/تومان", "میلیون", "هزار", "پانصد تومن", "یک و نیم میلیون" (= 1,500,000 Toman = 15,000,000 Rial).',
-      `3. DATE RESOLUTION: Today in Jalali is ${todayJalali}. Resolve "امروز", "دیروز" (-1 day), "پریروز" (-2 days), "سه روز پیش", or named Jalali month+day (like "۱۵ آذر" using current Jalali year) to YYYY/MM/DD with ASCII digits and set date_explicit=true. CRITICAL: If NO date is spoken in the input, set jalali_date="" (empty string) and date_explicit=false — do NOT invent today's date!`,
+      `3. DATE RESOLUTION: Today in Jalali is ${todayJalali}. Resolve "امروز", "دیروز"/"دیشب" (-1 day), "پریروز" (-2 days), "سه روز پیش", or Jalali month+day whether numeric or spoken Persian ordinal/cardinal (e.g. "۱۵ آذر", "پانزدهم آذر", "بیست و پنجم دی ماه", "اول بهمن", "1405 09 25", "25/9") using the current Jalali year when omitted, formatted strictly as YYYY/MM/DD ASCII digits, and set date_explicit=true. CRITICAL: If NO date is spoken in the input, set jalali_date="" and date_explicit=false — do NOT invent today's date!`,
       '4. SCHOOL MATCHING: Pick the best matching school_id from the provided schools JSON list, or defaultSchoolId if not mentioned.',
       '5. EXPENSE MATCHING: When kind="expense", choose the best category_id & category_name from the categories list, and payment_source from "petty_cash" (کارت تن‌خواه / تنخواه / پیش‌فرض هزینه‌های روزمره), "own" (از جیب خودم / شخصی / حساب خودم), or "bank" (حساب مدرسه / کارت مدرسه / واریز بانکی / کارمزد).',
-      '6. TUITION MATCHING: When kind="tuition", match student_id and student_name from the students list if present (ignore honorifics like دانش‌آموز، آقا، خانم، پسر، دختر), and payment_method from "کارت خوان" (پوز/دستگاه کارتخوان), "کارت به کارت" (انتقال/واریز/شبا/کارت), "پول نقد" (نقد/نقدی), or "چک". Default tuition payment_method is "کارت خوان" if unspecified.',
+      '6. TUITION MATCHING (CRITICAL): When kind="tuition", match student_id and student_name ONLY when the full name (both first name and surname, ignoring honorifics like دانش‌آموز، آقا، خانم، پسر، دختر and ignoring month names like دی/آذر/مهر) accurately matches an entry in the provided students array. Never substitute a different student ID who only shares a surname or partial syllable; if uncertain, set student_id to null and put the spoken name in student_name. Choose payment_method from "کارت خوان", "کارت به کارت", "پول نقد", or "چک" (default "کارت خوان").',
       '7. TRACKING CODE (CRITICAL): If a tracking/reference number (کد پیگیری / شماره پیگیری / ارجاع / مرجع / فیش / رسید) is spoken—even long 10 to 24 digit numbers, spaced groups like "1234 5678 9012", or Persian digit/number words spoken one-by-one—concatenate ALL digits in order verbatim using ASCII digits (0-9) without truncating or rounding! Otherwise empty string.',
       '8. DESCRIPTION: Write a clean, concise Persian accounting description excluding filler words ("ثبت کن"، "بزن"، "لطفا"، تاریخ و عدد تکراری).',
     ].join('\n');

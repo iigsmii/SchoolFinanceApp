@@ -328,6 +328,83 @@ const WEEKDAY_MAP: Record<string, number> = {
   شنبه: 6,
 };
 
+const DAY_ORDINAL_WORDS: Record<string, number> = {
+  ...SINGLE_WORDS,
+  اول: 1,
+  یکم: 1,
+  نخست: 1,
+  دوم: 2,
+  دویم: 2,
+  سوم: 3,
+  چهارم: 4,
+  پنجم: 5,
+  ششم: 6,
+  شیشم: 6,
+  هفتم: 7,
+  هشتم: 8,
+  نهم: 9,
+  دهم: 10,
+  یازدهم: 11,
+  دوازدهم: 12,
+  سیزدهم: 13,
+  چهاردهم: 14,
+  پانزدهم: 15,
+  پونزدهم: 15,
+  شانزدهم: 16,
+  شونزدهم: 16,
+  هفدهم: 17,
+  هیفدهم: 17,
+  هجدهم: 18,
+  هیجدهم: 18,
+  نوزدهم: 19,
+  بیستم: 20,
+  سیم: 30,
+};
+
+function parsePersianDayTokens(tokens: string[]): number | null {
+  if (!tokens.length) return null;
+  const cleaned = tokens
+    .map((t) => t.replace(/^(\d{1,2})(?:ام|م|مین)$/, '$1'))
+    .filter((t) => t && t !== 'ام' && t !== 'م' && t !== 'مین');
+  if (!cleaned.length) return null;
+
+  let total = 0;
+  let seen = false;
+  for (const tok of cleaned) {
+    if (tok === 'و') continue;
+    if (/^\d{1,2}$/.test(tok)) {
+      total += Number(tok);
+      seen = true;
+      continue;
+    }
+    if (tok in DAY_ORDINAL_WORDS) {
+      total += DAY_ORDINAL_WORDS[tok];
+      seen = true;
+      continue;
+    }
+    const stripped = tok.endsWith('م') && tok.length > 2 ? tok.slice(0, -1) : tok;
+    if (stripped in DAY_ORDINAL_WORDS) {
+      total += DAY_ORDINAL_WORDS[stripped];
+      seen = true;
+      continue;
+    }
+    return null;
+  }
+  return seen && total >= 1 && total <= 31 ? total : null;
+}
+
+const NORMALIZED_JALALI_MONTHS = JALALI_MONTH_NAMES.map((m) => normalizePersianVoiceText(m));
+
+function validateAndFormatJalali(jy: number, jm: number, jd: number): string {
+  if (jy < 1300 || jy > 1499 || jm < 1 || jm > 12 || jd < 1 || jd > 31) return '';
+  try {
+    jalaliToIso(`${jy}/${jm}/${jd}`);
+    return `${jy}/${String(jm).padStart(2, '0')}/${String(jd).padStart(2, '0')}`;
+  } catch {
+    return '';
+  }
+}
+
 export function resolvePersianDateDetails(
   rawText: string,
   todayJalaliInput?: string
@@ -336,43 +413,92 @@ export function resolvePersianDateDetails(
   const norm = normalizePersianVoiceText(rawText);
   if (!norm) return { jalaliDate: baseToday, explicit: false };
 
-  const explicitMatch = norm.match(/\b(13\d{2}|14\d{2})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})\b/);
+  const todayYear = Number(baseToday.split('/')[0]);
+
+  // 1. Explicit full Jalali YYYY/MM/DD, YYYY-MM-DD, or space-separated YYYY MM DD
+  const explicitMatch = norm.match(/\b(13\d{2}|14\d{2})(?:\s*[/\-.]\s*|\s+)(\d{1,2})(?:\s*[/\-.]\s*|\s+)(\d{1,2})\b/);
   if (explicitMatch) {
-    const jy = Number(explicitMatch[1]);
-    const jm = Number(explicitMatch[2]);
-    const jd = Number(explicitMatch[3]);
-    try {
-      jalaliToIso(`${jy}/${jm}/${jd}`);
-      return { jalaliDate: `${jy}/${String(jm).padStart(2, '0')}/${String(jd).padStart(2, '0')}`, explicit: true };
-    } catch {
-      /* ignore invalid */
+    const formatted = validateAndFormatJalali(
+      Number(explicitMatch[1]),
+      Number(explicitMatch[2]),
+      Number(explicitMatch[3])
+    );
+    if (formatted) return { jalaliDate: formatted, explicit: true };
+  }
+
+  // 2. Named Jalali month with digit, cardinal, or ordinal Persian day (e.g. "پانزدهم آذر", "بیست و پنجم دی ماه ۱۴۰۵", "۱۲ آذر")
+  const splitMonthTokens = norm.split(' ').flatMap((tok) => {
+    for (const mName of NORMALIZED_JALALI_MONTHS) {
+      if (tok === `${mName}ماه`) return [mName, 'ماه'];
+    }
+    return [tok];
+  });
+
+  for (let idx = 1; idx < splitMonthTokens.length; idx++) {
+    const mIdx = NORMALIZED_JALALI_MONTHS.indexOf(splitMonthTokens[idx]);
+    if (mIdx < 0) continue;
+    const jm = mIdx + 1;
+
+    for (let len = Math.min(4, idx); len >= 1; len--) {
+      const candidateSlice = splitMonthTokens.slice(idx - len, idx);
+      if (candidateSlice[0] === 'و') continue;
+      const jd = parsePersianDayTokens(candidateSlice);
+      if (!jd) continue;
+
+      let yearIdx = idx + 1;
+      if (splitMonthTokens[yearIdx] === 'ماه') yearIdx += 1;
+      const maybeYear = splitMonthTokens[yearIdx] || '';
+      const jy = /^(13\d{2}|14\d{2})$/.test(maybeYear) ? Number(maybeYear) : todayYear;
+      const formatted = validateAndFormatJalali(jy, jm, jd);
+      if (formatted) return { jalaliDate: formatted, explicit: true };
     }
   }
 
-  for (let mIdx = 0; mIdx < JALALI_MONTH_NAMES.length; mIdx++) {
-    const mName = normalizePersianVoiceText(JALALI_MONTH_NAMES[mIdx]);
-    const re = new RegExp(`(\\d{1,2})\\s+${mName}(?:\\s+(13\\d{2}|14\\d{2}))?`);
-    const m = norm.match(re);
-    if (m) {
-      const todayYear = Number(baseToday.split('/')[0]);
-      const jy = m[2] ? Number(m[2]) : todayYear;
-      const jm = mIdx + 1;
-      const jd = Number(m[1]);
-      try {
-        jalaliToIso(`${jy}/${jm}/${jd}`);
-        return { jalaliDate: `${jy}/${String(jm).padStart(2, '0')}/${String(jd).padStart(2, '0')}`, explicit: true };
-      } catch {
-        /* ignore invalid */
-      }
+  // 3. Yearless numeric slash/dash dates (e.g. "25/9", "9/25") or "تاریخ 25 9" (excluding decimals before money scales)
+  const slashYearlessRe = /(?:^|\s)(\d{1,2})\s*[/\-]\s*(\d{1,2})(?=\s|$)/g;
+  let slashMatch: RegExpExecArray | null;
+  while ((slashMatch = slashYearlessRe.exec(norm)) !== null) {
+    const afterText = norm.slice(slashMatch.index + slashMatch[0].length).trim();
+    if (/^(?:تومان|تومن|ریال|هزار|میلیون|ملیون|میلیارد|ملیارد)\b/.test(afterText)) continue;
+    const a = Number(slashMatch[1]);
+    const b = Number(slashMatch[2]);
+    let jm = 0;
+    let jd = 0;
+    if (a > 12 && b >= 1 && b <= 12) {
+      jd = a;
+      jm = b;
+    } else if (b > 12 && a >= 1 && a <= 12) {
+      jm = a;
+      jd = b;
+    } else if (a >= 1 && a <= 12 && b >= 1 && b <= 12) {
+      jm = a;
+      jd = b;
     }
+    const formatted = validateAndFormatJalali(todayYear, jm, jd);
+    if (formatted) return { jalaliDate: formatted, explicit: true };
   }
 
-  if (/(?:^|\s)پس\s*پریروز(?=\s|$)/.test(norm)) return { jalaliDate: addDaysToJalali(baseToday, -3), explicit: true };
-  if (/(?:^|\s)پریروز(?=\s|$)/.test(norm)) return { jalaliDate: addDaysToJalali(baseToday, -2), explicit: true };
-  if (/(?:^|\s)دیروز(?=\s|$)/.test(norm)) return { jalaliDate: addDaysToJalali(baseToday, -1), explicit: true };
-  if (/(?:^|\s)امروز(?=\s|$)/.test(norm)) return { jalaliDate: baseToday, explicit: true };
+  const cueNumericMatch = norm.match(
+    /(?:تاریخ|روز)\s+(\d{1,2})\s+(\d{1,2})(?:\s+(13\d{2}|14\d{2}))?(?=\s|$)/
+  );
+  if (cueNumericMatch) {
+    const n1 = Number(cueNumericMatch[1]);
+    const n2 = Number(cueNumericMatch[2]);
+    const jy = cueNumericMatch[3] ? Number(cueNumericMatch[3]) : todayYear;
+    const [jm, jd] = n1 <= 12 && n2 > 12 ? [n1, n2] : [n2, n1];
+    const formatted = validateAndFormatJalali(jy, jm, jd);
+    if (formatted) return { jalaliDate: formatted, explicit: true };
+  }
 
-  const nDaysMatch = norm.match(/(\d+|یک|دو|سه|چهار|پنج|شش|هفت)\s+روز\s+(?:پیش|قبل|گذشته)/);
+  // 4. Relative day expressions
+  if (/(?:^|\s)پس\s*(?:پریروز|پریشب)(?=\s|$)/.test(norm)) return { jalaliDate: addDaysToJalali(baseToday, -3), explicit: true };
+  if (/(?:^|\s)(?:پریروز|پریشب)(?=\s|$)/.test(norm)) return { jalaliDate: addDaysToJalali(baseToday, -2), explicit: true };
+  if (/(?:^|\s)(?:دیروز|دیشب)(?=\s|$)/.test(norm)) return { jalaliDate: addDaysToJalali(baseToday, -1), explicit: true };
+  if (/(?:^|\s)(?:امروز|امشب)(?=\s|$)/.test(norm)) return { jalaliDate: baseToday, explicit: true };
+
+  const nDaysMatch = norm.match(
+    /(\d+|یک|یه|دو|سه|چهار|پنج|شش|شیش|هفت|هشت|نه|ده|یازده|دوازده|سیزده|چهارده|پانزده|پونزده|بیست|سی)\s+روز\s+(?:پیش|قبل|گذشته)/
+  );
   if (nDaysMatch) {
     const rawNum = nDaysMatch[1];
     const num = /^\d+$/.test(rawNum) ? Number(rawNum) : SINGLE_WORDS[rawNum] || 0;
@@ -381,8 +507,13 @@ export function resolvePersianDateDetails(
     }
   }
 
-  if (/(?:^|\s)هفته\s+(?:پیش|قبل|گذشته)(?=\s|$)/.test(norm)) {
-    return { jalaliDate: addDaysToJalali(baseToday, -7), explicit: true };
+  const nWeeksMatch = norm.match(/(?:(\d+|یک|یه|دو|سه|چهار)\s+)?هفته\s+(?:پیش|قبل|گذشته)(?=\s|$)/);
+  if (nWeeksMatch) {
+    const rawWeeks = nWeeksMatch[1];
+    const weeks = !rawWeeks ? 1 : /^\d+$/.test(rawWeeks) ? Number(rawWeeks) : SINGLE_WORDS[rawWeeks] || 1;
+    if (weeks > 0 && weeks <= 8) {
+      return { jalaliDate: addDaysToJalali(baseToday, -(weeks * 7)), explicit: true };
+    }
   }
 
   const compactWeek = norm.replace(/\s+/g, '');
@@ -526,8 +657,13 @@ function scoreMatchTokens(needleTokens: string[], haystack: string): number {
   return score;
 }
 
-function matchSchool(normText: string, schools: VoiceSchoolOption[], defaultSchoolId?: number): number | undefined {
-  if (!schools.length) return defaultSchoolId;
+function matchSchool(
+  normText: string,
+  schools: VoiceSchoolOption[],
+  defaultSchoolId?: number,
+  strict = false
+): number | undefined {
+  if (!schools.length) return strict ? undefined : defaultSchoolId;
 
   let bestId: number | undefined;
   let bestScore = 0;
@@ -560,7 +696,8 @@ function matchSchool(normText: string, schools: VoiceSchoolOption[], defaultScho
     }
   }
 
-  return bestScore >= 3 ? bestId : defaultSchoolId || schools[0]?.id;
+  if (bestScore >= 3) return bestId;
+  return strict ? undefined : defaultSchoolId || schools[0]?.id;
 }
 
 const CATEGORY_SYNONYMS: Array<{ keywords: string[]; categoryTerms: string[] }> = [
@@ -635,60 +772,136 @@ function matchCategory(normText: string, categories: VoiceCategoryOption[]): Voi
 }
 
 const STOP_NAME_WORDS = new Set([
-  'شهریه', 'قسط', 'واریز', 'واریزی', 'پرداخت', 'پرداختی', 'بابت', 'برای', 'دانش', 'اموز',
+  'شهریه', 'قسط', 'واریز', 'واریزی', 'پرداخت', 'پرداختی', 'دریافت', 'دریافتی', 'بابت', 'برای', 'دانش', 'اموز',
   'اقا', 'اقای', 'خانم', 'پسر', 'دختر', 'فرزند', 'ولی', 'مادر', 'پدر',
-  'تومان', 'تومن', 'ریال', 'هزار', 'میلیون', 'ملیون', 'کارت', 'خوان', 'کارتخوان', 'پوز',
-  'نقد', 'نقدی', 'پول', 'انتقال', 'چک', 'امروز', 'دیروز', 'پریروز', 'مدرسه', 'مهد',
-  'کد', 'پیگیری', 'شماره', 'ارجاع', 'ثبت', 'کن', 'بزن', 'از', 'به', 'در', 'با', 'و', 'یا',
+  'تومان', 'تومن', 'ریال', 'هزار', 'میلیون', 'ملیون', 'میلیارد', 'ملیارد', 'نیم',
+  'کارت', 'خوان', 'کارتخوان', 'پوز', 'نقد', 'نقدی', 'پول', 'انتقال', 'چک', 'صیادی', 'شبا', 'بانک', 'حساب',
+  'امروز', 'دیروز', 'پریروز', 'دیشب', 'پریشب', 'امشب', 'مدرسه', 'مهد', 'دبستان', 'کودکستان', 'کلاس', 'پایه',
+  'کد', 'پیگیری', 'شماره', 'ارجاع', 'مرجع', 'رهگیری', 'فیش', 'رسید', 'سند', 'تراکنش',
+  'تاریخ', 'مبلغ', 'بهمبلغ', 'هزینه', 'ثبت', 'تایید', 'توضیح', 'توضیحات', 'شرح',
+  'کن', 'بزن', 'لطفا', 'میخوام', 'شد', 'شده', 'کرد', 'کرده', 'است', 'هست', 'بود', 'میشه', 'بشه',
+  'این', 'ان', 'اون', 'همین', 'فقط', 'روز', 'ماه', 'سال', 'هفته', 'پیش', 'قبل', 'گذشته',
+  'از', 'به', 'در', 'با', 'و', 'یا',
+  ...NORMALIZED_JALALI_MONTHS,
+  ...NORMALIZED_JALALI_MONTHS.map((m) => `${m}ماه`),
+  ...Object.keys(DAY_ORDINAL_WORDS),
+  ...Object.keys(WEEKDAY_MAP).map((w) => normalizePersianVoiceText(w)),
 ]);
+
+interface PreparedNameSignals {
+  nonStopText: string;
+  candidateTokens: string[];
+  candidateTokenSet: Set<string>;
+  joinedSlices: Set<string>;
+}
+
+function buildStudentMatchSignals(normText: string): PreparedNameSignals {
+  const trackingMatch = extractTrackingCodeMatch(normText);
+  const withoutTracking = trackingMatch.matchedSegment
+    ? normText.replace(trackingMatch.matchedSegment, ' ')
+    : normText;
+
+  const candidateTokens = withoutTracking
+    .split(' ')
+    .filter((t) => t.length >= 2 && !STOP_NAME_WORDS.has(t) && !/^\d+$/.test(t));
+
+  const joinedSlices = new Set<string>();
+  for (let i = 0; i < candidateTokens.length; i++) {
+    let acc = '';
+    for (let len = 1; len <= 4 && i + len <= candidateTokens.length; len++) {
+      acc += candidateTokens[i + len - 1];
+      if (acc.length >= 3) joinedSlices.add(acc);
+    }
+  }
+
+  return {
+    nonStopText: candidateTokens.join(' '),
+    candidateTokens,
+    candidateTokenSet: new Set(candidateTokens),
+    joinedSlices,
+  };
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function scoreStudentAgainstSignals(
+  st: VoiceStudentOption,
+  signals: PreparedNameSignals,
+  normText: string,
+  schoolId?: number
+): number {
+  const stNorm = normalizePersianVoiceText(st.name);
+  if (!stNorm) return 0;
+
+  const nameParts = stNorm.split(' ').filter((p) => p.length >= 2);
+  if (!nameParts.length) return 0;
+  const compactStName = nameParts.join('');
+
+  let score = 0;
+  const boundaryRe = new RegExp(`(?:^|\\s)${escapeRegExp(stNorm)}(?=\\s|$)`);
+  if (boundaryRe.test(normText) || boundaryRe.test(signals.nonStopText)) {
+    score += 100;
+  } else if (compactStName.length >= 4 && signals.joinedSlices.has(compactStName)) {
+    score += 85;
+  } else {
+    let exactParts = 0;
+    let totalMatchedWeight = 0;
+
+    for (let idx = 0; idx < nameParts.length; idx++) {
+      const part = nameParts[idx];
+      const isSurname = idx === nameParts.length - 1;
+      if (signals.candidateTokenSet.has(part) || (part.length >= 4 && signals.joinedSlices.has(part))) {
+        exactParts += 1;
+        totalMatchedWeight += 1;
+        score += isSurname ? 16 : 14;
+      } else if (
+        part.length >= 4 &&
+        signals.candidateTokens.some((ct) => ct.length >= 3 && (part.includes(ct) || ct.includes(part)))
+      ) {
+        totalMatchedWeight += 0.25;
+        score += 2;
+      }
+    }
+
+    if (nameParts.length >= 2 && exactParts === nameParts.length) {
+      score += 40;
+    } else if (nameParts.length >= 2 && exactParts >= 2) {
+      score += 25;
+    } else if (exactParts === 0 && totalMatchedWeight < 1) {
+      return 0;
+    }
+  }
+
+  if (score > 0 && schoolId && Number(st.school_id) === Number(schoolId)) {
+    score += 2;
+  }
+  return score;
+}
 
 function matchStudent(
   normText: string,
   students: VoiceStudentOption[],
   schoolId?: number
 ): VoiceStudentOption | undefined {
-  if (!students.length) return undefined;
+  if (!students.length || !normText) return undefined;
 
-  const candidateTokens = normText
-    .split(' ')
-    .filter((t) => t.length >= 2 && !STOP_NAME_WORDS.has(t) && !/^\d+$/.test(t));
+  const signals = buildStudentMatchSignals(normText);
+  if (signals.candidateTokens.length === 0) return undefined;
 
   let bestStudent: VoiceStudentOption | undefined;
   let bestScore = 0;
 
   for (const st of students) {
-    const stNorm = normalizePersianVoiceText(st.name);
-    if (!stNorm) continue;
-
-    let score = 0;
-    if (normText.includes(stNorm)) {
-      score += 20;
-    } else {
-      const nameParts = stNorm.split(' ').filter((p) => p.length >= 2);
-      let matchedParts = 0;
-      for (const part of nameParts) {
-        if (candidateTokens.includes(part)) {
-          matchedParts += 1;
-          score += 5;
-        } else if (candidateTokens.some((ct) => part.includes(ct) || ct.includes(part))) {
-          matchedParts += 0.5;
-          score += 2;
-        }
-      }
-      if (nameParts.length >= 2 && matchedParts >= 2) score += 6;
-    }
-
-    if (score > 0 && schoolId && Number(st.school_id) === Number(schoolId)) {
-      score += 1.5;
-    }
-
+    const score = scoreStudentAgainstSignals(st, signals, normText, schoolId);
     if (score > bestScore) {
       bestScore = score;
       bestStudent = st;
     }
   }
 
-  return bestScore >= 5 ? bestStudent : undefined;
+  return bestScore >= 12 ? bestStudent : undefined;
 }
 
 function classifyKind(
@@ -836,10 +1049,9 @@ export function normalizeParsedVoiceTransaction(
 
   const schools = context.schools || [];
   const rawSchoolId = Number(raw.school_id || 0);
-  const validSchool =
-    schools.find((s) => Number(s.id) === rawSchoolId) ||
-    schools.find((s) => Number(s.id) === Number(context.defaultSchoolId)) ||
-    schools[0];
+  const normTranscript = transcript ? normalizePersianVoiceText(transcript) : '';
+  const explicitSchoolId = normTranscript ? matchSchool(normTranscript, schools, undefined, true) : undefined;
+  const aiSchool = schools.find((s) => Number(s.id) === rawSchoolId);
 
   const categories = context.categories || [];
   const rawCatId = String(raw.category_id || '').trim();
@@ -850,12 +1062,49 @@ export function normalizeParsedVoiceTransaction(
     (rawCatName ? matchCategory(rawCatName, categories) : undefined) ||
     categories[0];
 
+  const initialSchoolId =
+    aiSchool?.id ||
+    schools.find((s) => Number(s.id) === Number(context.defaultSchoolId))?.id ||
+    schools[0]?.id;
+
   const students = context.students || [];
   const rawStudentId = Number(raw.student_id || 0);
   const rawStudentName = String(raw.student_name || '').trim();
-  const validStudent =
-    students.find((s) => Number(s.id) === rawStudentId) ||
-    (rawStudentName ? matchStudent(normalizePersianVoiceText(rawStudentName), students, validSchool?.id) : undefined);
+  const aiIdStudent = rawStudentId > 0 ? students.find((s) => Number(s.id) === rawStudentId) : undefined;
+  const aiNameStudent = rawStudentName
+    ? matchStudent(normalizePersianVoiceText(rawStudentName), students, initialSchoolId)
+    : undefined;
+  const transcriptStudent = normTranscript ? matchStudent(normTranscript, students, initialSchoolId) : undefined;
+
+  let validStudent: VoiceStudentOption | undefined = aiIdStudent || aiNameStudent || transcriptStudent;
+  if (normTranscript && transcriptStudent) {
+    const signals = buildStudentMatchSignals(normTranscript);
+    const transcriptScore = scoreStudentAgainstSignals(transcriptStudent, signals, normTranscript, initialSchoolId);
+    const aiIdScore = aiIdStudent ? scoreStudentAgainstSignals(aiIdStudent, signals, normTranscript, initialSchoolId) : 0;
+    const aiNameScore = aiNameStudent ? scoreStudentAgainstSignals(aiNameStudent, signals, normTranscript, initialSchoolId) : 0;
+
+    if (transcriptScore >= 12 && transcriptScore > aiIdScore && transcriptScore >= aiNameScore) {
+      validStudent = transcriptStudent;
+    } else if (!aiIdStudent && aiNameStudent && aiNameScore >= transcriptScore) {
+      validStudent = aiNameStudent;
+    }
+  } else if (aiIdStudent && rawStudentName) {
+    const aiNameNorm = normalizePersianVoiceText(rawStudentName);
+    const aiNameSignals = buildStudentMatchSignals(aiNameNorm);
+    const idMatchesName = scoreStudentAgainstSignals(aiIdStudent, aiNameSignals, aiNameNorm, initialSchoolId);
+    if (idMatchesName === 0 && aiNameStudent) {
+      validStudent = aiNameStudent;
+    }
+  }
+
+  const validSchool =
+    (explicitSchoolId ? schools.find((s) => Number(s.id) === explicitSchoolId) : undefined) ||
+    (kind === 'tuition' && validStudent?.school_id
+      ? schools.find((s) => Number(s.id) === Number(validStudent!.school_id))
+      : undefined) ||
+    aiSchool ||
+    schools.find((s) => Number(s.id) === Number(context.defaultSchoolId)) ||
+    schools[0];
 
   const rawAmount = Number(latinDigits(String(raw.amount_rial ?? 0)).replace(/[^\d.]/g, ''));
   const amountRial = Number.isFinite(rawAmount) && rawAmount > 0 ? Math.round(rawAmount) : 0;
@@ -866,15 +1115,31 @@ export function normalizeParsedVoiceTransaction(
       : 'assumed_toman';
 
   const normalizedDate = normalizeJalaliString(String(raw.jalali_date || ''));
+  const localDateFallback = transcript
+    ? resolvePersianDateDetails(transcript, todayStr)
+    : { jalaliDate: todayStr, explicit: false };
   const localTrackingFallback = transcript ? extractTrackingCodeFromText(transcript) : '';
   const rawTrackingDigits = latinDigits(String(raw.tracking_code || '')).replace(/\D/g, '');
   const trackingCode =
     localTrackingFallback.length > rawTrackingDigits.length ? localTrackingFallback : rawTrackingDigits;
-  const dateExplicit =
+
+  const aiDateExplicit =
     typeof raw.date_explicit === 'boolean'
       ? raw.date_explicit && Boolean(normalizedDate)
       : Boolean(normalizedDate);
-  const resolvedJalali = normalizedDate || todayStr;
+
+  let resolvedJalali = todayStr;
+  let dateExplicit = false;
+  if (aiDateExplicit && normalizedDate) {
+    resolvedJalali = normalizedDate;
+    dateExplicit = true;
+  } else if (localDateFallback.explicit && localDateFallback.jalaliDate) {
+    resolvedJalali = localDateFallback.jalaliDate;
+    dateExplicit = true;
+  } else if (normalizedDate) {
+    resolvedJalali = normalizedDate;
+    dateExplicit = false;
+  }
 
   const paymentSource: VoiceExpensePaymentSource =
     raw.payment_source === 'own' || raw.payment_source === 'bank'

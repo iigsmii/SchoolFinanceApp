@@ -685,6 +685,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
   // Require explicit login on every fresh app session; never trust a previously cached role alone.
   const [currentUser, setCurrentUserState] = useState<User | null>(null);
+  const currentUserRef = useRef<User | null>(null);
+  currentUserRef.current = currentUser;
   // Strictly in-memory session credentials (never persisted) so an offline login or flaky
   // background refresh can silently mint an online token once internet recovers without
   // making the user retype their password.
@@ -693,30 +695,44 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const lastSessionAuthErrorRef = useRef<string | null>(null);
 
   const [currentScreen, setCurrentScreenState] = useState<ScreenType>('dashboard');
+  const currentScreenRef = useRef<ScreenType>('dashboard');
   const [screenHistory, setScreenHistory] = useState<ScreenType[]>([]);
   const screenHistoryRef = useRef<ScreenType[]>([]);
   const [showExitModal, setShowExitModal] = useState<boolean>(false);
 
+  const resetNavigationToDashboard = () => {
+    screenHistoryRef.current = [];
+    currentScreenRef.current = 'dashboard';
+    setScreenHistory([]);
+    setCurrentScreenState('dashboard');
+    setShowExitModal(false);
+  };
+
   // Central navigation stack: every screen transition records its origin.
-  // A ref keeps Back deterministic even when Android fires repeated hardware events quickly.
+  // Refs keep Back deterministic even across async transitions or rapid Android hardware events.
   const setCurrentScreen = (newScreen: ScreenType) => {
-    if (currentScreen !== newScreen) {
-      const nextHistory = [...screenHistoryRef.current, currentScreen];
-      screenHistoryRef.current = nextHistory;
-      setScreenHistory(nextHistory);
-      setCurrentScreenState(newScreen);
-    }
+    const prev = currentScreenRef.current;
+    if (prev === newScreen) return;
+    const nextHistory = [...screenHistoryRef.current, prev].slice(-40);
+    screenHistoryRef.current = nextHistory;
+    currentScreenRef.current = newScreen;
+    setScreenHistory(nextHistory);
+    setCurrentScreenState(newScreen);
+    setShowExitModal(false);
   };
 
   const goBack = () => {
+    if (!currentUserRef.current) return;
     const history = screenHistoryRef.current;
     if (history.length > 0) {
       const previousScreen = history[history.length - 1];
       const nextHistory = history.slice(0, -1);
       screenHistoryRef.current = nextHistory;
+      currentScreenRef.current = previousScreen;
       setScreenHistory(nextHistory);
       setCurrentScreenState(previousScreen);
-    } else if (currentScreen !== 'dashboard') {
+    } else if (currentScreenRef.current !== 'dashboard') {
+      currentScreenRef.current = 'dashboard';
       setCurrentScreenState('dashboard');
     } else {
       setShowExitModal(true);
@@ -853,7 +869,10 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
   const setThemeIndex = (idx: number) => setThemeIndexState(Math.max(0, Math.min(idx, THEME_ACCENTS.length - 1)));
   const setFontScale = (scale: number) => setFontScaleState(Math.max(0.85, Math.min(scale, 1.3)));
-  const setCurrentUser = (u: User | null) => setCurrentUserState(u);
+  const setCurrentUser = (u: User | null) => {
+    currentUserRef.current = u;
+    setCurrentUserState(u);
+  };
   const setAutoSmsEnabled = (val: boolean) => setAutoSmsEnabledState(val);
   const setSmsTemplate = (tmpl: string) => setSmsTemplateState(tmpl);
   const setSmsConfig = (cfg: Partial<SmsConfig>) => {
@@ -4052,7 +4071,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         setSyncStatus('idle');
         onProgress?.(100, 'ورود با موفقیت انجام شد! در حال انتقال...');
         setCurrentUser(authenticatedUser);
-        setCurrentScreen('dashboard');
+        resetNavigationToDashboard();
         logActivity('ورود به سیستم', `ورود کاربر ${authenticatedUser.name}`);
         void syncBiometricProfileOnPasswordLogin(authenticatedUser);
         refreshSessionInBackground(cleanUsername, pass);
@@ -4131,7 +4150,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
       onProgress?.(100, 'ورود با موفقیت انجام شد! در حال انتقال...');
       setCurrentUser(authenticatedUser);
-      setCurrentScreen('dashboard');
+      resetNavigationToDashboard();
       logActivity('ورود به سیستم', `ورود کاربر ${authenticatedUser.name}`);
       // Do not block navigation on cloud sync; the dashboard opens immediately and sync continues in background.
       void syncWithGoogleSheets(spreadsheetId).catch((err) => console.warn('Post-login sync failed:', err));
@@ -4200,7 +4219,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     setSyncError(null);
     setSyncStatus('idle');
     setCurrentUser(authenticatedUser);
-    setCurrentScreen('dashboard');
+    resetNavigationToDashboard();
     logActivity('ورود با اثر انگشت', `ورود کاربر ${authenticatedUser.name} با حسگر اثر انگشت`);
     if (hasValidToken) {
       void syncWithGoogleSheets(spreadsheetId).catch((err) => console.warn('Biometric post-login sync failed:', err));
@@ -4226,7 +4245,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     setIsOfflineSession(false);
     saveToStorage('current_user', null);
     setCurrentUser(null);
-    setCurrentScreen('dashboard');
+    resetNavigationToDashboard();
   };
 
   return (

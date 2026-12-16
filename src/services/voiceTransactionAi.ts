@@ -1,5 +1,6 @@
 import {
   normalizeParsedVoiceTransaction,
+  normalizePersianVoiceText,
   parsePersianTransactionLocally,
   type ParsedVoiceTransaction,
   type VoiceTransactionContext,
@@ -17,6 +18,25 @@ export interface AnalyzeVoiceTransactionResult {
   parsed: ParsedVoiceTransaction;
   source: 'gemini' | 'local';
   notice?: string;
+}
+
+function selectStudentsForAiPrompt(
+  students: VoiceTransactionContext['students'],
+  text: string,
+  defaultSchoolId?: number
+) {
+  if (students.length <= 950) return students;
+  const normText = normalizePersianVoiceText(text);
+  const tokens = normText.split(' ').filter((t) => t.length >= 2);
+  const scored = students.map((st, idx) => {
+    let rank = 0;
+    const stNorm = normalizePersianVoiceText(st.name);
+    if (tokens.some((tok) => stNorm.includes(tok))) rank += 10;
+    if (defaultSchoolId && Number(st.school_id) === Number(defaultSchoolId)) rank += 2;
+    return { st, rank, idx };
+  });
+  scored.sort((a, b) => b.rank - a.rank || a.idx - b.idx);
+  return scored.slice(0, 950).map((item) => item.st);
 }
 
 function resolveAiEndpoint(): string | null {
@@ -93,6 +113,11 @@ export async function analyzeVoiceTransaction(
   }
 
   try {
+    const studentsForAi = selectStudentsForAiPrompt(
+      input.context.students || [],
+      text,
+      input.context.defaultSchoolId
+    );
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -108,7 +133,7 @@ export async function analyzeVoiceTransaction(
         preferredKind: input.context.preferredKind,
         schools: input.context.schools,
         categories: input.context.categories,
-        students: input.context.students,
+        students: studentsForAi,
       }),
     });
 

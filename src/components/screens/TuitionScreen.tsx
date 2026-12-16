@@ -102,7 +102,7 @@ export const TuitionScreen: React.FC = () => {
     approveTransaction,
     rejectTransaction,
     updateTransaction,
-    setCurrentScreen,
+    goBack,
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
@@ -582,7 +582,7 @@ export const TuitionScreen: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setBankPrefill(null);
-                  if (bankPrefill.return_to === 'bank_todo') setCurrentScreen('bank_todo');
+                  if (bankPrefill.return_to === 'bank_todo') goBack();
                 }}
                 className="px-3 py-1.5 rounded-xl bg-white border border-emerald-300 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100"
               >
@@ -1717,7 +1717,7 @@ export const TuitionScreen: React.FC = () => {
             setInvoiceStudent(null);
             if (returnToBankTodoAfterInvoice) {
               setReturnToBankTodoAfterInvoice(false);
-              setCurrentScreen('bank_todo');
+              goBack();
             }
           }}
         />

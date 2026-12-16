@@ -8,10 +8,7 @@ import {
   LogOut,
   RefreshCw,
   Check,
-  Server,
-  Cloud,
   ExternalLink,
-  ShieldCheck,
   AlertCircle,
   Database,
   Users,
@@ -19,6 +16,11 @@ import {
   Receipt,
   Fingerprint,
   Trash2,
+  Minus,
+  Plus,
+  Download,
+  User as UserIcon,
+  ChevronDown,
 } from 'lucide-react';
 import { DEFAULT_SPREADSHEET_ID, postToAppsScript } from '../../services/googleSheets';
 import { toPersianDigits } from '../../utils/jalali';
@@ -36,12 +38,12 @@ import {
 } from '../../utils/biometricAuth';
 
 const THEME_NAMES = [
-  { name: 'بنفش سلطنتی (اصلی)', color: '#62205f' },
+  { name: 'بنفش سلطنتی', color: '#62205f' },
   { name: 'آبی کلاسیک', color: '#3f51b5' },
   { name: 'بنفش ارغوانی', color: '#7b3082' },
   { name: 'نارنجی کهربایی', color: '#a85213' },
   { name: 'سبز زمردی', color: '#2c6c4b' },
-  { name: 'سبز فیروزه‌ای تیره', color: '#146a67' },
+  { name: 'فیروزه‌ای تیره', color: '#146a67' },
 ];
 
 export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly = false }) => {
@@ -53,8 +55,6 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
     logout,
     accentColor,
     currentUser,
-    googleUser,
-    isConnectedToGoogleSheets,
     spreadsheetId,
     setSpreadsheetId,
     webAppUrl,
@@ -64,8 +64,6 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
     syncStageText,
     syncError,
     lastSyncTime,
-    connectWithGoogle,
-    disconnectGoogle,
     syncWithGoogleSheets,
     syncStats,
     biometricEnabled,
@@ -80,13 +78,19 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [releaseEnabled, setReleaseEnabled] = useState(false);
   const [releaseVersion, setReleaseVersion] = useState(String(packageJson.version || '2.16.0'));
-  const [releaseApkUrl, setReleaseApkUrl] = useState('https://github.com/iigsmii/SchoolFinanceApp/releases/latest/download/SchoolFinanceApp-latest.apk');
+  const [releaseApkUrl, setReleaseApkUrl] = useState(
+    'https://github.com/iigsmii/SchoolFinanceApp/releases/latest/download/SchoolFinanceApp-latest.apk'
+  );
   const [releaseNotes, setReleaseNotes] = useState('');
   const [releaseForce, setReleaseForce] = useState(false);
   const [manualUpdate, setManualUpdate] = useState<UpdateInfo | null>(null);
   const [releaseBusy, setReleaseBusy] = useState(false);
 
-  const [biometricSupport, setBiometricSupport] = useState<BiometricSupport>({ supported: false, mode: 'none', label: '' });
+  const [biometricSupport, setBiometricSupport] = useState<BiometricSupport>({
+    supported: false,
+    mode: 'none',
+    label: '',
+  });
   const [biometricProfiles, setBiometricProfiles] = useState<BiometricProfile[]>(() => listBiometricProfiles());
   const [biometricBusy, setBiometricBusy] = useState(false);
   const [biometricMsg, setBiometricMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
@@ -96,7 +100,9 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
     void detectBiometricSupport().then((s) => {
       if (!cancelled) setBiometricSupport(s);
     });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const currentUserEnrolled = currentUser ? hasBiometricEnrollment(currentUser.username) : false;
@@ -119,7 +125,10 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
       setBiometricProfiles(listBiometricProfiles());
       if (res.ok) {
         if (!biometricEnabled) setBiometricEnabled(true);
-        setBiometricMsg({ text: `اثر انگشت برای حساب «${currentUser.name}» روی این دستگاه ثبت و تأیید شد.`, type: 'success' });
+        setBiometricMsg({
+          text: `اثر انگشت برای حساب «${currentUser.name}» روی این دستگاه ثبت و تأیید شد.`,
+          type: 'success',
+        });
       } else {
         setBiometricMsg({ text: res.error, type: 'error' });
       }
@@ -133,39 +142,61 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
     setBiometricProfiles(listBiometricProfiles());
     setBiometricMsg({ text: 'اثر انگشت‌های ذخیره‌شده روی این دستگاه پاک شدند.', type: 'success' });
   };
-  // Each build is stored as its own GitHub Release; typing the version fills that exact APK link
-  // (only when the link is still one of this repository's release links, never a custom one).
+
   const handleReleaseVersionChange = (value: string) => {
     setReleaseVersion(value);
     const version = value.trim();
-    const isRepoReleaseLink = /^https:\/\/github\.com\/iigsmii\/SchoolFinanceApp\/releases\//i.test(releaseApkUrl.trim());
+    const isRepoReleaseLink = /^https:\/\/github\.com\/iigsmii\/SchoolFinanceApp\/releases\//i.test(
+      releaseApkUrl.trim()
+    );
     if (/^\d+\.\d+\.\d+$/.test(version) && (!releaseApkUrl.trim() || isRepoReleaseLink)) {
-      setReleaseApkUrl(`https://github.com/iigsmii/SchoolFinanceApp/releases/download/v${version}/SchoolFinanceApp-${version}-release.apk`);
+      setReleaseApkUrl(
+        `https://github.com/iigsmii/SchoolFinanceApp/releases/download/v${version}/SchoolFinanceApp-${version}-release.apk`
+      );
     }
   };
 
   useEffect(() => {
     if (!googleOnly || !isSenior) return;
     let cancelled = false;
-    postToAppsScript({ action: 'app_version' }, webAppUrl).then((result: any) => {
-      if (cancelled || !result?.success) return;
-      setReleaseEnabled(Boolean(result.release_enabled));
-      if (result.version) setReleaseVersion(String(result.version));
-      if (result.apk_url) setReleaseApkUrl(String(result.apk_url));
-      if (result.notes) setReleaseNotes(String(result.notes));
-      setReleaseForce(result.force_update === true);
-    }).catch(() => {});
-    return () => { cancelled = true; };
+    postToAppsScript({ action: 'app_version' }, webAppUrl)
+      .then((result: any) => {
+        if (cancelled || !result?.success) return;
+        setReleaseEnabled(Boolean(result.release_enabled));
+        if (result.version) setReleaseVersion(String(result.version));
+        if (result.apk_url) setReleaseApkUrl(String(result.apk_url));
+        if (result.notes) setReleaseNotes(String(result.notes));
+        setReleaseForce(result.force_update === true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [googleOnly, isSenior, webAppUrl]);
 
   const saveReleaseSettings = async (enabled: boolean) => {
-    if (enabled && (!/^\d+\.\d+\.\d+/.test(releaseVersion.trim()) || !/^https:\/\//i.test(releaseApkUrl.trim()) || !/\.apk(?:$|[?#])/i.test(releaseApkUrl.trim()))) {
+    if (
+      enabled &&
+      (!/^\d+\.\d+\.\d+/.test(releaseVersion.trim()) ||
+        !/^https:\/\//i.test(releaseApkUrl.trim()) ||
+        !/\.apk(?:$|[?#])/i.test(releaseApkUrl.trim()))
+    ) {
       setSaveFeedback('شماره نسخه و لینک مستقیم APK معتبر را وارد کنید.');
       return;
     }
     setReleaseBusy(true);
     try {
-      const result: any = await postToAppsScript({ action: 'update_settings', version: releaseVersion.trim(), apk_url: releaseApkUrl.trim(), notes: releaseNotes.trim(), force_update: releaseForce, release_enabled: enabled }, webAppUrl);
+      const result: any = await postToAppsScript(
+        {
+          action: 'update_settings',
+          version: releaseVersion.trim(),
+          apk_url: releaseApkUrl.trim(),
+          notes: releaseNotes.trim(),
+          force_update: releaseForce,
+          release_enabled: enabled,
+        },
+        webAppUrl
+      );
       if (!result?.success) throw new Error(result?.error || result?.message || 'ذخیره تنظیمات انتشار انجام نشد.');
       setReleaseEnabled(enabled);
       setSaveFeedback(enabled ? 'انتشار بروزرسانی برای مدیران فعال شد.' : 'انتشار بروزرسانی غیرفعال شد.');
@@ -176,12 +207,10 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
     }
   };
 
-
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     setUpdateMsg(null);
     try {
-      // Apps Script is authoritative for update visibility; GitHub JSON must not bypass manual publication.
       const latest: any = await postToAppsScript({ action: 'app_version' }, webAppUrl);
       if (!latest?.success) {
         setUpdateMsg(latest?.error || 'دریافت وضعیت انتشار از سرور ممکن نشد.');
@@ -201,14 +230,22 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
       const remoteParts = remoteVersion.split('.').map(Number);
       let hasUpdate = false;
       for (let i = 0; i < Math.max(currentParts.length, remoteParts.length); i++) {
-        if ((remoteParts[i] || 0) > (currentParts[i] || 0)) { hasUpdate = true; break; }
+        if ((remoteParts[i] || 0) > (currentParts[i] || 0)) {
+          hasUpdate = true;
+          break;
+        }
         if ((remoteParts[i] || 0) < (currentParts[i] || 0)) break;
       }
       if (!hasUpdate) {
-        setUpdateMsg('برنامه شما به‌روز است؛ نسخه فعلی ' + currentVersion);
+        setUpdateMsg('برنامه شما به‌روز است؛ نسخه فعلی ' + toPersianDigits(currentVersion));
         return;
       }
-      setManualUpdate({ version: remoteVersion, apk_url: String(latest.apk_url), notes: latest.notes ? String(latest.notes) : undefined, force_update: latest.force_update === true });
+      setManualUpdate({
+        version: remoteVersion,
+        apk_url: String(latest.apk_url),
+        notes: latest.notes ? String(latest.notes) : undefined,
+        force_update: latest.force_update === true,
+      });
     } catch (_) {
       setUpdateMsg('ارتباط با سرور بروزرسانی برقرار نشد؛ لطفاً بعداً دوباره امتحان کنید.');
     } finally {
@@ -234,7 +271,7 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
   const handleResetDefaultSheet = () => {
     setInputSheetId(DEFAULT_SPREADSHEET_ID);
     setSpreadsheetId(DEFAULT_SPREADSHEET_ID);
-    setSaveFeedback('شناسه شیت به شناسه اصلی سامانه مدرسة القرآن بازگردانده شد.');
+    setSaveFeedback('شناسه شیت به شناسه اصلی سامانه بازگردانده شد.');
     setTimeout(() => setSaveFeedback(null), 3000);
   };
 
@@ -242,488 +279,584 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
     await syncWithGoogleSheets(inputSheetId);
   };
 
+  const appVersion = String(packageJson.version || '2.16.0');
+  const roleLabel = isSenior ? 'مدیریت ارشد مجموعه' : currentUser?.school_name || 'مدیر مرکز آموزشی';
+
   return (
-    <div className="min-h-screen bg-[#f8f5f9] pb-12">
-      <Header title={googleOnly ? "تنظیمات اتصال گوگل" : "تنظیمات سامانه"} />
+    <div className="min-h-screen bg-[#f8f5f9] pb-12" dir="rtl">
+      <Header title={googleOnly ? 'تنظیمات اتصال و همگام‌سازی' : 'تنظیمات سامانه'} />
 
-      <main className="max-w-4xl mx-auto px-4 py-6 space-y-5">
-        {!googleOnly && <>
-        <BackgroundAlertsCard />
-        {/* Simple update checker: no manager-only fields or duplicate version panels */}
-        <section className="bg-white rounded-3xl p-5 border border-[#e5dde8] shadow-xs space-y-4">
-          <button
-            type="button"
-            onClick={handleCheckUpdate}
-            disabled={checkingUpdate}
-            className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-[#e5dde8] hover:border-[#62205f] text-sm font-bold text-[#341648] hover:bg-gray-50 transition-all disabled:opacity-60"
-          >
-            <RefreshCw className={`w-4 h-4 text-gray-500 ${checkingUpdate ? 'animate-spin' : ''}`} />
-            {checkingUpdate ? 'در حال بررسی بروزرسانی...' : 'بررسی بروزرسانی'}
-          </button>
-          {updateMsg && <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 text-xs leading-6">{updateMsg}</div>}
-        </section>
+      <main className="max-w-3xl mx-auto px-3 sm:px-4 py-5 space-y-4">
+        {!googleOnly && (
+          <>
+            {/* Compact User Profile Card */}
+            {currentUser && (
+              <section className="bg-white rounded-2xl p-4 sm:p-5 border border-[#e5dde8] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div
+                    className="w-12 h-12 rounded-2xl text-white flex items-center justify-center shrink-0 font-black text-base shadow-xs"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    <UserIcon className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-sm sm:text-base font-black text-[#341648] truncate">
+                      {currentUser.name}
+                    </h2>
+                    <p className="text-xs text-gray-500 mt-0.5 truncate">{roleLabel}</p>
+                  </div>
+                </div>
+                <div className="px-2.5 py-1 rounded-lg bg-[#f6f1f8] border border-[#e5dde8] text-[11px] font-bold text-[#62205f] tabular-nums shrink-0">
+                  نسخه {toPersianDigits(appVersion)}
+                </div>
+              </section>
+            )}
 
-        {/* Biometric / Fingerprint Login Toggle & Enrollment */}
-        <section className="bg-white rounded-3xl p-5 sm:p-6 border border-[#e5dde8] shadow-xs space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-purple-50 text-[#62205f] flex items-center justify-center shrink-0">
-                <Fingerprint className="w-5 h-5" style={{ color: accentColor }} />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-[#341648]">ورود با اثر انگشت (قفل زیست‌سنجی)</h3>
-                <p className="text-xs text-gray-500 mt-1 leading-relaxed">
-                  {biometricSupport.supported
-                    ? `سنسور شناسایی‌شده: ${biometricSupport.label}`
-                    : 'سنسور اثر انگشت در این مرورگر/پنجره شناسایی نشد یا هنوز تنظیم نشده است.'}
-                </p>
-              </div>
-            </div>
+            <BackgroundAlertsCard />
 
-            <button
-              type="button"
-              role="switch"
-              aria-checked={biometricEnabled}
-              onClick={handleToggleBiometric}
-              className={`shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all ${
-                biometricEnabled
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                  : 'bg-gray-100 border-gray-300 text-gray-600'
-              }`}
-            >
-              {biometricEnabled ? 'فعال است' : 'غیرفعال است'}
-            </button>
-          </div>
+            {/* Biometric Security Card */}
+            <section className="bg-white rounded-2xl p-4 sm:p-5 border border-[#e5dde8] space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div
+                    className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-[#f6f1f8]"
+                    style={{ color: accentColor }}
+                  >
+                    <Fingerprint className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-black text-[#341648]">ورود با اثر انگشت</h3>
+                    <p className="text-xs text-gray-500 mt-0.5 leading-relaxed">
+                      {biometricSupport.supported
+                        ? `سنسور فعال: ${biometricSupport.label}`
+                        : 'حسگر بیومتریک در این محیط در دسترس نیست یا فعال نشده است.'}
+                    </p>
+                  </div>
+                </div>
 
-          {biometricEnabled && biometricSupport.supported && currentUser && (
-            <div className="rounded-2xl bg-[#fcfaff] border border-[#ede5ef] p-3.5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-bold text-[#341648]">وضعیت حساب فعلی ({currentUser.name}):</span>
-                <span
-                  className={`px-2.5 py-1 rounded-lg font-bold ${
-                    currentUserEnrolled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                  }`}
-                >
-                  {currentUserEnrolled ? 'اثر انگشت ثبت شده است' : 'هنوز روی این دستگاه ثبت نشده'}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => void handleEnrollCurrentUser()}
-                  disabled={biometricBusy}
-                  className="flex-1 min-w-[180px] px-4 py-2.5 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-2 transition-all active:scale-98 disabled:opacity-60"
-                  style={{ backgroundColor: accentColor }}
+                  role="switch"
+                  aria-checked={biometricEnabled}
+                  aria-label="تغییر وضعیت ورود با اثر انگشت"
+                  onClick={handleToggleBiometric}
+                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
+                    biometricEnabled
+                      ? 'bg-emerald-600 border-emerald-600'
+                      : 'bg-gray-200 border-gray-300'
+                  }`}
                 >
-                  <Fingerprint className="w-4 h-4" />
-                  <span>
-                    {biometricBusy
-                      ? 'در انتظار تأیید اثر انگشت...'
-                      : currentUserEnrolled
-                      ? 'تأیید و ثبت مجدد اثر انگشت'
-                      : 'فعال‌سازی و ثبت اثر انگشت همین حساب'}
-                  </span>
+                  <span
+                    className={`inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform ${
+                      biometricEnabled ? '-translate-x-6' : '-translate-x-1'
+                    }`}
+                  />
                 </button>
+              </div>
 
-                {biometricProfiles.length > 0 && (
+              {biometricEnabled && biometricSupport.supported && currentUser && (
+                <div className="pt-3.5 border-t border-[#f0e9f2] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-gray-600">وضعیت اثر انگشت حساب شما:</span>
+                    <span
+                      className={`px-2.5 py-1 rounded-lg font-bold ${
+                        currentUserEnrolled
+                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border border-amber-200'
+                      }`}
+                    >
+                      {currentUserEnrolled ? 'ثبت و آماده استفاده' : 'هنوز روی دستگاه ثبت نشده'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleEnrollCurrentUser()}
+                      disabled={biometricBusy}
+                      className="flex-1 min-w-[180px] min-h-[42px] px-4 py-2 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-2 transition-opacity hover:opacity-95 active:scale-[0.98] disabled:opacity-60"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      <Fingerprint className="w-4 h-4 shrink-0" />
+                      <span>
+                        {biometricBusy
+                          ? 'در انتظار تأیید حسگر...'
+                          : currentUserEnrolled
+                          ? 'بروزرسانی اثر انگشت ثبت‌شده'
+                          : 'ثبت اثر انگشت برای ورود سریع'}
+                      </span>
+                    </button>
+
+                    {biometricProfiles.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleClearBiometrics}
+                        className="min-h-[42px] px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center gap-1.5 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>حذف از دستگاه</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {biometricMsg && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-semibold border ${
+                    biometricMsg.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}
+                >
+                  {biometricMsg.text}
+                </div>
+              )}
+            </section>
+
+            {/* Appearance & Typography Section */}
+            <section className="bg-white rounded-2xl border border-[#e5dde8] overflow-hidden">
+              {/* Theme Picker */}
+              <div className="p-4 sm:p-5 space-y-3.5">
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className="w-9 h-9 rounded-xl bg-[#f6f1f8] flex items-center justify-center shrink-0"
+                    style={{ color: accentColor }}
+                  >
+                    <Palette className="w-4.5 h-4.5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black text-[#341648]">رنگ و تم محیط کاربری</h3>
+                    <p className="text-[11px] text-gray-500">انتخاب رنگ اصلی دکمه‌ها و نوارهای برنامه</p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {THEME_NAMES.map((t, idx) => {
+                    const active = themeIndex === idx;
+                    return (
+                      <button
+                        key={t.name}
+                        type="button"
+                        onClick={() => setThemeIndex(idx)}
+                        className={`min-h-[44px] px-3 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-all text-right ${
+                          active
+                            ? 'border-[#341648] bg-[#fcfaff] shadow-xs'
+                            : 'border-[#e5dde8] hover:border-gray-300 bg-white text-gray-700'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-4 h-4 rounded-md shrink-0 border border-black/10"
+                            style={{ backgroundColor: t.color }}
+                          />
+                          <span className="truncate">{t.name}</span>
+                        </span>
+                        {active && <Check className="w-3.5 h-3.5 text-[#341648] shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Font Scale Divider */}
+              <div className="border-t border-[#f0e9f2] p-4 sm:p-5 space-y-3.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className="w-9 h-9 rounded-xl bg-[#f6f1f8] flex items-center justify-center shrink-0"
+                      style={{ color: accentColor }}
+                    >
+                      <Type className="w-4.5 h-4.5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-black text-[#341648]">اندازه قلم و نوشته‌ها</h3>
+                      <p className="text-[11px] text-gray-500">تنظیم خوانایی متن‌ها در تمام صفحات</p>
+                    </div>
+                  </div>
+                  <span className="text-xs font-black text-[#341648] bg-[#f6f1f8] border border-[#e5dde8] px-2.5 py-1 rounded-lg tabular-nums">
+                    {toPersianDigits(Math.round(fontScale * 100))}٪
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
-                    onClick={handleClearBiometrics}
-                    className="px-3.5 py-2.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center gap-1.5"
+                    onClick={() => setFontScale(fontScale - 0.05)}
+                    className="min-h-[44px] rounded-xl border border-[#e5dde8] hover:border-[#62205f] bg-[#fcfaff] text-xs font-bold text-[#341648] flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>حذف اثر انگشت‌های دستگاه</span>
+                    <Minus className="w-4 h-4" />
+                    <span>کوچک‌تر</span>
                   </button>
-                )}
-              </div>
-            </div>
-          )}
 
-          {biometricMsg && (
-            <div
-              className={`p-3 rounded-xl text-xs font-semibold border ${
-                biometricMsg.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-rose-50 border-rose-200 text-rose-800'
-              }`}
-            >
-              {biometricMsg.text}
-            </div>
-          )}
-        </section>
+                  <button
+                    type="button"
+                    onClick={() => setFontScale(1)}
+                    className={`min-h-[44px] rounded-xl border text-xs font-bold transition-colors ${
+                      Math.round(fontScale * 100) === 100
+                        ? 'border-[#62205f] bg-purple-50 text-[#62205f]'
+                        : 'border-[#e5dde8] bg-white text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    پیش‌فرض (۱۰۰٪)
+                  </button>
 
-        </>}
-        {googleOnly && isSenior && <>
-        <section className="bg-white rounded-3xl p-5 border border-[#e5dde8] shadow-xs space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div><h3 className="text-sm font-bold text-[#341648]">مدیریت انتشار بروزرسانی</h3><p className="text-xs text-gray-500 mt-1">هر بیلد جدید خودکار در بخش Releases گیت‌هاب ساخته می‌شود، اما تا زمان فعال‌سازی دستی شما، پیام بروزرسانی به مدیران دیگر نمایش داده نمی‌شود. شماره نسخه را وارد کنید تا لینک همان APK پر شود.</p></div>
-            <span className={`text-xs font-bold px-3 py-1.5 rounded-full ${releaseEnabled ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-600'}`}>{releaseEnabled ? 'انتشار فعال' : 'انتشار متوقف'}</span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="text-xs font-semibold text-gray-600 space-y-1 block"><span>شماره نسخه</span><input value={releaseVersion} onChange={e => handleReleaseVersionChange(e.target.value)} placeholder="2.24.0" dir="ltr" className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm font-mono" /></label>
-            <label className="text-xs font-semibold text-gray-600 space-y-1 block"><span>لینک مستقیم APK</span><input value={releaseApkUrl} onChange={e => setReleaseApkUrl(e.target.value)} placeholder="https://.../SchoolFinanceApp-latest.apk" dir="ltr" className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-xs font-mono" /></label>
-          </div>
-          <fieldset className="space-y-2">
-            <legend className="text-xs font-semibold text-gray-600">نوع بروزرسانی برای کاربران</legend>
-            <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => setReleaseForce(false)} aria-pressed={!releaseForce}
-                className={`rounded-xl border px-3 py-2.5 text-xs font-bold ${!releaseForce ? 'border-[#62205f] bg-purple-50 text-[#341648]' : 'border-gray-200 text-gray-600'}`}>
-                اختیاری<span className="block font-normal text-[11px] text-gray-500 mt-0.5">کاربر می‌تواند «بعداً» بزند</span>
-              </button>
-              <button type="button" onClick={() => setReleaseForce(true)} aria-pressed={releaseForce}
-                className={`rounded-xl border px-3 py-2.5 text-xs font-bold ${releaseForce ? 'border-rose-500 bg-rose-50 text-rose-800' : 'border-gray-200 text-gray-600'}`}>
-                اجباری<span className="block font-normal text-[11px] text-gray-500 mt-0.5">تا نصب نسخه جدید امکان کار نیست</span>
-              </button>
-            </div>
-          </fieldset>
-          <label className="text-xs font-semibold text-gray-600 space-y-1 block"><span>تغییرات نسخه</span><textarea value={releaseNotes} onChange={e => setReleaseNotes(e.target.value)} rows={3} className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm" placeholder="شرح تغییرات این نسخه..." /></label>
-          <div className="flex flex-col sm:flex-row gap-2">
-            <button type="button" disabled={releaseBusy} onClick={() => saveReleaseSettings(true)} className="flex-1 rounded-xl bg-emerald-700 text-white px-4 py-3 text-sm font-bold disabled:opacity-50">{releaseBusy ? 'در حال ذخیره...' : 'فعال‌سازی انتشار برای همه مدیران'}</button>
-            <button type="button" disabled={releaseBusy} onClick={() => saveReleaseSettings(false)} className="flex-1 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 px-4 py-3 text-sm font-bold disabled:opacity-50">توقف / لغو انتشار</button>
-          </div>
-          {saveFeedback && <div className="rounded-xl bg-blue-50 border border-blue-100 text-blue-800 p-3 text-xs">{saveFeedback}</div>}
-        </section>
-
-        {/* Google Sheets Cloud Connection Section */}
-        <div className="bg-white rounded-3xl p-6 border border-[#e5dde8] shadow-xs space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#e5dde8] pb-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center shadow-xs">
-                <Database className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-[#341648]">اتصال به Google Sheets (پایگاه داده زنده)</h3>
-                <p className="text-xs text-gray-500">ارتباط مستقیم و رایگان با فایل شیت اطلاعات دانش‌آموزان و تراکنش‌های مالی</p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span
-                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
-                  isConnectedToGoogleSheets
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'bg-amber-100 text-amber-800'
-                }`}
-              >
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    isConnectedToGoogleSheets ? 'bg-emerald-600 animate-pulse' : 'bg-amber-500'
-                  }`}
-                />
-                {isConnectedToGoogleSheets ? 'متصل به گوگل شیت' : 'در انتظار اتصال'}
-              </span>
-            </div>
-          </div>
-
-          {/* Account & OAuth Connection Card */}
-          <div className="bg-[#fcfaff] rounded-2xl p-4 border border-[#ede5ef] space-y-3">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-              <div>
-                <div className="text-xs font-bold text-[#341648] flex items-center gap-2">
-                  <Cloud className="w-4 h-4 text-purple-600" />
-                  <span>حساب کاربری Google متصل به شیت:</span>
+                  <button
+                    type="button"
+                    onClick={() => setFontScale(fontScale + 0.05)}
+                    className="min-h-[44px] rounded-xl border border-[#e5dde8] hover:border-[#62205f] bg-[#fcfaff] text-xs font-bold text-[#341648] flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>بزرگ‌تر</span>
+                  </button>
                 </div>
-                <div className="text-xs text-gray-600 mt-1">
-                  {googleUser ? (
-                    <span className="font-mono text-purple-900 font-bold">{googleUser.email || googleUser.displayName}</span>
-                  ) : (
-                    <span>هنوز به حساب گوگل متصل نشده‌اید. برای اتصال روی دکمه زیر کلیک کنید:</span>
-                  )}
+
+                <div className="rounded-xl bg-[#faf7fb] border border-[#eee6f0] px-3.5 py-2.5 text-gray-600 leading-relaxed">
+                  <span style={{ fontSize: `${12 * fontScale}px` }}>
+                    پیش‌نمایش متن: ثبت دریافت شهریه و هزینه‌های مراکز آموزشی مدرسة القرآن
+                  </span>
                 </div>
               </div>
+            </section>
 
-              {googleUser ? (
-                <button
-                  type="button"
-                  onClick={disconnectGoogle}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-all shadow-xs"
-                >
-                  قطع اتصال حساب گوگل
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={connectWithGoogle}
-                  disabled={syncStatus === 'syncing'}
-                  className="px-4 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold flex items-center gap-2 transition-all shadow-md active:scale-95"
-                >
-                  {syncStatus === 'syncing' ? (
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <ShieldCheck className="w-4 h-4" />
-                  )}
-                  <span>اتصال با حساب Google</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Spreadsheet ID configuration */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-[#341648]">شناسه فایل Google Sheet (Spreadsheet ID):</label>
-              <button
-                type="button"
-                onClick={handleResetDefaultSheet}
-                className="text-[11px] text-purple-700 hover:underline font-medium"
-              >
-                بازنشانی به شناسه پیش‌فرض مدرسة القرآن
-              </button>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="text"
-                value={inputSheetId}
-                onChange={(e) => setInputSheetId(e.target.value)}
-                placeholder="مثال: 1bFTL1edC-btgjp2KvvkwIM5WaJnycVFylTmFQQFRixk"
-                className="grow px-3.5 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-mono text-[#302735] focus:outline-hidden focus:border-purple-600 focus:ring-2 focus:ring-purple-600/20"
-                dir="ltr"
-              />
-              <button
-                type="button"
-                onClick={handleSaveSheetId}
-                className="px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-xl border border-gray-300 transition-all shrink-0"
-              >
-                ذخیره شناسه
-              </button>
-              <a
-                href={`https://docs.google.com/spreadsheets/d/${inputSheetId.trim()}`}
-                target="_blank"
-                rel="noreferrer"
-                className="px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-xl border border-emerald-200 transition-all shrink-0 flex items-center justify-center gap-1.5"
-                title="مشاهده شیت در گوگل شیتس"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>باز کردن شیت</span>
-              </a>
-            </div>
-
-            {saveFeedback && (
-              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-semibold flex items-center gap-2">
-                <Check className="w-4 h-4 text-emerald-600" />
-                <span>{saveFeedback}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Sync action button & Stats */}
-          <div className="p-4 rounded-2xl bg-gray-50 border border-[#e5dde8] space-y-4">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-              <div>
-                <div className="text-xs font-bold text-[#341648]">همگام‌سازی کامل داده‌ها:</div>
-                <div className="text-[11px] text-gray-500 mt-0.5">
-                  {lastSyncTime ? (
-                    <span>آخرین همگام‌سازی موفق: {lastSyncTime}</span>
-                  ) : (
-                    <span>داده‌ها هنوز از شیت بارگذاری نشده‌اند.</span>
-                  )}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleManualSync}
-                disabled={syncStatus === 'syncing'}
-                className="w-full sm:w-auto px-5 py-2.5 bg-[#62205f] hover:opacity-95 text-white font-bold text-xs rounded-xl shadow-md active:scale-95 transition-all flex items-center justify-center gap-2"
-                style={{ backgroundColor: accentColor }}
-              >
-                <RefreshCw className={`w-4 h-4 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
-                <span>
-                  {syncStatus === 'syncing'
-                    ? `در حال همگام‌سازی (${toPersianDigits(syncProgress)}٪)...`
-                    : 'همگام‌سازی و بارگذاری زنده از Google Sheets'}
-                </span>
-              </button>
-            </div>
-
-            {/* Live Progress Bar in Settings Screen */}
-            {syncStatus === 'syncing' && (
-              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-2 animate-in fade-in duration-200">
-                <div className="flex items-center justify-between text-xs text-amber-900 font-bold">
-                  <div className="flex items-center gap-2">
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-600 shrink-0" />
-                    <span>{syncStageText || 'ارسال و دریافت اطلاعات از گوگل شیت...'}</span>
-                  </div>
-                  <span className="font-mono tabular-nums text-xs font-black">{toPersianDigits(syncProgress)}٪</span>
-                </div>
-                <div className="w-full h-2 bg-amber-200/70 rounded-full overflow-hidden">
+            {/* Software Update Checker */}
+            <section className="bg-white rounded-2xl p-4 sm:p-5 border border-[#e5dde8] space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
                   <div
-                    className="h-full bg-gradient-to-r from-amber-500 via-purple-600 to-emerald-500 transition-all duration-300 ease-out rounded-full"
-                    style={{ width: `${Math.max(6, syncProgress)}%` }}
-                  />
+                    className="w-9 h-9 rounded-xl bg-[#f6f1f8] flex items-center justify-center shrink-0"
+                    style={{ color: accentColor }}
+                  >
+                    <Download className="w-4.5 h-4.5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black text-[#341648]">بروزرسانی برنامه</h3>
+                    <p className="text-[11px] text-gray-500 tabular-nums">
+                      نسخه نصب‌شده روی دستگاه: {toPersianDigits(appVersion)}
+                    </p>
+                  </div>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={handleCheckUpdate}
+                  disabled={checkingUpdate}
+                  className="min-h-[42px] px-4 py-2 rounded-xl border border-[#e5dde8] hover:border-[#62205f] bg-[#fcfaff] hover:bg-purple-50/50 text-xs font-bold text-[#341648] flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-4 h-4 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                  <span>{checkingUpdate ? 'در حال بررسی...' : 'بررسی نسخه جدید'}</span>
+                </button>
               </div>
-            )}
 
-            {syncError && (
-              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs font-semibold flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                <span>{syncError}</span>
+              {updateMsg && (
+                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs leading-6 font-medium">
+                  {updateMsg}
+                </div>
+              )}
+            </section>
+
+            {/* Sign Out CTA */}
+            <button
+              type="button"
+              onClick={logout}
+              className="w-full min-h-[48px] py-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-all"
+            >
+              <LogOut className="w-4.5 h-4.5" />
+              <span>خروج از حساب کاربری</span>
+            </button>
+          </>
+        )}
+
+        {googleOnly && isSenior && (
+          <>
+            {/* Unified Google Sheets Sync & Config */}
+            <section className="bg-white rounded-2xl p-4 sm:p-6 border border-[#e5dde8] space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#f0e9f2] pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                    <Database className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black text-[#341648]">همگام‌سازی و پایگاه داده Google Sheets</h3>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      {lastSyncTime
+                        ? `آخرین همگام‌سازی موفق: ${lastSyncTime}`
+                        : 'داده‌ها هنوز از شیت بارگذاری نشده‌اند.'}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleManualSync}
+                  disabled={syncStatus === 'syncing'}
+                  className="w-full sm:w-auto min-h-[42px] px-4 py-2 text-white font-bold text-xs rounded-xl shadow-xs active:scale-[0.98] transition-all flex items-center justify-center gap-2 disabled:opacity-60"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  <RefreshCw className={`w-4 h-4 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
+                  <span className="tabular-nums">
+                    {syncStatus === 'syncing'
+                      ? `در حال همگام‌سازی (${toPersianDigits(syncProgress)}٪)...`
+                      : 'همگام‌سازی کامل با شیت'}
+                  </span>
+                </button>
               </div>
-            )}
 
-            {syncStats && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2">
-                <div className="bg-white p-3 rounded-xl border border-gray-200 text-center">
-                  <div className="text-gray-400 text-[10px] flex items-center justify-center gap-1">
-                    <Users className="w-3 h-3 text-indigo-500" />
-                    <span>دانش‌آموزان شیت</span>
+              {syncStatus === 'syncing' && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between text-xs text-amber-900 font-bold">
+                    <div className="flex items-center gap-2">
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-600 shrink-0" />
+                      <span>{syncStageText || 'ارسال و دریافت اطلاعات از گوگل شیت...'}</span>
+                    </div>
+                    <span className="font-mono tabular-nums text-xs font-black">
+                      {toPersianDigits(syncProgress)}٪
+                    </span>
                   </div>
-                  <div className="text-base font-black text-gray-800 mt-1">{syncStats.studentsCount}</div>
+                  <div className="w-full h-1.5 bg-amber-200/70 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-amber-600 transition-all duration-300 ease-out rounded-full"
+                      style={{ width: `${Math.max(6, syncProgress)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {syncError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{syncError}</span>
+                </div>
+              )}
+
+              {syncStats && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="bg-[#fcfaff] p-3 rounded-xl border border-[#e5dde8] text-center">
+                    <div className="text-gray-500 text-[11px] flex items-center justify-center gap-1">
+                      <Users className="w-3.5 h-3.5 text-indigo-500" />
+                      <span>دانش‌آموزان</span>
+                    </div>
+                    <div className="text-base font-black text-[#341648] mt-1 tabular-nums">
+                      {toPersianDigits(syncStats.studentsCount)}
+                    </div>
+                  </div>
+
+                  <div className="bg-[#fcfaff] p-3 rounded-xl border border-[#e5dde8] text-center">
+                    <div className="text-gray-500 text-[11px] flex items-center justify-center gap-1">
+                      <CreditCard className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>تراکنش‌ها</span>
+                    </div>
+                    <div className="text-base font-black text-[#341648] mt-1 tabular-nums">
+                      {toPersianDigits(syncStats.transactionsCount)}
+                    </div>
+                  </div>
+
+                  <div className="bg-[#fcfaff] p-3 rounded-xl border border-[#e5dde8] text-center">
+                    <div className="text-gray-500 text-[11px] flex items-center justify-center gap-1">
+                      <Receipt className="w-3.5 h-3.5 text-amber-500" />
+                      <span>چک‌ها</span>
+                    </div>
+                    <div className="text-base font-black text-[#341648] mt-1 tabular-nums">
+                      {toPersianDigits(syncStats.chequesCount)}
+                    </div>
+                  </div>
+
+                  <div className="bg-[#fcfaff] p-3 rounded-xl border border-[#e5dde8] text-center">
+                    <div className="text-gray-500 text-[11px] flex items-center justify-center gap-1">
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-rose-500" />
+                      <span>هزینه‌ها</span>
+                    </div>
+                    <div className="text-base font-black text-[#341648] mt-1 tabular-nums">
+                      {toPersianDigits(syncStats.expensesCount)}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Spreadsheet ID configuration */}
+              <div className="space-y-2.5 pt-2 border-t border-[#f0e9f2]">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-[#341648]">شناسه فایل Google Sheet:</label>
+                  <button
+                    type="button"
+                    onClick={handleResetDefaultSheet}
+                    className="text-[11px] text-[#62205f] hover:underline font-bold"
+                  >
+                    بازنشانی به شناسه پیش‌فرض
+                  </button>
                 </div>
 
-                <div className="bg-white p-3 rounded-xl border border-gray-200 text-center">
-                  <div className="text-gray-400 text-[10px] flex items-center justify-center gap-1">
-                    <CreditCard className="w-3 h-3 text-emerald-500" />
-                    <span>تراکنش‌ها و شهریه</span>
-                  </div>
-                  <div className="text-base font-black text-gray-800 mt-1">{syncStats.transactionsCount}</div>
-                </div>
-
-                <div className="bg-white p-3 rounded-xl border border-gray-200 text-center">
-                  <div className="text-gray-400 text-[10px] flex items-center justify-center gap-1">
-                    <Receipt className="w-3 h-3 text-amber-500" />
-                    <span>چک‌های صیادی</span>
-                  </div>
-                  <div className="text-base font-black text-gray-800 mt-1">{syncStats.chequesCount}</div>
-                </div>
-
-                <div className="bg-white p-3 rounded-xl border border-gray-200 text-center">
-                  <div className="text-gray-400 text-[10px] flex items-center justify-center gap-1">
-                    <FileSpreadsheet className="w-3 h-3 text-rose-500" />
-                    <span>هزینه‌های ثبت‌شده</span>
-                  </div>
-                  <div className="text-base font-black text-gray-800 mt-1">{syncStats.expensesCount}</div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Apps Script Web App Endpoint Alternative */}
-          <div className="pt-2 border-t border-gray-100">
-            <details className="text-xs text-gray-600 group">
-              <summary className="font-bold text-[#341648] cursor-pointer hover:text-purple-700 flex items-center gap-2 select-none">
-                <span>➕ تنظیمات پیشرفته نشانی Google Apps Script Web App (اختیاری)</span>
-              </summary>
-              <div className="mt-3 p-4 bg-gray-50 rounded-2xl border border-gray-200 space-y-3">
-                <p className="text-[11px] text-gray-500 leading-relaxed">
-                  اگر اسکریپت <code className="bg-gray-200 px-1 py-0.5 rounded font-mono">SchoolFinanceApp_GoogleAppsScript_FINAL.gs</code> را در Extensions &gt; Apps Script منتشر کرده‌اید، می‌توانید آدرس /exec را در زیر وارد کنید:
-                </p>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
-                    value={inputWebAppUrl}
-                    onChange={(e) => setInputWebAppUrl(e.target.value)}
-                    placeholder="https://script.google.com/macros/s/.../exec"
-                    className="grow px-3 py-2 bg-white rounded-xl border border-gray-300 text-xs font-mono"
+                    value={inputSheetId}
+                    onChange={(e) => setInputSheetId(e.target.value)}
+                    placeholder="1bFTL1edC-btgjp2KvvkwIM5WaJnycVFylTmFQQFRixk"
+                    className="grow px-3.5 py-2.5 bg-[#fcfaff] rounded-xl border border-[#e5dde8] text-xs font-mono text-[#302735] focus:outline-hidden focus:border-[#62205f]"
                     dir="ltr"
                   />
                   <button
                     type="button"
-                    onClick={handleSaveWebAppUrl}
-                    className="px-4 py-2 bg-purple-700 hover:bg-purple-800 text-white rounded-xl text-xs font-bold"
+                    onClick={handleSaveSheetId}
+                    className="min-h-[40px] px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-xl border border-gray-300 transition-colors shrink-0"
                   >
-                    ذخیره نشانی
+                    ذخیره شناسه
                   </button>
+                  <a
+                    href={`https://docs.google.com/spreadsheets/d/${inputSheetId.trim()}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="min-h-[40px] px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-xl border border-emerald-200 transition-colors shrink-0 flex items-center justify-center gap-1.5"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>باز کردن شیت</span>
+                  </a>
                 </div>
               </div>
-            </details>
-          </div>
-        </div>
 
-        </>}
-        {!googleOnly && <>
-        {/* Color Theme Selector matching Android themeIndex */}
-        <div className="bg-white rounded-3xl p-6 border border-[#e5dde8] shadow-xs space-y-4">
-          <div className="text-sm font-bold text-[#341648] flex items-center gap-2">
-            <Palette className="w-5 h-5 text-[#62205f]" style={{ color: accentColor }} />
-            <span>تم و رنگ‌بندی محیط کاربری</span>
-          </div>
+              {/* Advanced Apps Script Endpoint */}
+              <details className="pt-2 border-t border-[#f0e9f2] text-xs text-gray-600 group">
+                <summary className="font-bold text-[#341648] cursor-pointer hover:text-[#62205f] flex items-center justify-between select-none py-1">
+                  <span>تنظیمات نشانی Google Apps Script Web App</span>
+                  <ChevronDown className="w-4 h-4 text-gray-400 group-open:rotate-180 transition-transform" />
+                </summary>
+                <div className="mt-3 p-3.5 bg-[#fcfaff] rounded-xl border border-[#e5dde8] space-y-2.5">
+                  <p className="text-[11px] text-gray-500 leading-relaxed">
+                    در صورت انتشار نسخه شخصی Apps Script، نشانی /exec را در کادر زیر وارد و ذخیره کنید:
+                  </p>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={inputWebAppUrl}
+                      onChange={(e) => setInputWebAppUrl(e.target.value)}
+                      placeholder="https://script.google.com/macros/s/.../exec"
+                      className="grow px-3 py-2 bg-white rounded-xl border border-[#e5dde8] text-xs font-mono"
+                      dir="ltr"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveWebAppUrl}
+                      className="min-h-[40px] px-4 py-2 bg-[#62205f] text-white rounded-xl text-xs font-bold"
+                      style={{ backgroundColor: accentColor }}
+                    >
+                      ذخیره نشانی
+                    </button>
+                  </div>
+                </div>
+              </details>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            {THEME_NAMES.map((t, idx) => (
-              <button
-                key={t.name}
-                type="button"
-                onClick={() => setThemeIndex(idx)}
-                className={`p-3 rounded-2xl border text-xs font-bold flex items-center gap-2.5 transition-all text-right ${
-                  themeIndex === idx
-                    ? 'border-gray-900 shadow-md ring-2 ring-[#62205f]/20 bg-[#fcfaff]'
-                    : 'border-[#e5dde8] hover:border-gray-400 bg-white'
-                }`}
-              >
-                <div
-                  className="w-5 h-5 rounded-full shadow-inner shrink-0"
-                  style={{ backgroundColor: t.color }}
+              {saveFeedback && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-semibold flex items-center gap-2">
+                  <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>{saveFeedback}</span>
+                </div>
+              )}
+            </section>
+
+            {/* App Release Manager */}
+            <section className="bg-white rounded-2xl p-4 sm:p-6 border border-[#e5dde8] space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-black text-[#341648]">مدیریت انتشار بروزرسانی</h3>
+                  <p className="text-xs text-gray-500 mt-1 leading-relaxed">
+                    نسخه‌های جدید پس از فعال‌سازی در این بخش به سایر مدیران نمایش داده می‌شوند.
+                  </p>
+                </div>
+                <span
+                  className={`text-xs font-bold px-2.5 py-1 rounded-lg border shrink-0 ${
+                    releaseEnabled
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-gray-100 text-gray-600 border-gray-200'
+                  }`}
+                >
+                  {releaseEnabled ? 'انتشار فعال' : 'متوقف'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="text-xs font-bold text-gray-600 space-y-1 block">
+                  <span>شماره نسخه</span>
+                  <input
+                    value={releaseVersion}
+                    onChange={(e) => handleReleaseVersionChange(e.target.value)}
+                    placeholder="2.24.0"
+                    dir="ltr"
+                    className="w-full rounded-xl border border-[#e5dde8] bg-[#fcfaff] px-3 py-2.5 text-sm font-mono"
+                  />
+                </label>
+                <label className="text-xs font-bold text-gray-600 space-y-1 block">
+                  <span>لینک مستقیم APK</span>
+                  <input
+                    value={releaseApkUrl}
+                    onChange={(e) => setReleaseApkUrl(e.target.value)}
+                    placeholder="https://.../SchoolFinanceApp-latest.apk"
+                    dir="ltr"
+                    className="w-full rounded-xl border border-[#e5dde8] bg-[#fcfaff] px-3 py-2.5 text-xs font-mono"
+                  />
+                </label>
+              </div>
+
+              <fieldset className="space-y-2">
+                <legend className="text-xs font-bold text-gray-600">نوع بروزرسانی</legend>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReleaseForce(false)}
+                    aria-pressed={!releaseForce}
+                    className={`rounded-xl border px-3 py-2.5 text-xs font-bold ${
+                      !releaseForce ? 'border-[#62205f] bg-purple-50 text-[#341648]' : 'border-[#e5dde8] text-gray-600'
+                    }`}
+                  >
+                    اختیاری
+                    <span className="block font-normal text-[11px] text-gray-500 mt-0.5">کاربر می‌تواند رد کند</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReleaseForce(true)}
+                    aria-pressed={releaseForce}
+                    className={`rounded-xl border px-3 py-2.5 text-xs font-bold ${
+                      releaseForce ? 'border-rose-500 bg-rose-50 text-rose-800' : 'border-[#e5dde8] text-gray-600'
+                    }`}
+                  >
+                    اجباری
+                    <span className="block font-normal text-[11px] text-gray-500 mt-0.5">نیاز به نصب فوری</span>
+                  </button>
+                </div>
+              </fieldset>
+
+              <label className="text-xs font-bold text-gray-600 space-y-1 block">
+                <span>تغییرات نسخه</span>
+                <textarea
+                  value={releaseNotes}
+                  onChange={(e) => setReleaseNotes(e.target.value)}
+                  rows={3}
+                  className="w-full rounded-xl border border-[#e5dde8] bg-[#fcfaff] px-3 py-2.5 text-sm"
+                  placeholder="شرح تغییرات این نسخه..."
                 />
-                <span className="truncate">{t.name}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+              </label>
 
-        {/* Font Size Scaler matching Android fontScale minus/plus A buttons */}
-        <div className="bg-white rounded-3xl p-6 border border-[#e5dde8] shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="text-sm font-bold text-[#341648] flex items-center gap-2">
-              <Type className="w-5 h-5 text-[#62205f]" style={{ color: accentColor }} />
-              <span>اندازه قلم و نوشته‌ها</span>
-            </div>
-            <span className="text-xs font-bold text-gray-600 bg-gray-100 px-3 py-1 rounded-xl">
-              اندازه فعلی: {Math.round(fontScale * 100)}٪
-            </span>
-          </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button
+                  type="button"
+                  disabled={releaseBusy}
+                  onClick={() => saveReleaseSettings(true)}
+                  className="flex-1 min-h-[42px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2.5 text-xs font-bold disabled:opacity-50"
+                >
+                  {releaseBusy ? 'در حال ذخیره...' : 'فعال‌سازی انتشار برای مدیران'}
+                </button>
+                <button
+                  type="button"
+                  disabled={releaseBusy}
+                  onClick={() => saveReleaseSettings(false)}
+                  className="flex-1 min-h-[42px] rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 px-4 py-2.5 text-xs font-bold disabled:opacity-50"
+                >
+                  توقف / لغو انتشار
+                </button>
+              </div>
+            </section>
+          </>
+        )}
 
-          <div className="flex items-center justify-center gap-4 py-2">
-            <button
-              onClick={() => setFontScale(fontScale - 0.05)}
-              className="w-20 h-20 rounded-2xl border-2 border-[#e5dde8] hover:border-[#62205f] bg-white flex flex-col items-center justify-center active:scale-95 transition-all shadow-xs group"
-              title="کوچک‌تر کردن نوشته‌ها"
-            >
-              <span className="text-xl font-black text-gray-600 group-hover:text-[#62205f]">➖</span>
-              <span className="text-sm font-bold text-gray-500">A</span>
-            </button>
-
-            <button
-              onClick={() => setFontScale(1)}
-              className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-500 hover:bg-gray-100 transition-colors"
-            >
-              پیش‌فرض (۱۰۰٪)
-            </button>
-
-            <button
-              onClick={() => setFontScale(fontScale + 0.05)}
-              className="w-20 h-20 rounded-2xl border-2 border-[#e5dde8] hover:border-[#62205f] bg-white flex flex-col items-center justify-center active:scale-95 transition-all shadow-xs group"
-              title="بزرگ‌تر کردن نوشته‌ها"
-            >
-              <span className="text-xl font-black text-gray-600 group-hover:text-[#62205f]">➕</span>
-              <span className="text-base font-black text-gray-800 group-hover:text-[#62205f]">A</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Cloud & Service Architecture Note */}
-        <div className="bg-[#fcfaff] rounded-3xl p-5 border border-[#ede5ef] space-y-2 text-xs text-gray-600 leading-relaxed">
-          <div className="font-bold text-[#341648] flex items-center gap-2">
-            <Server className="w-4 h-4 text-[#62205f]" style={{ color: accentColor }} />
-            <span>مشخصات فنی و زیرساخت ابری</span>
-          </div>
-          <div>پایگاه داده زنده: Google Sheets (شناسه: {spreadsheetId})</div>
-          <div>احراز هویت و امنیت: Google Workspace OAuth 2.0 و رمزنگاری AES-GCM</div>
-          <div>پیوست‌ها و اسناد: Google Drive Folder (SchoolFinanceApp_Attachments)</div>
-        </div>
-
-        {/* Logout Button */}
-        <button
-          onClick={logout}
-          className="w-full py-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 font-bold text-sm flex items-center justify-center gap-2 active:scale-98 transition-all"
-        >
-          <LogOut className="w-5 h-5" />
-          خروج از حساب کاربری
-        </button>
-        </>}
         {googleOnly && !isSenior && (
           <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm font-bold text-rose-800">
             این صفحه فقط برای مدیر ارشد قابل دسترسی است.

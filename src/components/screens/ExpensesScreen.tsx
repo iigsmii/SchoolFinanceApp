@@ -94,7 +94,7 @@ export const ExpensesScreen: React.FC = () => {
     rejectTransaction,
     addCategory,
     toggleCategory,
-    setCurrentScreen,
+    goBack,
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
@@ -119,7 +119,7 @@ export const ExpensesScreen: React.FC = () => {
     setIsModalOpen(false);
     if (linkedBankExpense?.return_to === 'bank_todo') {
       setLinkedBankExpense(null);
-      setCurrentScreen('bank_todo');
+      goBack();
     }
   });
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
@@ -727,7 +727,7 @@ export const ExpensesScreen: React.FC = () => {
       setLinkedBankExpense(null);
       setIsModalOpen(false);
       if (shouldReturnToTodo) {
-        setCurrentScreen('bank_todo');
+        goBack();
       }
     } catch (err) {
       setFormError(String(err));
@@ -1338,7 +1338,7 @@ export const ExpensesScreen: React.FC = () => {
                   setIsModalOpen(false);
                   if (linkedBankExpense?.return_to === 'bank_todo') {
                     setLinkedBankExpense(null);
-                    setCurrentScreen('bank_todo');
+                    goBack();
                   }
                 }}
                 className="text-gray-400 hover:text-gray-600 p-1 rounded-xl"
@@ -1559,7 +1559,7 @@ export const ExpensesScreen: React.FC = () => {
                     setIsModalOpen(false);
                     if (linkedBankExpense?.return_to === 'bank_todo') {
                       setLinkedBankExpense(null);
-                      setCurrentScreen('bank_todo');
+                      goBack();
                     }
                   }}
                   className="py-3 px-4 rounded-xl text-gray-700 bg-gray-100 hover:bg-gray-200 active:scale-95 transition-all text-sm font-semibold"

@@ -30,14 +30,13 @@ import {
   Landmark,
   AlertCircle,
   FileText,
-  Cloud,
   Database,
   RefreshCw,
   CheckCircle2,
   MessageSquare,
   GraduationCap,
-  Upload,
   X,
+  ArrowRight,
   ArrowUpDown,
   TrendingUp,
   Lock,
@@ -102,6 +101,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
   const {
     currentUser,
     setCurrentScreen,
+    goBack,
     accentColor,
     schools,
     students,
@@ -109,7 +109,6 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     cheques,
     bankTransactions,
     getStudentBalance,
-    isConnectedToGoogleSheets,
     syncStatus,
     syncProgress,
     syncStageText,
@@ -120,8 +119,6 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     dismissFailedSync,
     lastSyncTime,
     syncWithGoogleSheets,
-    connectWithGoogle,
-    loadOfflineExcel,
     feedbacks,
     staffMembers,
     smsLogs,
@@ -139,7 +136,6 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
   const [openFailedKey, setOpenFailedKey] = useState<string | null>(null);
   const openFailed = openFailedKey ? failedSyncItems.find((i) => i.key === openFailedKey) : undefined;
 
-  const [offlineSuccessNotice, setOfflineSuccessNotice] = useState<string | null>(null);
   const [contributionSuccessNotice, setContributionSuccessNotice] = useState<string | null>(null);
 
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
@@ -216,16 +212,6 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
   const openAlertCheque = (chequeId: number, tab: 'review' | 'collect') => {
     setNavHint('cheques', `${tab}:cheque:${chequeId}`);
     setCurrentScreen('cheques');
-  };
-
-  const handleOfflineExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const ok = await loadOfflineExcel(file);
-    if (ok) {
-      setOfflineSuccessNotice('اطلاعات شیت با موفقیت از فایل اکسل در نرم‌افزار بارگذاری شد.');
-    }
-    e.target.value = '';
   };
 
   const baseStudents = useMemo(() => {
@@ -681,10 +667,11 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           </div>
           <button
             type="button"
-            onClick={() => setCurrentScreen('dashboard')}
-            className="px-3.5 py-2 min-h-[40px] rounded-xl bg-purple-50 hover:bg-purple-100 border border-purple-200 text-[#62205f] text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
+            onClick={goBack}
+            className="px-3.5 py-2 min-h-[40px] rounded-xl bg-purple-50 hover:bg-purple-100 border border-purple-200 text-[#62205f] text-xs font-bold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5"
           >
-            بازگشت به داشبورد
+            <ArrowRight className="w-4 h-4" />
+            <span>بازگشت به صفحه قبل</span>
           </button>
         </div>
       )}
@@ -713,43 +700,22 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <label
-                className="min-h-[40px] px-2.5 py-1.5 rounded-2xl bg-white hover:bg-gray-50 text-[#341648] border border-[#e5dde8] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-2xs transition-colors"
-                title="بارگذاری فایل اکسل آفلاین"
+              <button
+                type="button"
+                onClick={() => syncWithGoogleSheets()}
+                disabled={syncStatus === 'syncing'}
+                className={`min-h-[40px] px-3.5 py-1.5 rounded-2xl text-white text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-colors disabled:opacity-60 ${
+                  syncStatus === 'syncing'
+                    ? 'bg-amber-600'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+                title={lastSyncTime ? `آخرین همگام‌سازی: ${lastSyncTime}` : 'همگام‌سازی با شیت'}
               >
-                <Upload className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span className="hidden sm:inline">اکسل</span>
-                <input
-                  type="file"
-                  accept=".xlsx,.xls,.csv"
-                  onChange={handleOfflineExcelUpload}
-                  className="hidden"
-                />
-              </label>
-
-              {isConnectedToGoogleSheets ? (
-                <button
-                  type="button"
-                  onClick={() => syncWithGoogleSheets()}
-                  disabled={syncStatus === 'syncing'}
-                  className="min-h-[40px] px-3 py-1.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-colors disabled:opacity-60"
-                  title={lastSyncTime ? `آخرین همگام‌سازی: ${lastSyncTime}` : 'همگام‌سازی ابری'}
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
-                  <span className="tabular-nums">{syncStatus === 'syncing' ? `${toPersianDigits(syncProgress)}٪` : 'همگام‌سازی'}</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => connectWithGoogle()}
-                  disabled={syncStatus === 'syncing'}
-                  className="min-h-[40px] px-3 py-1.5 rounded-2xl text-white text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-60"
-                  style={{ backgroundColor: accentColor }}
-                >
-                  <Cloud className="w-3.5 h-3.5 shrink-0" />
-                  <span>اتصال ابری</span>
-                </button>
-              )}
+                <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
+                <span className="tabular-nums">
+                  {syncStatus === 'syncing' ? `${toPersianDigits(syncProgress)}٪` : 'همگام‌سازی'}
+                </span>
+              </button>
 
               <button
                 type="button"
@@ -783,24 +749,14 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           )}
 
           {/* Toast Notices */}
-          {(offlineSuccessNotice || contributionSuccessNotice) && (
+          {contributionSuccessNotice && (
             <div className="space-y-1.5" dir="rtl">
-              {offlineSuccessNotice && (
-                <div className="px-3.5 py-2.5 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-900 text-xs font-semibold flex items-center justify-between gap-2">
-                  <span className="truncate">{offlineSuccessNotice}</span>
-                  <button type="button" onClick={() => setOfflineSuccessNotice(null)} className="text-emerald-700 p-1">
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-              {contributionSuccessNotice && (
-                <div className="px-3.5 py-2.5 bg-teal-50 border border-teal-200 rounded-2xl text-teal-900 text-xs font-semibold flex items-center justify-between gap-2">
-                  <span className="truncate">{contributionSuccessNotice}</span>
-                  <button type="button" onClick={() => setContributionSuccessNotice(null)} className="text-teal-700 p-1">
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
+              <div className="px-3.5 py-2.5 bg-teal-50 border border-teal-200 rounded-2xl text-teal-900 text-xs font-semibold flex items-center justify-between gap-2">
+                <span className="truncate">{contributionSuccessNotice}</span>
+                <button type="button" onClick={() => setContributionSuccessNotice(null)} className="text-teal-700 p-1">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           )}
 

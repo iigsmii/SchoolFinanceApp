@@ -1,7 +1,7 @@
 import React from 'react';
 import appLogo from '../assets/images/quran_school_finance_logo_1792312844966.jpg';
 import { useApp } from '../context/AppContext';
-import { ArrowRight, UserCircle, Settings, Cloud, RefreshCw, CheckCircle2 } from 'lucide-react';
+import { ArrowRight, UserCircle, Settings, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { FailedSyncDialog } from './FailedSyncDialog';
 import { describeFailedItem } from '../utils/outboxDescribe';
@@ -12,19 +12,19 @@ import { toPersianDigits } from '../utils/jalali';
 interface HeaderProps {
   title: string;
   showBack?: boolean;
+  onBack?: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ title, showBack = true }) => {
+export const Header: React.FC<HeaderProps> = ({ title, showBack = true, onBack }) => {
   const {
     currentUser,
     setCurrentScreen,
     accentColor,
-    isConnectedToGoogleSheets,
     syncStatus,
     syncProgress,
     syncStageText,
+    lastSyncTime,
     syncWithGoogleSheets,
-    connectWithGoogle,
     goBack,
     pendingSyncCount,
     failedSyncItems,
@@ -41,11 +41,7 @@ export const Header: React.FC<HeaderProps> = ({ title, showBack = true }) => {
   const openFailed = openFailedKey ? failedSyncItems.find((i) => i.key === openFailedKey) : undefined;
 
   const handleSyncClick = async () => {
-    if (isConnectedToGoogleSheets) {
-      await syncWithGoogleSheets();
-    } else {
-      await connectWithGoogle();
-    }
+    await syncWithGoogleSheets();
   };
 
   return (
@@ -64,9 +60,11 @@ export const Header: React.FC<HeaderProps> = ({ title, showBack = true }) => {
         <div className="flex items-center gap-3">
           {showBack && (
             <button
-              onClick={goBack}
-              className="p-2 rounded-xl text-[#341648] hover:bg-white/80 active:scale-95 transition-all shadow-sm border border-[#e5dde8]"
+              type="button"
+              onClick={onBack || goBack}
+              className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-[#341648] hover:bg-white/80 active:scale-95 transition-all shadow-sm border border-[#e5dde8]"
               title="بازگشت به صفحه قبل"
+              aria-label="بازگشت به صفحه قبل"
             >
               <ArrowRight className="w-5 h-5" />
             </button>
@@ -91,22 +89,17 @@ export const Header: React.FC<HeaderProps> = ({ title, showBack = true }) => {
           {/* PWA Install Button */}
           <PWAInstallButton variant="header" />
 
-          {/* Cloud Sync Status Badge with Live Percentage */}
+          {/* Unified Sync Button */}
           <button
+            type="button"
             onClick={handleSyncClick}
             disabled={syncStatus === 'syncing'}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-all shadow-xs ${
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 min-h-[38px] rounded-xl border text-xs font-bold transition-all shadow-xs ${
               syncStatus === 'syncing'
                 ? 'bg-amber-50 text-amber-800 border-amber-300'
-                : isConnectedToGoogleSheets
-                ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
-                : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200'
+                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
             }`}
-            title={
-              isConnectedToGoogleSheets
-                ? 'متصل به Google Sheets - کلیک برای همگام‌سازی لحظه‌ای'
-                : 'اتصال به Google Sheets'
-            }
+            title={lastSyncTime ? `آخرین همگام‌سازی: ${lastSyncTime}` : 'همگام‌سازی با شیت'}
           >
             {syncStatus === 'syncing' ? (
               <>
@@ -116,16 +109,14 @@ export const Header: React.FC<HeaderProps> = ({ title, showBack = true }) => {
                   {toPersianDigits(syncProgress)}٪
                 </span>
               </>
-            ) : isConnectedToGoogleSheets ? (
-              <>
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span className="hidden md:inline">متصل به شیت</span>
-                <RefreshCw className="w-3 h-3 text-emerald-700 opacity-60 hover:opacity-100" />
-              </>
             ) : (
               <>
-                <Cloud className="w-3.5 h-3.5 text-indigo-600" />
-                <span className="hidden sm:inline">اتصال به شیت</span>
+                {lastSyncTime ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                )}
+                <span className="hidden sm:inline">همگام‌سازی</span>
               </>
             )}
           </button>

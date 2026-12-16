@@ -69,6 +69,7 @@ export const BankAccountsScreen: React.FC = () => {
     currentUser,
     accentColor,
     setCurrentScreen,
+    goBack,
     refreshBankData,
   } = useApp();
 
@@ -509,10 +510,11 @@ export const BankAccountsScreen: React.FC = () => {
             بخش حساب‌های بانکی و کارتخوان‌ها منحصراً در اختیار مدیریت ارشد مجموعه (جناب آقای گلزاری) می‌باشد.
           </p>
           <button
-            onClick={() => setCurrentScreen('dashboard')}
+            type="button"
+            onClick={goBack}
             className="w-full py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs transition-all shadow-sm active:scale-95"
           >
-            بازگشت به داشبورد
+            بازگشت به صفحه قبل
           </button>
         </div>
       </div>

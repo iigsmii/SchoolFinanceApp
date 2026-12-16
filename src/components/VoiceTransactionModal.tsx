@@ -312,7 +312,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     preferredKind: formKind,
     schools: accessibleSchools.map((s) => ({ id: s.id, name: s.name, code: s.code })),
     categories: activeCategories.map((c) => ({ id: String(c.id), name: c.name })),
-    students: scopedStudents.slice(0, 250).map((s) => ({
+    students: scopedStudents.map((s) => ({
       id: s.id,
       name: s.name,
       grade: s.grade,

@@ -172,6 +172,83 @@ try {
     assert.equal(normalized.tracking_code, '99887766554433221100');
   }
 
+  // 7. Spoken ordinal/cardinal Jalali dates, space-separated dates, yearless slash dates & دیشب
+  {
+    assert.deepEqual(
+      resolvePersianDateDetails('پانزدهم آذر شهریه علی یزدانی', '1405/09/15'),
+      { jalaliDate: '1405/09/15', explicit: true }
+    );
+    assert.deepEqual(
+      resolvePersianDateDetails('بیست و پنجم دی ماه ۱۴۰۵ شهریه', '1405/09/15'),
+      { jalaliDate: '1405/10/25', explicit: true }
+    );
+    assert.deepEqual(
+      resolvePersianDateDetails('اول بهمن هزینه کاغذ', '1405/09/15'),
+      { jalaliDate: '1405/11/01', explicit: true }
+    );
+    assert.deepEqual(
+      resolvePersianDateDetails('تاریخ 1405 9 25 واریز', '1405/09/15'),
+      { jalaliDate: '1405/09/25', explicit: true }
+    );
+    assert.deepEqual(
+      resolvePersianDateDetails('تاریخ 25/9 شهریه', '1405/09/15'),
+      { jalaliDate: '1405/09/25', explicit: true }
+    );
+    assert.deepEqual(
+      resolvePersianDateDetails('دیشب قبض برق', '1405/09/15'),
+      { jalaliDate: '1405/09/14', explicit: true }
+    );
+    assert.deepEqual(
+      resolvePersianDateDetails('ده روز پیش خرید ماژیک', '1405/09/15'),
+      { jalaliDate: '1405/09/05', explicit: true }
+    );
+  }
+
+  // 8. Month "دی" must NOT falsely match "-دی" surnames, and spaced compound names must match accurately
+  {
+    const extContext = {
+      ...sampleContext,
+      students: [
+        ...sampleContext.students,
+        { id: 104, name: 'امیرحسین رضایی', grade: 'پنجم', school_id: 2 },
+        { id: 105, name: 'امیرحسین محمدی', grade: 'پنجم', school_id: 1 },
+      ],
+    };
+    const res1 = parsePersianTransactionLocally(
+      'اول دی دو میلیون شهریه امیر حسین رضایی کد پیگیری 11223344',
+      extContext
+    );
+    assert.equal(res1.student_id, 104);
+    assert.equal(res1.student_name, 'امیرحسین رضایی');
+    assert.equal(res1.jalali_date, '1405/10/01');
+    assert.equal(res1.date_explicit, true);
+
+    // Normalizer recovers exact student & ordinal date when AI picks wrong student_id or omits date_explicit
+    const res2 = normalizeParsedVoiceTransaction(
+      {
+        transcript: 'بیست و یکم دی ماه سه میلیون شهریه زهرا کریمی کد پیگیری 44556677',
+        kind: 'tuition',
+        school_id: 1,
+        student_id: 102, // wrong AI student ID (فاطمه احمدی)
+        student_name: 'فاطمه احمدی',
+        amount_rial: 30_000_000,
+        currency_spoken: 'toman',
+        jalali_date: '',
+        date_explicit: false,
+        payment_source: 'petty_cash',
+        payment_method: 'کارت خوان',
+        tracking_code: '44556677',
+        description: 'شهریه',
+      },
+      extContext
+    );
+    assert.equal(res2.student_id, 103);
+    assert.equal(res2.student_name, 'زهرا کریمی');
+    assert.equal(res2.school_id, 3);
+    assert.equal(res2.jalali_date, '1405/10/21');
+    assert.equal(res2.date_explicit, true);
+  }
+
   console.log('ALL VOICE TRANSACTION PARSER TESTS PASSED');
 } finally {
   fs.rmSync(outDir, { recursive: true, force: true });

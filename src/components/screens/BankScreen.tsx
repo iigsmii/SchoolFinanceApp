@@ -1315,7 +1315,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
   return (
     <div className="min-h-screen bg-[#fcfafd] pb-24 text-gray-800">
-      <Header title={`تطبیق حساب: ${account.name}`} />
+      <Header title={`تطبیق حساب: ${account.name}`} onBack={onBack} />
 
       <main className="max-w-6xl mx-auto px-3 sm:px-5 py-6 space-y-6">
 
