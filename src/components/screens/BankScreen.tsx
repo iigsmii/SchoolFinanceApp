@@ -962,6 +962,8 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     if (!bankUploadReport) return;
     const parts = [
       bankUploadReport.skippedDuplicates > 0 ? `سرور ${bankUploadReport.skippedDuplicates} ردیف تکراری (قبلاً وارد شده) را نادیده گرفت` : '',
+      bankUploadReport.updated > 0 ? `${bankUploadReport.updated} ردیف موجود (تاریخ/ساعت اشتباه) اصلاح شد` : '',
+      bankUploadReport.invalidDate > 0 ? `${bankUploadReport.invalidDate} ردیف بدون تاریخ معتبر وارد نشد` : '',
       bankUploadReport.feesSkippedDuplicate > 0 ? `${bankUploadReport.feesSkippedDuplicate} کارمزد تکراری دوباره در هزینه‌ها ثبت نشد` : '',
     ].filter(Boolean).join(' و ');
     if (parts) setBannerNotice({ text: `${parts}.`, type: 'info' });

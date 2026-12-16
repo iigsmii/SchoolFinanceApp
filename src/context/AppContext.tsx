@@ -133,6 +133,10 @@ export interface BankUploadReport {
   added: number;
   skippedDuplicates: number;
   feesSkippedDuplicate: number;
+  /** Lines already stored whose date/time/settlement the import corrected in place. */
+  updated: number;
+  /** Lines rejected because they had no believable date. */
+  invalidDate: number;
 }
 
 interface AppContextType {
@@ -1197,9 +1201,11 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         setBankTransactions((p) => p.filter((b) => !tempIds.includes(b.id)));
         const skippedDuplicates = Number(res?.skipped_duplicates || 0);
         const feesSkippedDuplicate = Number(res?.fees_skipped_duplicate || 0);
-        if (skippedDuplicates > 0 || feesSkippedDuplicate > 0) {
-          setBankUploadReport({ at: Date.now(), added: Number(res?.count || 0), skippedDuplicates, feesSkippedDuplicate });
-          logActivity('نتیجه ورود صورتحساب بانک', `${skippedDuplicates} ردیف تکراری (قبلاً وارد شده) نادیده گرفته شد${feesSkippedDuplicate ? `؛ ${feesSkippedDuplicate} کارمزد تکراری ثبت نشد` : ''}`);
+        const updatedRows = Number(res?.updated || 0);
+        const invalidDate = Number(res?.skipped_invalid_date || 0);
+        if (skippedDuplicates > 0 || feesSkippedDuplicate > 0 || updatedRows > 0 || invalidDate > 0) {
+          setBankUploadReport({ at: Date.now(), added: Number(res?.count || 0), skippedDuplicates, feesSkippedDuplicate, updated: updatedRows, invalidDate });
+          logActivity('نتیجه ورود صورتحساب بانک', `${skippedDuplicates} ردیف تکراری (قبلاً وارد شده) نادیده گرفته شد${updatedRows ? `؛ ${updatedRows} ردیف موجود اصلاح شد` : ''}${invalidDate ? `؛ ${invalidDate} ردیف بدون تاریخ معتبر رد شد` : ''}${feesSkippedDuplicate ? `؛ ${feesSkippedDuplicate} کارمزد تکراری ثبت نشد` : ''}`);
         }
         break;
       }
