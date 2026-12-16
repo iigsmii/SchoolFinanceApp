@@ -208,7 +208,7 @@ export function generateParsianJournalEntries(
         : codingConfig.kol_bank;
 
       const debitKolName = isDiscount
-        ? 'تخفیفات و بورسیه شهریه'
+        ? 'تخفیفات شهریه'
         : isCheque
         ? 'اسناد دریافتنی'
         : isCash
