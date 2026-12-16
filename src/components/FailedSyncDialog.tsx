@@ -64,8 +64,22 @@ export const FailedSyncDialog: React.FC<Props> = ({ item, onClose }) => {
           <button type="button" disabled={item.needs_review} onClick={() => { retryFailedSyncOne(item.key); onClose(); }} className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-red-600 text-white text-xs font-black disabled:opacity-40">
             <RefreshCw className="w-4 h-4" /> {item.needs_review ? 'بررسی دستی' : 'تلاش مجدد'}
           </button>
-          <button type="button" disabled={item.needs_review} onClick={() => { dismissFailedSync(item.key); onClose(); }} className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-red-200 text-red-700 text-xs font-black disabled:opacity-40">
-            <Trash2 className="w-4 h-4" /> {item.needs_review ? 'حذف مسدود است' : 'حذف از صف'}
+          <button
+            type="button"
+            onClick={() => {
+              if (item.needs_review) {
+                if (window.confirm('آیا وضعیت این مورد را در Google Sheet بررسی کرده‌اید و مطمئن هستید که از صف ارسال پاک شود؟')) {
+                  dismissFailedSync(item.key, true);
+                  onClose();
+                }
+                return;
+              }
+              dismissFailedSync(item.key);
+              onClose();
+            }}
+            className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-red-200 text-red-700 text-xs font-black"
+          >
+            <Trash2 className="w-4 h-4" /> {item.needs_review ? 'بررسی شد؛ پاک کردن از صف' : 'حذف از صف'}
           </button>
           {info.screen && (
             <button type="button" onClick={() => { setCurrentScreen(info.screen!); onClose(); }} className="col-span-2 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-[#e5dde8] text-[#341648] text-xs font-black">

@@ -63,6 +63,25 @@ export async function loadOutbox(): Promise<OutboxEntry[]> {
     }
     if (!saved) saved = await idbGet<OutboxEntry[]>(KEY);
     cache = (Array.isArray(saved) ? saved : []).slice();
+    let healed = false;
+    for (const e of cache) {
+      if (e.needs_review && NON_DUPLICATING_ACTIONS.has(String(e.action || '').toLowerCase())) {
+        e.needs_review = false;
+        e.failed = false;
+        e.attempts = 0;
+        e.error = undefined;
+        if (e.payload) e.payload.request_id = uuid();
+        healed = true;
+      }
+    }
+    if (healed) {
+      try {
+        await idbSet(KEY, JSON.parse(JSON.stringify(cache)));
+      } catch { /* fallback below */ }
+      if (typeof localStorage !== 'undefined') {
+        try { localStorage.setItem(KEY, JSON.stringify(cache)); } catch { /* ignore */ }
+      }
+    }
     return cache;
   })().finally(() => { loadPromise = null; });
   return loadPromise;
@@ -211,10 +230,13 @@ async function queueDeferredDelete(entry: OutboxEntry, result: any, list: Outbox
 export async function retryFailedEntries(): Promise<void> {
   const list = await loadOutbox();
   list.forEach((e) => {
-    if (e.failed && !e.needs_review) {
+    const nonDup = NON_DUPLICATING_ACTIONS.has(String(e.action || '').toLowerCase());
+    if (e.failed && (!e.needs_review || nonDup)) {
       e.failed = false;
+      e.needs_review = false;
       e.attempts = 0;
       e.error = undefined;
+      if (nonDup && e.payload) e.payload.request_id = uuid();
     }
   });
   await persist();
@@ -223,10 +245,22 @@ export async function retryFailedEntries(): Promise<void> {
 export async function retryEntry(key: string): Promise<void> {
   const list = await loadOutbox();
   const e = list.find((x) => x.key === key);
-  if (e && e.failed && !e.needs_review) {
+  const nonDup = e ? NON_DUPLICATING_ACTIONS.has(String(e.action || '').toLowerCase()) : false;
+  if (e && e.failed && (!e.needs_review || nonDup)) {
     e.failed = false;
+    e.needs_review = false;
     e.attempts = 0;
     e.error = undefined;
+    if (nonDup && e.payload) e.payload.request_id = uuid();
+    await persist();
+  }
+}
+
+export async function clearReviewedEntry(key: string): Promise<void> {
+  const list = await loadOutbox();
+  const i = list.findIndex((e) => e.key === key);
+  if (i >= 0 && !inFlight.has(list[i].key)) {
+    list.splice(i, 1);
     await persist();
   }
 }
@@ -286,6 +320,12 @@ const isLockError = (r?: { error?: string; message?: string }) => /قفل|lock/i
 const BATCHABLE = new Set(['bank_match', 'bank_annotation']);
 const BATCH_SIZE = 100;
 const FINANCIAL_BATCHABLE = new Set(['tuition_add', 'tuition_update', 'tuition_delete', 'expense_add', 'expense_update', 'expense_delete', 'finance_transaction', 'transaction_delete', 'transaction_delete_request', 'transaction_delete_review', 'transaction_update', 'transaction_review', 'sms_log_add', 'staff_add', 'staff_update', 'staff_delete']);
+export const NON_DUPLICATING_ACTIONS = new Set([
+  'tuition_update', 'expense_update', 'transaction_update', 'transaction_review',
+  'transaction_delete', 'expense_delete', 'tuition_delete', 'transaction_delete_review',
+  'staff_update', 'staff_delete', 'school_update', 'manager_update', 'category_update',
+  'cheque_update', 'bank_account_update', 'sms_log_add',
+]);
 const FINANCIAL_BATCH_SIZE = 100;
 let batchUnsupported = false; // old backend without the bank_batch action
 let financialBatchUnsupported = false; // old backend without the outbox_batch action
@@ -381,7 +421,7 @@ export async function drainOutbox(
             // The deployed script refuses this action inside a batch: send it alone instead.
             if (kind === 'financial') skipFinancialBatch = true; else batchUnsupported = true;
             attemptedThisPass.add(e);
-          } else if (r?.needs_review) {
+          } else if (r?.needs_review && !NON_DUPLICATING_ACTIONS.has(String(e.action || '').toLowerCase())) {
             e.failed = true;
             e.needs_review = true;
             e.error = r?.error || 'نتیجه ثبت قبلی نیازمند بررسی است.';
@@ -389,6 +429,9 @@ export async function drainOutbox(
           } else {
             e.attempts += 1;
             e.error = r?.error || r?.message || 'خطای نامشخص سرور';
+            if (NON_DUPLICATING_ACTIONS.has(String(e.action || '').toLowerCase()) && /شناسه عملیات|بررسی/.test(String(e.error)) && e.payload) {
+              e.payload.request_id = uuid();
+            }
             attemptedThisPass.add(e);
             if (e.attempts >= 3) { e.failed = true; out.failed++; }
           }
@@ -480,7 +523,7 @@ export async function drainOutbox(
       if (res?.network) { out.offline = true; out.kind = res.kind; break; }
       if (isAuthError(res?.error || res?.message)) { out.authExpired = true; break; }
       if (isLockError(res)) { out.lockBusy = true; break; }
-      if (res?.needs_review) {
+      if (res?.needs_review && !NON_DUPLICATING_ACTIONS.has(String(entry.action || '').toLowerCase())) {
         // The server may or may not have written the row: never replay automatically.
         entry.failed = true;
         entry.needs_review = true;
@@ -492,6 +535,9 @@ export async function drainOutbox(
       }
       entry.attempts += 1;
       entry.error = res?.message || res?.error || 'خطای نامشخص سرور';
+      if (NON_DUPLICATING_ACTIONS.has(String(entry.action || '').toLowerCase()) && /شناسه عملیات|بررسی/.test(String(entry.error)) && entry.payload) {
+        entry.payload.request_id = uuid();
+      }
       attemptedThisPass.add(entry);
       if (entry.attempts >= 3) {
         entry.failed = true;

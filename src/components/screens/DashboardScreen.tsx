@@ -90,6 +90,7 @@ type HubTabId = 'finance' | 'bank' | 'people' | 'admin';
 interface DockItem {
   id: string;
   label: string;
+  subtitle: string;
   icon: LucideIcon;
   iconClass: string;
   tileBgClass: string;
@@ -312,38 +313,10 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     };
   }, [financialTxs]);
 
-  const pulseMetrics = useMemo(() => {
-    const scopeTxs = isSenior
-      ? transactions
-      : transactions.filter((t) => t.school_id === currentUser?.school_id || t.school_id === 0);
-
-    let totalAssigned = 0;
-    let totalCollected = 0;
-    let totalContributions = 0;
-    let totalExpenses = 0;
-
-    scopeTxs.forEach((t) => {
-      if (t.review_status === 'rejected') return;
-      if (t.kind === 'شهریه_بدهی') totalAssigned += t.debit || 0;
-      else if (t.kind === 'شهریه') totalCollected += t.credit || 0;
-      else if (t.kind === 'کمک به مجموعه') totalContributions += t.credit || t.amount || 0;
-      else if (t.kind === 'هزینه') totalExpenses += t.debit || t.amount || 0;
-    });
-
-    const debtorsCount = baseStudents.filter((s) => getStudentBalance(s.id).balance > 0).length;
-    const outstandingDebt = Math.max(0, totalAssigned - totalCollected);
-    const collectionRate = totalAssigned > 0 ? Math.min(100, Math.round((totalCollected / totalAssigned) * 100)) : 100;
-
-    return {
-      studentCount: baseStudents.length,
-      debtorsCount,
-      totalCollected,
-      totalContributions,
-      totalExpenses,
-      outstandingDebt,
-      collectionRate,
-    };
-  }, [isSenior, transactions, currentUser?.school_id, baseStudents, getStudentBalance]);
+  const heroDebtorsCount = useMemo(
+    () => financialStudents.filter((s) => getStudentBalance(s.id).balance > 0).length,
+    [financialStudents, getStudentBalance]
+  );
 
   const debtorsList = useMemo(() => {
     const list = financialStudents
@@ -417,6 +390,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           {
             id: 'transactions',
             label: 'دفتر تراکنش‌ها',
+            subtitle: 'مشاهده، ویرایش و تأیید اسناد',
             icon: ArrowLeftRight,
             iconClass: 'text-indigo-700',
             tileBgClass: 'bg-indigo-50',
@@ -426,6 +400,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           {
             id: isSenior ? 'cheques' : 'cheque_list',
             label: isSenior ? 'مدیریت چک‌ها' : 'فهرست چک‌ها',
+            subtitle: 'چک‌های صیادی و سررسیدها',
             icon: FileCheck,
             iconClass: 'text-amber-700',
             tileBgClass: 'bg-amber-50',
@@ -435,20 +410,15 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           {
             id: 'statement',
             label: 'گردش حساب',
+            subtitle: 'صورت‌حساب دقیق دانش‌آموزان',
             icon: BookOpen,
             iconClass: 'text-teal-700',
             tileBgClass: 'bg-teal-50',
           },
           {
-            id: 'voice_tx',
-            label: 'ثبت صوتی',
-            icon: Mic,
-            iconClass: 'text-[#62205f]',
-            tileBgClass: 'bg-purple-50',
-          },
-          {
             id: 'finance_overview',
             label: 'بدهکاران و آمار',
+            subtitle: 'فهرست مطالبات و نمودار وصول',
             icon: TrendingUp,
             iconClass: 'text-rose-700',
             tileBgClass: 'bg-rose-50',
@@ -456,9 +426,18 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           {
             id: 'report',
             label: 'صورت سود و زیان',
+            subtitle: 'تراز درآمد و هزینه‌های مراکز',
             icon: FileBarChart2,
             iconClass: 'text-emerald-700',
             tileBgClass: 'bg-emerald-50',
+          },
+          {
+            id: 'voice_tx',
+            label: 'دستیار صوتی',
+            subtitle: 'ثبت گفتاری شهریه و هزینه',
+            icon: Mic,
+            iconClass: 'text-[#62205f]',
+            tileBgClass: 'bg-purple-50',
           },
         ],
       },
@@ -469,6 +448,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           {
             id: 'bank_todo',
             label: 'اقدام بانکی',
+            subtitle: 'ثبت واریزی و برداشت‌های باز',
             icon: Landmark,
             iconClass: 'text-amber-700',
             tileBgClass: 'bg-amber-50',
@@ -476,6 +456,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           {
             id: 'claim',
             label: 'طلب تن‌خواه',
+            subtitle: 'مانده تسویه و کارکرد تن‌خواه',
             icon: Wallet,
             iconClass: 'text-rose-700',
             tileBgClass: 'bg-rose-50',
@@ -485,6 +466,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 {
                   id: 'bank',
                   label: 'تطبیق بانک',
+                  subtitle: 'مغایرت‌گیری صورتحساب بانکی',
                   icon: Landmark,
                   iconClass: 'text-emerald-700',
                   tileBgClass: 'bg-emerald-50',
@@ -492,6 +474,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 {
                   id: 'bank_accounts',
                   label: 'حساب‌های بانکی',
+                  subtitle: 'تعریف شماره‌حساب و موجودی',
                   icon: Landmark,
                   iconClass: 'text-teal-700',
                   tileBgClass: 'bg-teal-50',
@@ -499,6 +482,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 {
                   id: 'export',
                   label: 'خروجی پارسیان',
+                  subtitle: 'فایل اکسل سند حسابداری',
                   icon: FileSpreadsheet,
                   iconClass: 'text-indigo-700',
                   tileBgClass: 'bg-indigo-50',
@@ -514,6 +498,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           {
             id: 'students',
             label: 'دانش‌آموزان',
+            subtitle: 'پرونده، پایه و کد تفضیلی',
             icon: Users,
             iconClass: 'text-blue-700',
             tileBgClass: 'bg-blue-50',
@@ -521,6 +506,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           {
             id: 'staff',
             label: 'پرسنل و حقوق',
+            subtitle: 'حضور، فیش حقوقی و بیمه',
             icon: GraduationCap,
             iconClass: 'text-amber-700',
             tileBgClass: 'bg-amber-50',
@@ -528,6 +514,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           {
             id: 'sms_reminders',
             label: 'پیامک شهریه',
+            subtitle: 'یادآوری هوشمند به اولیا',
             icon: MessageSquare,
             iconClass: 'text-[#62205f]',
             tileBgClass: 'bg-purple-50',
@@ -535,6 +522,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           {
             id: 'announcements',
             label: 'پیام به والدین',
+            subtitle: 'ارسال پیامک مناسبتی و گروهی',
             icon: Megaphone,
             iconClass: 'text-orange-700',
             tileBgClass: 'bg-orange-50',
@@ -542,6 +530,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           {
             id: 'staff_sms',
             label: 'پیامک همکاران',
+            subtitle: 'تبریک تولد و مناسبت پرسنل',
             icon: Cake,
             iconClass: 'text-rose-700',
             tileBgClass: 'bg-rose-50',
@@ -551,6 +540,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 {
                   id: 'feedback',
                   label: 'صندوق نظرات',
+                  subtitle: 'پیام‌ها و پیشنهادهای مدیران',
                   icon: MessageSquarePlus,
                   iconClass: 'text-purple-700',
                   tileBgClass: 'bg-purple-50',
@@ -562,6 +552,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 {
                   id: 'feedback_modal',
                   label: 'ارسال بازخورد',
+                  subtitle: 'گزارش پیشنهاد به مدیر ارشد',
                   icon: MessageSquarePlus,
                   iconClass: 'text-rose-700',
                   tileBgClass: 'bg-rose-50',
@@ -576,6 +567,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           {
             id: 'settings',
             label: 'تنظیمات و امنیت',
+            subtitle: 'اثر انگشت، رمز و صداها',
             icon: Settings,
             iconClass: 'text-gray-700',
             tileBgClass: 'bg-gray-100',
@@ -583,6 +575,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           {
             id: 'outbox',
             label: 'صف ارسال ابری',
+            subtitle: 'وضعیت اسناد در انتظار ثبت',
             icon: ArrowLeftRight,
             iconClass: 'text-amber-700',
             tileBgClass: 'bg-amber-50',
@@ -592,6 +585,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           {
             id: 'activity',
             label: 'تاریخچه فعالیت',
+            subtitle: 'گزارش رخدادها و تغییرات',
             icon: ClipboardList,
             iconClass: 'text-slate-700',
             tileBgClass: 'bg-slate-100',
@@ -601,6 +595,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 {
                   id: 'managers',
                   label: 'مدیران مدارس',
+                  subtitle: 'دسترسی‌ها و کارت تن‌خواه',
                   icon: UserCog,
                   iconClass: 'text-indigo-700',
                   tileBgClass: 'bg-indigo-50',
@@ -608,6 +603,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 {
                   id: 'schools',
                   label: 'واحدهای آموزشی',
+                  subtitle: 'شعبه‌ها و کدهای تفصیلی',
                   icon: Building2,
                   iconClass: 'text-amber-700',
                   tileBgClass: 'bg-amber-50',
@@ -615,6 +611,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 {
                   id: 'messages',
                   label: 'ارسال بخشنامه',
+                  subtitle: 'اطلاعیه رسمی برای مدیران',
                   icon: Megaphone,
                   iconClass: 'text-purple-700',
                   tileBgClass: 'bg-purple-50',
@@ -622,6 +619,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 {
                   id: 'google_settings',
                   label: 'تنظیمات گوگل',
+                  subtitle: 'اتصال شیت و پشتیبان‌گیری',
                   icon: Database,
                   iconClass: 'text-emerald-700',
                   tileBgClass: 'bg-emerald-50',
@@ -693,28 +691,30 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
 
       {!overviewOnly && (
         <>
-          {/* 1. Slim Neo-Bank Top Bar */}
-          <header className="flex items-center justify-between gap-2 px-1" dir="rtl">
+          {/* 1. Refined Neo-Bank Header */}
+          <header className="flex items-center justify-between gap-2 px-0.5" dir="rtl">
             <div className="flex items-center gap-2.5 min-w-0">
               <img
                 src="/app-logo.jpg"
                 alt="لوگو"
                 referrerPolicy="no-referrer"
-                className="w-9 h-9 rounded-xl object-cover border border-[#e5dde8] shrink-0"
+                className="w-10 h-10 rounded-2xl object-cover border border-[#e5dde8] shadow-2xs shrink-0"
               />
               <div className="min-w-0">
                 <div className="text-sm sm:text-base font-black font-neyrizi text-[#341648] truncate leading-tight">
                   مدرسة القرآن الکریم شهرضا
                 </div>
-                <div className="text-[11px] text-gray-500 truncate mt-0.5">
-                  {currentUser?.name || 'مدیر محترم'} · <span className="text-[#62205f] font-medium">{roleTitle}</span>
+                <div className="text-[11px] text-gray-500 truncate mt-0.5 flex items-center gap-1.5">
+                  <span className="font-semibold text-[#341648]">{currentUser?.name || 'مدیر محترم'}</span>
+                  <span className="text-gray-300">|</span>
+                  <span className="text-[#62205f] font-medium truncate">{roleTitle}</span>
                 </div>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
               <label
-                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-white hover:bg-gray-50 text-[#341648] border border-[#e5dde8] text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                className="min-h-[40px] px-2.5 py-1.5 rounded-2xl bg-white hover:bg-gray-50 text-[#341648] border border-[#e5dde8] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-2xs transition-colors"
                 title="بارگذاری فایل اکسل آفلاین"
               >
                 <Upload className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
@@ -732,18 +732,18 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   type="button"
                   onClick={() => syncWithGoogleSheets()}
                   disabled={syncStatus === 'syncing'}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-60"
+                  className="min-h-[40px] px-3 py-1.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-colors disabled:opacity-60"
                   title={lastSyncTime ? `آخرین همگام‌سازی: ${lastSyncTime}` : 'همگام‌سازی ابری'}
                 >
                   <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
-                  <span>{syncStatus === 'syncing' ? `${toPersianDigits(syncProgress)}٪` : 'همگام‌سازی'}</span>
+                  <span className="tabular-nums">{syncStatus === 'syncing' ? `${toPersianDigits(syncProgress)}٪` : 'همگام‌سازی'}</span>
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => connectWithGoogle()}
                   disabled={syncStatus === 'syncing'}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl text-white text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap transition-opacity hover:opacity-90 disabled:opacity-60"
+                  className="min-h-[40px] px-3 py-1.5 rounded-2xl text-white text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-60"
                   style={{ backgroundColor: accentColor }}
                 >
                   <Cloud className="w-3.5 h-3.5 shrink-0" />
@@ -757,7 +757,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   playClickSound();
                   setCurrentScreen('settings');
                 }}
-                className="min-w-[38px] min-h-[38px] rounded-xl bg-white hover:bg-gray-50 text-gray-700 border border-[#e5dde8] flex items-center justify-center shrink-0"
+                className="min-w-[40px] min-h-[40px] rounded-2xl bg-white hover:bg-gray-50 text-gray-700 border border-[#e5dde8] shadow-2xs flex items-center justify-center shrink-0 transition-colors"
                 title="تنظیمات"
                 aria-label="تنظیمات"
               >
@@ -768,12 +768,12 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
 
           {/* Compact Progress Strip while syncing */}
           {syncStatus === 'syncing' && (
-            <div className="rounded-xl px-3 py-2 bg-amber-50 border border-amber-200 space-y-1" dir="rtl">
+            <div className="rounded-2xl px-3.5 py-2 bg-amber-50 border border-amber-200 space-y-1.5" dir="rtl">
               <div className="flex items-center justify-between text-[11px] text-amber-900 font-bold">
                 <span>{syncStageText || 'در حال همگام‌سازی داده‌ها...'}</span>
-                <span className="font-mono tabular-nums">{toPersianDigits(syncProgress)}٪</span>
+                <span className="tabular-nums">{toPersianDigits(syncProgress)}٪</span>
               </div>
-              <div className="w-full h-1 bg-amber-200/70 rounded-full overflow-hidden">
+              <div className="w-full h-1.5 bg-amber-200/70 rounded-full overflow-hidden">
                 <div
                   className="h-full bg-amber-600 transition-all duration-300 rounded-full"
                   style={{ width: `${Math.max(6, syncProgress)}%` }}
@@ -786,7 +786,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           {(offlineSuccessNotice || contributionSuccessNotice) && (
             <div className="space-y-1.5" dir="rtl">
               {offlineSuccessNotice && (
-                <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 text-xs font-semibold flex items-center justify-between gap-2">
+                <div className="px-3.5 py-2.5 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-900 text-xs font-semibold flex items-center justify-between gap-2">
                   <span className="truncate">{offlineSuccessNotice}</span>
                   <button type="button" onClick={() => setOfflineSuccessNotice(null)} className="text-emerald-700 p-1">
                     <X className="w-3.5 h-3.5" />
@@ -794,7 +794,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 </div>
               )}
               {contributionSuccessNotice && (
-                <div className="px-3 py-2 bg-teal-50 border border-teal-200 rounded-xl text-teal-900 text-xs font-semibold flex items-center justify-between gap-2">
+                <div className="px-3.5 py-2.5 bg-teal-50 border border-teal-200 rounded-2xl text-teal-900 text-xs font-semibold flex items-center justify-between gap-2">
                   <span className="truncate">{contributionSuccessNotice}</span>
                   <button type="button" onClick={() => setContributionSuccessNotice(null)} className="text-teal-700 p-1">
                     <X className="w-3.5 h-3.5" />
@@ -804,29 +804,48 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
             </div>
           )}
 
-          {/* 2. Fintech Hero Wallet Card */}
+          {/* 2. Modern Neo-Bank Hero Balance Card */}
           <section
-            className="rounded-3xl p-4 sm:p-5 text-white relative overflow-hidden"
+            className="rounded-3xl p-4 sm:p-5 text-white relative overflow-hidden shadow-lg"
             style={{
-              background: 'linear-gradient(135deg, #270e3b 0%, #571d56 62%, #361449 100%)',
+              background: 'linear-gradient(135deg, #210a33 0%, #4b184f 55%, #321145 100%)',
             }}
             dir="rtl"
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-purple-200 truncate">
-                {isSenior ? 'تراز کل مجموعه مدارس' : roleTitle}
-              </span>
+            {/* Subtle ambient geometric sheen */}
+            <div className="pointer-events-none absolute -top-16 -left-16 w-48 h-48 rounded-full bg-white/[0.06]" />
+            <div className="pointer-events-none absolute -bottom-20 -right-12 w-44 h-44 rounded-full bg-amber-300/[0.06]" />
+
+            <div className="relative flex flex-wrap items-center justify-between gap-2">
+              {isSenior ? (
+                <SchoolSelect
+                  schools={schools.filter((s) => s.active !== false)}
+                  value={selectedFinancialSchoolId}
+                  onChange={(value) => setSelectedFinancialSchoolId(Number(value))}
+                  className="min-h-[34px] px-3 py-1 rounded-xl bg-white/12 hover:bg-white/18 border border-white/15 text-[11px] font-bold text-white outline-hidden cursor-pointer"
+                  includeAll
+                  allValue={0}
+                  allLabel="تراز کل مجموعه مدارس"
+                />
+              ) : (
+                <span className="text-xs font-bold text-purple-100 truncate">
+                  تراز مالی {roleTitle}
+                </span>
+              )}
               <DashboardClock variant="dark" />
             </div>
 
-            <div className="mt-3 flex items-end justify-between gap-3">
-              <div>
-                <div className="text-[11px] text-purple-200/90">
-                  وصولی شهریه · {toPersianDigits(pulseMetrics.collectionRate)}٪ از مصوب
+            <div className="relative mt-3.5 flex items-end justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[11px] text-purple-200/90 flex items-center gap-2">
+                  <span>جمع وصولی شهریه</span>
+                  <span className="text-emerald-300 font-bold tabular-nums">
+                    ({toPersianDigits(financialMetrics.collectionRate)}٪ وصول شده)
+                  </span>
                 </div>
-                <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums tracking-tight mt-0.5">
-                  {formatRial(pulseMetrics.totalCollected)}{' '}
-                  <span className="text-xs font-sans font-semibold text-purple-200">ریال</span>
+                <div className="text-2xl sm:text-3xl font-black tabular-nums tracking-tight mt-1 text-white">
+                  {formatRial(financialMetrics.totalTuitionCollected)}{' '}
+                  <span className="text-xs font-semibold text-purple-200/90">ریال</span>
                 </div>
               </div>
 
@@ -836,14 +855,22 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   playClickSound();
                   setCurrentScreen('finance_overview');
                 }}
-                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/15 text-white text-xs font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
               >
-                <span>گزارش مالی</span>
+                <span>آمار و بدهکاران</span>
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <div className="mt-4 pt-3 border-t border-white/15 grid grid-cols-3 gap-2 text-right">
+            {/* Collection Progress Gauge */}
+            <div className="relative mt-3 w-full h-1.5 bg-white/15 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-emerald-400 rounded-full transition-all duration-500"
+                style={{ width: `${Math.max(4, financialMetrics.collectionRate)}%` }}
+              />
+            </div>
+
+            <div className="relative mt-3.5 pt-3 border-t border-white/15 grid grid-cols-3 gap-2 text-right">
               <button
                 type="button"
                 onClick={() => {
@@ -852,11 +879,11 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 }}
                 className="hover:opacity-85 transition-opacity text-right min-w-0"
               >
-                <div className="text-[10px] text-purple-200/80 truncate">
-                  بدهی معوق ({toPersianDigits(pulseMetrics.debtorsCount)} نفر)
+                <div className="text-[10px] text-purple-200/85 truncate tabular-nums">
+                  مطالبات ({toPersianDigits(heroDebtorsCount)} نفر)
                 </div>
-                <div className="text-xs sm:text-sm font-black font-mono tabular-nums text-rose-200 mt-0.5 truncate">
-                  {formatRial(pulseMetrics.outstandingDebt)}
+                <div className="text-xs sm:text-sm font-black tabular-nums text-rose-200 mt-0.5 truncate">
+                  {formatRial(financialMetrics.totalOutstandingDebt)} <span className="text-[10px] font-normal">ریال</span>
                 </div>
               </button>
 
@@ -868,9 +895,9 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 }}
                 className="hover:opacity-85 transition-opacity text-right min-w-0 border-r border-white/15 pr-2.5"
               >
-                <div className="text-[10px] text-purple-200/80 truncate">کل هزینه‌ها</div>
-                <div className="text-xs sm:text-sm font-black font-mono tabular-nums text-amber-200 mt-0.5 truncate">
-                  {formatRial(pulseMetrics.totalExpenses)}
+                <div className="text-[10px] text-purple-200/85 truncate">کل هزینه‌ها</div>
+                <div className="text-xs sm:text-sm font-black tabular-nums text-amber-200 mt-0.5 truncate">
+                  {formatRial(financialMetrics.totalExpenses)} <span className="text-[10px] font-normal">ریال</span>
                 </div>
               </button>
 
@@ -882,63 +909,90 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 }}
                 className="hover:opacity-85 transition-opacity text-right min-w-0 border-r border-white/15 pr-2.5"
               >
-                <div className="text-[10px] text-purple-200/80 truncate">کمک به مجموعه</div>
-                <div className="text-xs sm:text-sm font-black font-mono tabular-nums text-emerald-200 mt-0.5 truncate">
-                  {formatRial(pulseMetrics.totalContributions)}
+                <div className="text-[10px] text-purple-200/85 truncate">کمک به مجموعه</div>
+                <div className="text-xs sm:text-sm font-black tabular-nums text-emerald-200 mt-0.5 truncate">
+                  {formatRial(financialMetrics.totalContributions)} <span className="text-[10px] font-normal">ریال</span>
                 </div>
               </button>
             </div>
           </section>
 
-          {/* 3. BluBank-Style 4-Action Quick Dock */}
-          <section className="grid grid-cols-4 gap-2" dir="rtl">
-            {[
-              {
-                id: 'tuition',
-                label: 'دریافت شهریه',
-                icon: CreditCard,
-                color: 'text-emerald-700',
-                bg: 'bg-emerald-50 border-emerald-200/80',
-              },
-              {
-                id: 'expenses',
-                label: 'ثبت هزینه',
-                icon: Receipt,
-                color: 'text-[#62205f]',
-                bg: 'bg-purple-50 border-purple-200/80',
-              },
-              {
-                id: 'complex_contribution',
-                label: 'کمک مجموعه',
-                icon: HeartHandshake,
-                color: 'text-teal-700',
-                bg: 'bg-teal-50 border-teal-200/80',
-              },
-              {
-                id: 'bank_todo',
-                label: 'اقدام بانکی',
-                icon: Landmark,
-                color: 'text-amber-700',
-                bg: 'bg-amber-50 border-amber-200/80',
-              },
-            ].map((q) => {
-              const Icon = q.icon;
-              return (
-                <button
-                  key={q.id}
-                  type="button"
-                  onClick={() => handleDockItemClick(q.id)}
-                  className="flex flex-col items-center justify-center gap-1.5 py-2.5 px-1 rounded-2xl bg-white border border-[#e5dde8] hover:border-[#62205f] active:scale-[0.98] transition-all"
+          {/* 3. Quick Actions Row + Direct Voice Entry Strip */}
+          <section className="space-y-2" dir="rtl">
+            <div className="grid grid-cols-4 gap-2">
+              {[
+                {
+                  id: 'tuition',
+                  label: 'دریافت شهریه',
+                  icon: CreditCard,
+                  color: 'text-emerald-700',
+                  bg: 'bg-emerald-50 border-emerald-200/80',
+                },
+                {
+                  id: 'expenses',
+                  label: 'ثبت هزینه',
+                  icon: Receipt,
+                  color: 'text-[#62205f]',
+                  bg: 'bg-purple-50 border-purple-200/80',
+                },
+                {
+                  id: 'complex_contribution',
+                  label: 'کمک مجموعه',
+                  icon: HeartHandshake,
+                  color: 'text-teal-700',
+                  bg: 'bg-teal-50 border-teal-200/80',
+                },
+                {
+                  id: 'bank_todo',
+                  label: 'اقدام بانکی',
+                  icon: Landmark,
+                  color: 'text-amber-700',
+                  bg: 'bg-amber-50 border-amber-200/80',
+                },
+              ].map((q) => {
+                const Icon = q.icon;
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => handleDockItemClick(q.id)}
+                    className="flex flex-col items-center justify-center gap-1.5 py-3 px-1 rounded-2xl bg-white border border-[#e5dde8] hover:border-[#62205f] shadow-2xs active:scale-[0.98] transition-all"
+                  >
+                    <span className={`w-10 h-10 rounded-xl border flex items-center justify-center ${q.bg}`}>
+                      <Icon className={`w-5 h-5 ${q.color}`} />
+                    </span>
+                    <span className="text-[11px] font-bold text-[#341648] whitespace-nowrap truncate max-w-full px-1">
+                      {q.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setIsVoiceModalOpen(true);
+              }}
+              className="w-full px-3.5 py-2.5 rounded-2xl bg-white hover:bg-[#fcfaff] border border-[#e5dde8] hover:border-[#62205f] shadow-2xs flex items-center justify-between gap-3 transition-colors group"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className="w-9 h-9 rounded-xl text-white flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: accentColor }}
                 >
-                  <span className={`w-10 h-10 rounded-xl border flex items-center justify-center ${q.bg}`}>
-                    <Icon className={`w-5 h-5 ${q.color}`} />
-                  </span>
-                  <span className="text-[11px] font-bold text-[#341648] whitespace-nowrap truncate max-w-full px-1">
-                    {q.label}
-                  </span>
-                </button>
-              );
-            })}
+                  <Mic className="w-4 h-4 text-amber-200" />
+                </span>
+                <div className="text-right min-w-0">
+                  <div className="text-xs font-black text-[#341648]">ثبت صوتی هوشمند شهریه و هزینه</div>
+                  <div className="text-[10px] text-gray-500 truncate">
+                    مبلغ، تاریخ، دانش‌آموز و کد پیگیری را بگویید تا فرم خودکار پر شود
+                  </div>
+                </div>
+              </div>
+              <ChevronLeft className="w-4 h-4 text-gray-400 group-hover:text-[#62205f] shrink-0" />
+            </button>
           </section>
 
           {/* 4. Compact Collapsible Urgent Queue Bar (Zero Vertical Bloat) */}
@@ -954,7 +1008,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                         setNavHint('transactions', 'needs_action');
                         setCurrentScreen('transactions');
                       }}
-                      className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-bold whitespace-nowrap"
+                      className="px-2.5 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-bold whitespace-nowrap tabular-nums"
                     >
                       {toPersianDigits(pendingReviewCount)} منتظر تأیید ←
                     </button>
@@ -968,7 +1022,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                         setRejectedSeenTick((n) => n + 1);
                         setCurrentScreen('transactions');
                       }}
-                      className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-[11px] font-bold whitespace-nowrap"
+                      className="px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-[11px] font-bold whitespace-nowrap tabular-nums"
                     >
                       {toPersianDigits(unseenRejected.length)} سند ردشده ←
                     </button>
@@ -981,7 +1035,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                         else setNavHint('cheques', 'collect');
                         setCurrentScreen('cheques');
                       }}
-                      className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-[11px] font-bold whitespace-nowrap"
+                      className="px-2.5 py-1 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-[11px] font-bold whitespace-nowrap tabular-nums"
                     >
                       {toPersianDigits(chequeAlertTotal)} چک ←
                     </button>
@@ -990,7 +1044,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                     <button
                       type="button"
                       onClick={() => setCurrentScreen('feedback')}
-                      className="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 border border-purple-200 text-[#62205f] text-[11px] font-bold whitespace-nowrap"
+                      className="px-2.5 py-1 rounded-xl bg-purple-50 hover:bg-purple-100 border border-purple-200 text-[#62205f] text-[11px] font-bold whitespace-nowrap tabular-nums"
                     >
                       {toPersianDigits(pendingFeedbackCount)} نظر جدید ←
                     </button>
@@ -999,7 +1053,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                     <button
                       type="button"
                       onClick={() => setAlertsExpanded((v) => !v)}
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap ${
+                      className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold whitespace-nowrap tabular-nums ${
                         syncError || failedSyncItems.length > 0
                           ? 'bg-rose-50 border-rose-200 text-rose-800'
                           : 'bg-amber-50 border-amber-200 text-amber-800'
@@ -1016,7 +1070,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                     <button
                       type="button"
                       onClick={() => setAlertsExpanded((v) => !v)}
-                      className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-bold whitespace-nowrap inline-flex items-center gap-1"
+                      className="px-2.5 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-bold whitespace-nowrap inline-flex items-center gap-1 tabular-nums"
                     >
                       <Cake className="w-3 h-3" />
                       <span>{toPersianDigits(upcomingBirthdays.length)} تولد همکار</span>
@@ -1080,11 +1134,22 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                             </button>
                             <button
                               type="button"
-                              disabled={item.needs_review}
-                              onClick={() => dismissFailedSync(item.key)}
-                              className="px-2 py-1 text-[10px] font-bold text-gray-600 border border-gray-200 rounded-lg disabled:opacity-40"
+                              onClick={() => {
+                                if (item.needs_review) {
+                                  if (window.confirm('آیا وضعیت این رکورد را در Google Sheet بررسی کرده‌اید و از پاک کردن آن از صف مطمئنید؟')) {
+                                    dismissFailedSync(item.key, true);
+                                  }
+                                } else {
+                                  dismissFailedSync(item.key);
+                                }
+                              }}
+                              className={`px-2 py-1 text-[10px] font-bold rounded-lg border shrink-0 ${
+                                item.needs_review
+                                  ? 'text-amber-800 bg-amber-50 border-amber-300 hover:bg-amber-100'
+                                  : 'text-gray-600 border-gray-200 hover:bg-gray-50'
+                              }`}
                             >
-                              {item.needs_review ? 'بررسی' : 'حذف'}
+                              {item.needs_review ? 'بررسی شد؛ پاک شود' : 'حذف'}
                             </button>
                           </div>
                         );
@@ -1318,70 +1383,74 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
             </div>
           )}
 
-          {/* 5. Single-Panel Segmented Workspace Dock (Zero Long Scroll) */}
-          <section className="bg-white rounded-3xl border border-[#e5dde8] overflow-hidden" dir="rtl">
-            <div className="p-2 border-b border-[#f0eaf3] bg-[#fcfaff] grid grid-cols-4 gap-1">
-              {hubTabs.map((tab) => {
-                const active = activeHubTab === tab.id;
-                const tabCount = tab.items.reduce((sum, i) => sum + (i.badgeCount || 0), 0);
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => {
-                      playClickSound();
-                      setActiveHubTab(tab.id);
-                    }}
-                    className={`min-h-[40px] px-2 py-2 rounded-xl text-[11px] sm:text-xs font-bold whitespace-nowrap transition-all flex items-center justify-center gap-1 ${
-                      active
-                        ? 'text-white shadow-xs'
-                        : 'text-[#5c436b] hover:bg-white hover:text-[#341648]'
-                    }`}
-                    style={active ? { backgroundColor: accentColor } : undefined}
-                  >
-                    <span className="truncate">{tab.label}</span>
-                    {tabCount > 0 && (
-                      <span
-                        className={`text-[10px] font-mono tabular-nums ${
-                          active ? 'text-amber-200' : 'text-amber-700'
-                        }`}
-                      >
-                        ({toPersianDigits(tabCount)})
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+          {/* 5. Single-Panel Fintech Hub with Segmented Bar & 2-Column Service Rows */}
+          <section className="bg-white rounded-3xl border border-[#e5dde8] overflow-hidden shadow-2xs" dir="rtl">
+            <div className="p-2 border-b border-[#f0eaf3] bg-[#f4eff7]">
+              <div className="grid grid-cols-4 gap-1">
+                {hubTabs.map((tab) => {
+                  const active = activeHubTab === tab.id;
+                  const tabCount = tab.items.reduce((sum, i) => sum + (i.badgeCount || 0), 0);
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setActiveHubTab(tab.id);
+                      }}
+                      className={`min-h-[40px] px-1.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold whitespace-nowrap transition-all flex items-center justify-center gap-1 ${
+                        active
+                          ? 'bg-white text-[#341648] shadow-xs border border-[#e5dde8]'
+                          : 'text-[#5c436b] hover:text-[#341648]'
+                      }`}
+                    >
+                      <span className="truncate">{tab.label}</span>
+                      {tabCount > 0 && (
+                        <span className="text-[10px] font-black tabular-nums text-amber-700">
+                          ({toPersianDigits(tabCount)})
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="p-3 grid grid-cols-3 sm:grid-cols-4 gap-2">
+            <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
               {activeTabObj.items.map((item) => {
                 const Icon = item.icon;
                 const toneColor =
                   item.badgeTone === 'rose'
-                    ? 'text-rose-700'
+                    ? 'text-rose-700 bg-rose-50 border-rose-200'
                     : item.badgeTone === 'purple'
-                    ? 'text-[#62205f]'
-                    : 'text-amber-700';
+                    ? 'text-[#62205f] bg-purple-50 border-purple-200'
+                    : 'text-amber-800 bg-amber-50 border-amber-200';
 
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => handleDockItemClick(item.id)}
-                    className="relative flex flex-col items-center justify-center p-2.5 rounded-2xl bg-[#fcfaff] hover:bg-[#f4ecf7] border border-[#efe7f1] hover:border-[#cbb6d2] active:scale-[0.98] transition-all text-center min-h-[82px]"
+                    className="group flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl bg-[#fcfaff] hover:bg-[#f6eff8] border border-[#efe7f1] hover:border-[#cbb6d2] active:scale-[0.99] transition-all text-right min-h-[60px]"
                   >
-                    {item.badgeCount !== undefined && item.badgeCount > 0 && (
-                      <span className={`absolute top-1.5 left-2 text-[10px] font-black font-mono tabular-nums ${toneColor}`}>
-                        {toPersianDigits(item.badgeCount)}
-                      </span>
-                    )}
-                    <div className={`w-9 h-9 rounded-xl ${item.tileBgClass} flex items-center justify-center mb-1.5`}>
-                      <Icon className={`w-4 h-4 ${item.iconClass}`} />
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className={`w-10 h-10 rounded-xl ${item.tileBgClass} flex items-center justify-center shrink-0`}>
+                        <Icon className={`w-4 h-4 ${item.iconClass}`} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-black text-[#341648] truncate">{item.label}</div>
+                        <div className="text-[10px] text-gray-500 truncate mt-0.5">{item.subtitle}</div>
+                      </div>
                     </div>
-                    <span className="text-[11px] font-bold text-[#341648] leading-tight line-clamp-1">
-                      {item.label}
-                    </span>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {item.badgeCount !== undefined && item.badgeCount > 0 && (
+                        <span className={`px-2 py-0.5 rounded-lg border text-[10px] font-black tabular-nums ${toneColor}`}>
+                          {toPersianDigits(item.badgeCount)}
+                        </span>
+                      )}
+                      <ChevronLeft className="w-4 h-4 text-gray-400 group-hover:text-[#62205f]" />
+                    </div>
                   </button>
                 );
               })}

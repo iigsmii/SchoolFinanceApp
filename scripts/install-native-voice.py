@@ -198,7 +198,10 @@ public class NativeVoicePlugin extends Plugin {
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR");
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR");
-        intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "شرح تراکنش را به فارسی بیان کنید...");
+        intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "مبلغ، نام، تاریخ و کد پیگیری را بیان کنید...");
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4500L);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15000L);
         try {
             startActivityForResult(call, intent, "speechResult");
         } catch (ActivityNotFoundException e) {

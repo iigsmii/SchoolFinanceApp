@@ -1671,20 +1671,25 @@ function expenseUpdate_(b) {
   const u=auth_(b);
   const hit=findRow_('Expenses',b.id);
   if(!hit) throw new Error('هزینه یافت نشد.');
-  if(u.role!=='senior' && String(hit.obj.created_by)!==String(u.id)) throw new Error('فقط ثبت‌کننده یا مدیر ارشد می‌تواند ویرایش کند.');
+  if(!isSenior_(u) && String(hit.obj.created_by)!==String(u.id)) throw new Error('فقط ثبت‌کننده یا مدیر ارشد می‌تواند ویرایش کند.');
   const r=hit.obj;
   assertNoPendingDelete_(r);
-  const tracking=b.tracking_code!==undefined?String(b.tracking_code):String(r.tracking_code);
-  if(!tracking.trim()) throw new Error('شماره پیگیری الزامی است.');
+  const tracking=b.tracking_code!==undefined?String(b.tracking_code):String(r.tracking_code||'');
+  if(b.tracking_code!==undefined && !tracking.trim()) throw new Error('شماره پیگیری الزامی است.');
   let newCategory=b.category!==undefined?String(b.category):String(r.category||'');
   if(!newCategory && b.category_id){ const cat=findRow_('ExpenseCategories',b.category_id); if(cat) newCategory=String(cat.obj.name||''); }
   const newDate=b.date!==undefined?date_(b.date):r.date;
   const newAmount=b.amount!==undefined?amount_(b.amount):Number(r.amount);
   if(!newCategory.trim()||!Number.isSafeInteger(newAmount)||newAmount<=0)throw new Error('دسته و مبلغ هزینه معتبر نیست.');
+  let newSchoolId=r.school_id;
+  if(isSenior_(u) && b.school_id!==undefined && String(b.school_id).trim()!=='' && String(b.school_id)!=='0'){
+    activeSchool_(b.school_id);
+    newSchoolId=String(b.school_id);
+  }
   const newDescription=b.description!==undefined?b.description:r.description;
   const newSource=b.payment_source!==undefined?String(b.payment_source):String(r.payment_source||'bank');
-  updateRow_('Expenses',hit.row,[r.id,newDate,r.school_id,newCategory,newAmount,newDescription,tracking,r.image_url,r.created_by,r.created_at,r.reconciled,r.approved,newSource]);
-  rows_('Transactions').forEach(x=>{ if(String(x.obj.source_id)===String(r.id) && String(x.obj.kind)==='expense'){ const t=x.obj; updateRow_('Transactions',x.row,[t.id,newDate,t.school_id,t.kind,newAmount,newDescription,tracking,r.image_url,t.created_by,t.created_at,t.reconciled,t.approved,t.source_id,newSource]); }});
+  updateRow_('Expenses',hit.row,[r.id,newDate,newSchoolId,newCategory,newAmount,newDescription,tracking,r.image_url,r.created_by,r.created_at,r.reconciled,r.approved,newSource]);
+  rows_('Transactions').forEach(x=>{ if(String(x.obj.source_id)===String(r.id) && String(x.obj.kind)==='expense'){ const t=x.obj; updateRow_('Transactions',x.row,[t.id,newDate,newSchoolId,t.kind,newAmount,newDescription,tracking,r.image_url,t.created_by,t.created_at,t.reconciled,t.approved,t.source_id,newSource]); }});
   if(b.petty_cash_card!==undefined||newSource!=='petty_cash'){
     const card=newSource==='petty_cash'?String(b.petty_cash_card||''):'';
     patchRow_('Expenses',hit.row,{petty_cash_card:card});
@@ -2149,6 +2154,7 @@ function outboxBatch_(b) {
   const items=Array.isArray(b.items)?b.items:[];
   if(!items.length || items.length>100) throw new Error('تعداد موارد دسته باید بین ۱ تا ۱۰۰ باشد.');
   const allowed=['tuition_add','tuition_update','tuition_delete','expense_add','expense_update','expense_delete','finance_transaction','transaction_delete','transaction_delete_request','transaction_delete_review','transaction_update','transaction_review','sms_log_add','staff_add','staff_update','staff_delete'];
+  const guardedActions=['tuition_add','tuition_bulk_debt','expense_add','finance_transaction','cheque_review','cheque_collection','cheque_return','cheque_add','staff_worklog_add','payroll_add','bank_account_add','message_add','category_add','manager_add','school_add','staff_add','bank_upload'];
   const results=[];
   const startedAt=Date.now();
   // Read the Requests ledger once per batch instead of rereading the whole sheet for every item.
@@ -2181,31 +2187,34 @@ function outboxBatch_(b) {
       item.token=b.token;
       item.owner=b.owner;
       if(!item.request_id) item.request_id=Utilities.getUuid();
+      const isGuarded=guardedActions.indexOf(action)>=0;
       let requestRecord=null;
       let reqArr=null;
       try {
         // Authentication is validated once for the batch; action handlers reuse that validated user.
         const user=batchUser;
-        const requestKey=String(user.id)+':'+String(item.request_id);
-        const old=requestByKey.get(requestKey);
-        const fingerprint=Object.keys(item).filter(k=>k!=='token'&&k!=='request_id').sort().map(k=>[k,item[k]]);
-        const hash=sha256_(JSON.stringify(fingerprint));
-        if(old) {
-          if(old.obj.action!==action||old.obj.payload_hash!==hash) throw new Error('شناسه عملیات با اطلاعات دیگری استفاده شده است.');
-          if(old.obj.status==='DONE') {
-            try { results.push(JSON.parse(old.obj.result)); }
-            catch(_) { results.push({success:false,needs_review:true,error:'پاسخ ذخیره‌شده عملیات قابل خواندن نیست؛ بررسی مدیر ارشد لازم است.'}); }
+        if(isGuarded) {
+          const requestKey=String(user.id)+':'+String(item.request_id);
+          const old=requestByKey.get(requestKey);
+          const fingerprint=Object.keys(item).filter(k=>k!=='token'&&k!=='request_id').sort().map(k=>[k,item[k]]);
+          const hash=sha256_(JSON.stringify(fingerprint));
+          if(old) {
+            if(old.obj.action!==action||old.obj.payload_hash!==hash) throw new Error('شناسه عملیات با اطلاعات دیگری استفاده شده است.');
+            if(old.obj.status==='DONE') {
+              try { results.push(JSON.parse(old.obj.result)); }
+              catch(_) { results.push({success:false,needs_review:true,error:'پاسخ ذخیره‌شده عملیات قابل خواندن نیست؛ بررسی مدیر ارشد لازم است.'}); }
+              continue;
+            }
+            results.push({success:false,needs_review:true,error:'نتیجه ثبت قبلی نیاز به بررسی مدیر ارشد دارد؛ عملیات دوباره اجرا نشد.'});
             continue;
           }
-          results.push({success:false,needs_review:true,error:'نتیجه ثبت قبلی نیاز به بررسی مدیر ارشد دارد؛ عملیات دوباره اجرا نشد.'});
-          continue;
+          const reqCreated=now_();
+          reqArr=[item.request_id,user.id,action,hash,'PENDING','',reqCreated];
+          requestRecord={row:0,obj:{id:item.request_id,user_id:user.id,action:action,payload_hash:hash,status:'PENDING',result:'',created_at:reqCreated}};
+          requestRows.push(requestRecord);
+          requestByKey.set(requestKey,requestRecord);
+          pendingRequests.push(reqArr);
         }
-        const reqCreated=now_();
-        reqArr=[item.request_id,user.id,action,hash,'PENDING','',reqCreated];
-        requestRecord={row:0,obj:{id:item.request_id,user_id:user.id,action:action,payload_hash:hash,status:'PENDING',result:'',created_at:reqCreated}};
-        requestRows.push(requestRecord);
-        requestByKey.set(requestKey,requestRecord);
-        pendingRequests.push(reqArr);
 
         let result;
         if(action==='tuition_add') result=tuitionAdd_(item);
@@ -2228,18 +2237,22 @@ function outboxBatch_(b) {
           try { auditAfterAction_(action,item,result); } catch(_) {}
         }
         const savedResult=result||{success:false,error:'پاسخ خالی سرور'};
-        const savedStr=JSON.stringify(savedResult);
-        requestRecord.obj.status='DONE';
-        requestRecord.obj.result=savedStr;
-        reqArr[4]='DONE';
-        reqArr[5]=savedStr;
+        if(isGuarded && requestRecord && reqArr) {
+          const savedStr=JSON.stringify(savedResult);
+          requestRecord.obj.status='DONE';
+          requestRecord.obj.result=savedStr;
+          reqArr[4]='DONE';
+          reqArr[5]=savedStr;
+        }
         results.push(savedResult);
       } catch(err) {
-        if(reqArr) {
+        if(isGuarded && reqArr) {
           reqArr[4]='REVIEW';
           if(requestRecord) requestRecord.obj.status='REVIEW';
+          results.push({success:false,needs_review:true,error:String(err.message||err)+' | ثبت مجدد انجام نشود؛ ردیف Requests باید بررسی شود.'});
+        } else {
+          results.push({success:false,error:String(err.message||err)});
         }
-        results.push({success:false,needs_review:!!reqArr,error:String(err.message||err)+(reqArr?' | ثبت مجدد انجام نشود؛ ردیف Requests باید بررسی شود.':'')});
       }
     }
     return {success:true,results:results,count:results.length};
@@ -5105,6 +5118,7 @@ function sheetRaw_(name) {
   return sh;
 }
 function sheet_(name) {
+  if (deferredWrites_) flushDeferredWritesFor_(name);
   if (outboxCacheGuard_) rowsCacheDrop_(name);
   return sheetRaw_(name);
 }

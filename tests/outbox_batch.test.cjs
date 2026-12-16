@@ -95,4 +95,26 @@ summary.snapExpenses=snap('Expenses',['id','amount','tracking_code','review_stat
 summary.snapTuition=snap('Tuition',['id','amount','review_status','approved','voided']);
 summary.snapTx=snap('Transactions',['id','kind','amount','review_status','approved','voided']);
 summary.reads2=global.__reads;
+
+// Third batch: editing a manager expense's school + amount and approving in the same batch succeeds,
+// and an invalid expense_update must NEVER be trapped in Requests with needs_review=true.
+const editApproveReqId1=id(),editApproveReqId2=id(),badEditReqId=id();
+const res3=post2({action:'outbox_batch',token:senior,items:[
+  {action:'expense_update',request_id:editApproveReqId1,id:6,school_id:2,amount:6666},
+  {action:'transaction_review',request_id:editApproveReqId2,source_type:'expense',source_id:6,status:'approved'},
+  {action:'expense_update',request_id:badEditReqId,id:6,amount:0}
+]});
+assert.equal(res3.success,true);
+assert.equal(res3.results[0].success,true,'expense_update school+amount succeeds without resending tracking_code');
+assert.equal(res3.results[1].success,true,'immediate transaction_review approved succeeds after expense_update');
+assert.equal(res3.results[2].success,false,'amount=0 fails validation');
+assert.notEqual(res3.results[2].needs_review,true,'idempotent expense_update failure must never set needs_review');
+const expHeaders=store.Expenses.cells[0];
+const exp6=store.Expenses.cells.slice(1).find(r=>Number(r[0])===6);
+assert.equal(Number(exp6[expHeaders.indexOf('school_id')]),2,'school_id updated on Expenses row');
+assert.equal(Number(exp6[expHeaders.indexOf('amount')]),6666,'amount updated on Expenses row');
+assert.equal(String(exp6[expHeaders.indexOf('review_status')]),'approved','review_status approved on Expenses row');
+const resRetryBad=post2({action:'outbox_batch',token:senior,items:[{action:'expense_update',request_id:badEditReqId,id:6,amount:7777}]});
+assert.equal(resRetryBad.results[0].success,true,'retried expense_update with same request_id is not blocked by REVIEW trap');
+
 console.log(JSON.stringify(summary));

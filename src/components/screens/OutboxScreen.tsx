@@ -151,10 +151,12 @@ export const OutboxScreen: React.FC = () => {
     if (savingOrder || syncStatus === 'syncing') return;
     const title = ACTION_TITLES[entry.action] || entry.action;
     const confirmed = window.confirm(
-      `«${title}» از صف ارسال حذف شود؟\n\nاین عملیات دیگر به سرور ارسال نمی‌شود. اگر مورد مربوط به حذف یا ویرایش یک رکورد باشد، وضعیت محلی ممکن است تا همگام‌سازی بعدی با سرور متفاوت بماند.`
+      entry.needs_review
+        ? `آیا «${title}» را در Google Sheet بررسی کرده‌اید و از پاک شدن آن از صف اطمینان دارید؟`
+        : `«${title}» از صف ارسال حذف شود؟\n\nاین عملیات دیگر به سرور ارسال نمی‌شود. اگر مورد مربوط به حذف یا ویرایش یک رکورد باشد، وضعیت محلی ممکن است تا همگام‌سازی بعدی با سرور متفاوت بماند.`
     );
     if (!confirmed) return;
-    const ok = await removeMyOutboxEntry(entry.key);
+    const ok = await removeMyOutboxEntry(entry.key, Boolean(entry.needs_review));
     if (!ok) window.alert('حذف مورد از صف انجام نشد؛ لطفاً دوباره تلاش کنید.');
   };
 
@@ -282,7 +284,7 @@ export const OutboxScreen: React.FC = () => {
                     {failed && !entry.needs_review && <button type="button" onClick={() => retryFailedSyncOne(entry.key)} className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-[10px] font-bold text-rose-700"><RotateCcw className="w-3 h-3" /> تلاش مجدد</button>}
                     <button type="button" disabled={index === 0 || savingOrder || syncStatus === 'syncing'} onClick={() => void moveByButton(entry.key, -1)} className="rounded-lg border border-gray-200 p-1.5 text-gray-600 disabled:opacity-30" aria-label="انتقال به بالا"><ArrowUp className="w-3.5 h-3.5" /></button>
                     <button type="button" disabled={index === orderedEntries.length - 1 || savingOrder || syncStatus === 'syncing'} onClick={() => void moveByButton(entry.key, 1)} className="rounded-lg border border-gray-200 p-1.5 text-gray-600 disabled:opacity-30" aria-label="انتقال به پایین"><ArrowDown className="w-3.5 h-3.5" /></button>
-                    <button type="button" disabled={savingOrder || syncStatus === 'syncing' || Boolean(entry.needs_review)} onClick={() => void removeEntry(entry)} className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1.5 text-[10px] font-bold text-rose-700 disabled:opacity-40" aria-label="حذف از صف"><Trash2 className="w-3.5 h-3.5" /> {entry.needs_review ? 'بررسی دستی' : 'حذف از صف'}</button>
+                    <button type="button" disabled={savingOrder || syncStatus === 'syncing'} onClick={() => void removeEntry(entry)} className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1.5 text-[10px] font-bold text-rose-700 disabled:opacity-40" aria-label="حذف از صف"><Trash2 className="w-3.5 h-3.5" /> {entry.needs_review ? 'بررسی شد؛ پاک شود' : 'حذف از صف'}</button>
                   </div>
                 </div>
               </article>

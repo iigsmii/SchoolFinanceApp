@@ -105,6 +105,7 @@ import {
   subscribeOutbox,
   rewriteOutbox,
   dismissEntry,
+  clearReviewedEntry,
   retryFailedEntries,
   retryEntry,
   drainOutbox,
@@ -226,11 +227,11 @@ interface AppContextType {
   pendingSyncCount: number;
   outboxEntries: OutboxEntry[];
   reorderMyOutbox: (orderedKeys: string[]) => Promise<boolean>;
-  removeMyOutboxEntry: (key: string) => Promise<boolean>;
+  removeMyOutboxEntry: (key: string, forceReviewed?: boolean) => Promise<boolean>;
   failedSyncItems: Array<{ key: string; action: string; label: string; error: string; needs_review?: boolean; payload?: Record<string, any>; entity?: OutboxEntity }>;
   retryFailedSync: () => void;
   retryFailedSyncOne: (key: string) => void;
-  dismissFailedSync: (key: string) => void;
+  dismissFailedSync: (key: string, forceReviewed?: boolean) => void;
   syncStats: { studentsCount: number; transactionsCount: number; chequesCount: number; expensesCount: number } | null;
 
   // Student ops
@@ -1376,28 +1377,31 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     return reorderOutboxEntries(orderedKeys, username);
   };
 
-  const removeMyOutboxEntry = async (key: string): Promise<boolean> => {
+  const removeMyOutboxEntry = async (key: string, forceReviewed = false): Promise<boolean> => {
     const username = String(currentUser?.username || '').trim().toLowerCase();
     if (!username) return false;
     const entry = outboxSnapshot().find((item) => item.key === key);
     if (!entry || String(entry.owner_username || '').trim().toLowerCase() !== username) return false;
-    if (entry.needs_review) return false;
-    await dismissEntry(key);
+    if (entry.needs_review && !forceReviewed) return false;
+    if (forceReviewed) await clearReviewedEntry(key);
+    else await dismissEntry(key);
     if (outboxSnapshot().some((item) => item.key === key)) return false;
     // Discarding an unsent local creation also removes its optimistic temporary row.
     if (entry.entity && isTempId(entry.entity.id)) dropTempEntity(entry.entity);
+    if (forceReviewed) void syncWithGoogleSheets(spreadsheetId).catch(() => {});
     return true;
   };
 
-  const dismissFailedSync = (key: string) => {
+  const dismissFailedSync = (key: string, forceReviewed = false) => {
     void (async () => {
       const entry = outboxSnapshot().find((e) => e.key === key);
-      if (entry?.needs_review) {
-        setSyncError('این عملیات ممکن است در سرور ثبت شده باشد؛ برای جلوگیری از ثبت تکراری، حذف/ارسال مجدد مسدود است. ابتدا همگام‌سازی کامل کنید و نتیجه را در شیت بررسی کنید.');
+      if (entry?.needs_review && !forceReviewed) {
+        setSyncError('این عملیات ممکن است در سرور ثبت شده باشد؛ برای جلوگیری از ثبت تکراری، حذف/ارسال مجدد عادی مسدود است. پس از بررسی رکورد در شیت می‌توانید آن را تأیید و پاک کنید.');
         void syncWithGoogleSheets(spreadsheetId).catch(() => {});
         return;
       }
-      await dismissEntry(key);
+      if (forceReviewed) await clearReviewedEntry(key);
+      else await dismissEntry(key);
       if (entry?.entity && isTempId(entry.entity.id)) dropTempEntity(entry.entity);
       void syncWithGoogleSheets(spreadsheetId).catch(() => {});
     })();
@@ -2381,7 +2385,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const tx = transactions.find((t) => t.id === id);
     // A content edit (amount, date, description, tracking code, method, category...) sends the
     // transaction back to the approval queue — also when it was approved or rejected before.
-    const contentKeys: Array<keyof Transaction> = ['amount', 'date', 'description', 'comment', 'tracking_code', 'payment_method', 'payment_source', 'petty_cash_card', 'expense_category_name', 'expense_category_id'];
+    const contentKeys: Array<keyof Transaction> = ['amount', 'date', 'school_id', 'description', 'comment', 'tracking_code', 'payment_method', 'payment_source', 'petty_cash_card', 'expense_category_name', 'expense_category_id'];
     const isContentEdit = contentKeys.some((k) => data[k] !== undefined);
     const requeue: Partial<Transaction> = isContentEdit ? { review_status: 'pending', rejection_reason: undefined } : {};
     setTransactions((prev) => prev.map((t) => {
@@ -2397,6 +2401,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const changes: Record<string, any> = {};
     if (data.amount !== undefined) changes.amount = data.amount;
     if (data.date !== undefined) changes.date = data.date;
+    if (data.school_id !== undefined) changes.school_id = data.school_id;
     const desc = data.description !== undefined ? data.description : data.comment;
     if (desc !== undefined) changes.description = desc;
     if (data.tracking_code !== undefined) changes.tracking_code = data.tracking_code;

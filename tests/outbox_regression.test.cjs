@@ -93,5 +93,25 @@ assert.equal(box.outboxSnapshot()[0].payload.amount, 100);
     assert.equal(box.outboxSnapshot().length, 1); assert.ok(box.outboxSnapshot()[0].acknowledged_result);
     console.log('PASS success callback failure leaves durable acknowledgment journal');
   }
+  {
+    const staleDisk = [
+      { key: 'stuck-upd', action: 'expense_update', payload: { id: 5, amount: 900, request_id: 'old-rid-1' }, owner_username: 'mock', created_at: 1, attempts: 3, failed: true, needs_review: true, error: 'نتیجه ثبت قبلی نیاز به بررسی مدیر ارشد دارد' },
+      { key: 'stuck-rev', action: 'transaction_review', payload: { source_type: 'expense', source_id: 5, status: 'approved', request_id: 'old-rid-2' }, owner_username: 'mock', created_at: 2, attempts: 3, failed: true, needs_review: true, error: 'نتیجه ثبت قبلی نیاز به بررسی مدیر ارشد دارد' },
+      { key: 'stuck-add', action: 'tuition_add', payload: { amount: 500, request_id: 'keep-rid-3' }, owner_username: 'mock', created_at: 3, attempts: 3, failed: true, needs_review: true, error: 'uncertain' },
+    ];
+    const posts = [];
+    const { box } = makeBox({ disk: staleDisk, post: async (p) => { posts.push(clone(p)); return { success: true }; } });
+    const loaded = await box.loadOutbox();
+    assert.equal(loaded[0].needs_review, false);
+    assert.equal(loaded[0].failed, false);
+    assert.notEqual(loaded[0].payload.request_id, 'old-rid-1');
+    assert.equal(loaded[1].failed, false);
+    assert.notEqual(loaded[1].payload.request_id, 'old-rid-2');
+    assert.equal(loaded[2].needs_review, true);
+    assert.equal(loaded[2].payload.request_id, 'keep-rid-3');
+    await box.clearReviewedEntry('stuck-add');
+    assert.equal(box.outboxSnapshot().some(e => e.key === 'stuck-add'), false);
+    console.log('PASS loadOutbox auto-heals stuck idempotent update/review entries while protecting creates');
+  }
 }
 run().catch(e => { console.error(e); process.exitCode = 1; });

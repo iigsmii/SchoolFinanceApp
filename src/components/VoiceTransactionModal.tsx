@@ -161,7 +161,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
   const [formStudentId, setFormStudentId] = useState<number | undefined>(undefined);
   const [studentPickerQuery, setStudentPickerQuery] = useState('');
   const [formAmount, setFormAmount] = useState('');
-  const [formJalaliDate, setFormJalaliDate] = useState(todayJalali());
+  const [formJalaliDate, setFormJalaliDate] = useState(defaultKind === 'tuition' ? '' : todayJalali());
   const [formPaymentSource, setFormPaymentSource] = useState<VoiceExpensePaymentSource>('petty_cash');
   const [formPaymentMethod, setFormPaymentMethod] = useState<VoiceTuitionPaymentMethod>('کارت خوان');
   const [formSayadId, setFormSayadId] = useState('');
@@ -172,6 +172,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
   const [formAttachment, setFormAttachment] = useState('');
   const [submitError, setSubmitError] = useState('');
   const [successToast, setSuccessToast] = useState('');
+  const [dateWasExplicit, setDateWasExplicit] = useState(false);
 
   // Petty cash cards resolution (reuses app rules/server endpoint cleanly)
   const [pettyCards, setPettyCards] = useState<any[]>(() => {
@@ -244,16 +245,25 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
   const audioChunksRef = useRef<Blob[]>([]);
   const recognitionRef = useRef<any>(null);
   const timerRef = useRef<number | null>(null);
+  const isRecordingRef = useRef<boolean>(false);
+  const baseTranscriptRef = useRef<string>('');
   const transcriptAtStopRef = useRef<string>('');
   const stopAndAnalyzeRef = useRef<boolean>(false);
+  const restartTimerRef = useRef<number | null>(null);
 
   const stopTracksOnly = () => {
+    isRecordingRef.current = false;
     if (timerRef.current) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    if (restartTimerRef.current) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
     if (recognitionRef.current) {
       try {
+        recognitionRef.current.onend = null;
         recognitionRef.current.stop();
       } catch {
         /* ignore */
@@ -288,6 +298,8 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     if (isOpen) {
       setFormKind(defaultKind);
       setFormSchoolId(resolvedDefaultSchoolId);
+      setFormJalaliDate(defaultKind === 'tuition' ? '' : todayJalali());
+      setDateWasExplicit(false);
       setAnalyzeError('');
       setSubmitError('');
       setSuccessToast('');
@@ -324,7 +336,13 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
       if (parsed.student_name) setStudentPickerQuery(parsed.student_name);
     }
     setFormAmount(parsed.amount_rial > 0 ? parsed.amount_rial.toLocaleString('en-US') : '');
-    setFormJalaliDate(parsed.jalali_date || todayJalali());
+    const hasExplicitDate = parsed.date_explicit === true && Boolean(parsed.jalali_date);
+    setDateWasExplicit(hasExplicitDate);
+    if (parsed.kind === 'tuition') {
+      setFormJalaliDate(hasExplicitDate ? parsed.jalali_date : '');
+    } else {
+      setFormJalaliDate(parsed.jalali_date || todayJalali());
+    }
     setFormPaymentSource(parsed.payment_source || 'petty_cash');
     setFormPaymentMethod(parsed.payment_method || 'کارت خوان');
     setFormTrackingCode(parsed.tracking_code || '');
@@ -385,14 +403,26 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     playClickSound();
   };
 
-  const startVoiceRecording = async () => {
+  const startVoiceRecording = async (mode: 'replace' | 'append' = 'replace') => {
     if (isRecording || isAnalyzing) return;
     setAnalyzeError('');
     setSuccessToast('');
     playClickSound();
 
-    transcriptAtStopRef.current = spokenText.trim();
-    let capturedSpeech = '';
+    const priorText = mode === 'append' ? spokenText.trim() : '';
+    baseTranscriptRef.current = priorText;
+    transcriptAtStopRef.current = priorText;
+    if (mode === 'replace') {
+      setSpokenText('');
+    }
+
+    const combineTranscript = (base: string, chunk: string): string => {
+      const b = base.trim();
+      const c = normalizePersianCleanText(chunk).trim();
+      if (!b) return c;
+      if (!c) return b;
+      return `${b} ${c}`.replace(/\s+/g, ' ').trim();
+    };
 
     // Capacitor reports the runtime platform reliably; localhost alone must not be
     // mistaken for an Android APK when the web app is being developed in a browser.
@@ -419,19 +449,23 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     if (isNativeCapacitor && (!hasRemoteAiServer || (typeof navigator !== 'undefined' && navigator.onLine === false))) {
       try {
         setIsRecording(true);
+        isRecordingRef.current = true;
         const nativeRes = await NativeVoice.listenPersian();
         setIsRecording(false);
+        isRecordingRef.current = false;
         if (nativeRes?.cancelled) return;
         const clean = normalizePersianCleanText(String(nativeRes?.text || ''));
         if (clean) {
-          setSpokenText(clean);
-          await runAnalysis({ text: clean });
+          const merged = combineTranscript(priorText, clean);
+          setSpokenText(merged);
+          await runAnalysis({ text: merged });
         } else {
           setAnalyzeError('صدایی تشخیص داده نشد؛ لطفاً دوباره صحبت کنید یا جمله را تایپ نمایید.');
         }
         return;
       } catch (nativeErr: any) {
         setIsRecording(false);
+        isRecordingRef.current = false;
         // If native speech recognition service isn't installed on this phone, fall through to browser capture / guidance.
         const nativeCode = String(nativeErr?.code || '');
         const nativeMessage = String(nativeErr?.message || '');
@@ -455,21 +489,57 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
         rec.lang = 'fa-IR';
         rec.continuous = true;
         rec.interimResults = true;
+        rec.maxAlternatives = 1;
+        let sessionFinal = '';
+
         rec.onresult = (event: any) => {
-          let full = '';
+          let finalized = '';
+          let interim = '';
           for (let i = 0; i < event.results.length; i++) {
-            full += (event.results[i][0]?.transcript || '') + ' ';
+            const piece = event.results[i][0]?.transcript || '';
+            if (event.results[i].isFinal) {
+              finalized += piece + ' ';
+            } else {
+              interim += piece + ' ';
+            }
           }
-          const clean = normalizePersianCleanText(full);
-          if (clean) {
-            capturedSpeech = clean;
-            transcriptAtStopRef.current = clean;
-            setSpokenText(clean);
+          sessionFinal = finalized.trim();
+          const merged = combineTranscript(baseTranscriptRef.current, `${finalized} ${interim}`);
+          if (merged) {
+            transcriptAtStopRef.current = merged;
+            setSpokenText(merged);
           }
         };
-        rec.onerror = () => {
-          /* MediaRecorder audio still works even if SpeechRecognition fails */
+
+        rec.onerror = (ev: any) => {
+          // Commit any recognized partial speech before browser stops session
+          if (sessionFinal) {
+            baseTranscriptRef.current = combineTranscript(baseTranscriptRef.current, sessionFinal);
+            sessionFinal = '';
+          }
+          const code = String(ev?.error || '');
+          if (code === 'not-allowed' || code === 'service-not-allowed') {
+            isRecordingRef.current = false;
+          }
         };
+
+        // Keep recognition alive across pauses while user has not tapped Stop
+        rec.onend = () => {
+          if (sessionFinal) {
+            baseTranscriptRef.current = combineTranscript(baseTranscriptRef.current, sessionFinal);
+            transcriptAtStopRef.current = baseTranscriptRef.current;
+            setSpokenText(baseTranscriptRef.current);
+            sessionFinal = '';
+          }
+          if (isRecordingRef.current) {
+            restartTimerRef.current = window.setTimeout(() => {
+              if (isRecordingRef.current) {
+                attachSpeechRecognition();
+              }
+            }, 120);
+          }
+        };
+
         rec.start();
         recognitionRef.current = rec;
         return true;
@@ -509,18 +579,21 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
           const blob = audioChunksRef.current.length > 0
             ? new Blob(audioChunksRef.current, { type: mimeType })
             : null;
+          const latestTranscript = transcriptAtStopRef.current || baseTranscriptRef.current;
           stopTracksOnly();
           setIsRecording(false);
           if (shouldAnalyze) {
             void runAnalysis({
-              text: capturedSpeech || transcriptAtStopRef.current,
-              audioBlob: blob,
+              text: latestTranscript,
+              // If user appended new audio onto prior text, text has the combined sentence; audio carries full context
+              audioBlob: priorText ? null : blob,
             });
           }
         };
 
         recorder.start(250);
         mediaRecorderRef.current = recorder;
+        isRecordingRef.current = true;
         setIsRecording(true);
         setRecordingSeconds(0);
         timerRef.current = window.setInterval(() => {
@@ -531,8 +604,10 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
         attachSpeechRecognition();
         return;
       } catch (micErr: any) {
+        isRecordingRef.current = true;
         const srStarted = attachSpeechRecognition();
         if (!srStarted) {
+          isRecordingRef.current = false;
           setAnalyzeError(
             micErr?.name === 'NotAllowedError'
               ? 'دسترسی به میکروفون داده نشد؛ از تنظیمات مرورگر/گوشی مجوز میکروفون را فعال کنید یا متن تراکنش را تایپ نمایید.'
@@ -543,6 +618,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
         }
       }
     } else {
+      isRecordingRef.current = true;
       attachSpeechRecognition();
     }
 
@@ -554,6 +630,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
         setRecordingSeconds((s) => s + 1);
       }, 1000);
     } else {
+      isRecordingRef.current = false;
       setAnalyzeError('ضبط صوت در این دستگاه پشتیبانی نمی‌شود؛ می‌توانید جمله تراکنش را در کادر زیر بنویسید.');
     }
   };
@@ -562,6 +639,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     if (!isRecording) return;
     playClickSound();
     stopAndAnalyzeRef.current = true;
+    isRecordingRef.current = false;
 
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.stop();
@@ -603,6 +681,8 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     setAnalyzeError('');
     setFormAmount('');
     setFormCategoryId('');
+    setFormJalaliDate(formKind === 'tuition' ? '' : todayJalali());
+    setDateWasExplicit(false);
     setFormTrackingCode('');
     setFormDescription('');
     setFormAttachment('');
@@ -612,6 +692,12 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     setSubmitError('');
   };
 
+  const cleanTrackingDigits = latinDigits(formTrackingCode).replace(/\D/g, '');
+  const cleanSayadDigits = latinDigits(formSayadId).replace(/\D/g, '');
+  const isTrackingRequired =
+    formKind === 'expense' ||
+    (formKind === 'tuition' && formPaymentMethod !== 'پول نقد' && !(formPaymentMethod === 'چک' && cleanSayadDigits.length === 16));
+
   const handleSaveTransaction = (andContinue: boolean) => {
     setSubmitError('');
     setSuccessToast('');
@@ -619,6 +705,11 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     const amt = Number(latinDigits(formAmount).replace(/[,٬]/g, '').trim());
     if (!Number.isFinite(amt) || amt <= 0) {
       setSubmitError('مبلغ معتبر به ریال وارد کنید.');
+      return;
+    }
+
+    if (!formJalaliDate.trim()) {
+      setSubmitError('انتخاب یا بیان تاریخ دقیق تراکنش الزامی است.');
       return;
     }
 
@@ -640,6 +731,10 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
         setSubmitError('لطفاً سرفصل هزینه را انتخاب کنید.');
         return;
       }
+      if (!cleanTrackingDigits) {
+        setSubmitError('شماره پیگیری فاکتور یا واریز الزامی است.');
+        return;
+      }
       if (formPaymentSource === 'petty_cash' && !activePettyCard) {
         setSubmitError(
           'کارت تن‌خواهی برای این مرکز ثبت نشده است؛ روش پرداخت را به «حساب شخصی مدیر» یا «حساب بانکی مدرسه» تغییر دهید.'
@@ -651,7 +746,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
         category_id: formCategoryId,
         amount: amt,
         date: isoDate,
-        tracking_code: latinDigits(formTrackingCode).replace(/\D/g, ''),
+        tracking_code: cleanTrackingDigits,
         payment_source: formPaymentSource,
         petty_cash_card: formPaymentSource === 'petty_cash' ? activePettyCard : undefined,
         comment: formDescription.trim() || 'هزینه ثبت‌شده با دستیار صوتی',
@@ -676,9 +771,12 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     }
 
     if (formPaymentMethod === 'چک') {
-      const cleanSayad = latinDigits(formSayadId).replace(/\D/g, '');
-      if (cleanSayad && cleanSayad.length !== 16) {
+      if (cleanSayadDigits && cleanSayadDigits.length !== 16) {
         setSubmitError('شناسه صیادی چک در صورت ورود باید ۱۶ رقم باشد.');
+        return;
+      }
+      if (!cleanSayadDigits && !cleanTrackingDigits) {
+        setSubmitError('وارد کردن شناسه صیادی ۱۶ رقمی یا شماره پیگیری چک الزامی است.');
         return;
       }
       let dueIso = isoDate;
@@ -694,25 +792,29 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
         date: isoDate,
         description: formDescription.trim() || `پرداخت شهریه ${selectedStudent.name} با چک`,
         payment_method: 'چک',
-        tracking_code: cleanSayad || latinDigits(formTrackingCode).replace(/\D/g, ''),
+        tracking_code: cleanSayadDigits || cleanTrackingDigits,
         school_id: selectedStudent.school_id || formSchoolId,
         attachment_url: formAttachment,
         cheque_data: {
-          sayad_id: cleanSayad || undefined,
+          sayad_id: cleanSayadDigits || undefined,
           due_date: dueIso,
           in_favor_school: isSenior,
           bank_name: formChequeBank.trim() || 'بانک ملی ایران',
-          cheque_type: cleanSayad ? 'sayad' : 'non_sayad',
+          cheque_type: cleanSayadDigits ? 'sayad' : 'non_sayad',
         },
       });
     } else {
+      if (formPaymentMethod !== 'پول نقد' && !cleanTrackingDigits) {
+        setSubmitError('وارد کردن شماره پیگیری برای ثبت شهریه الزامی است.');
+        return;
+      }
       addTuitionPayment({
         student_id: selectedStudent.id,
         amount: amt,
         date: isoDate,
         description: formDescription.trim() || `پرداخت شهریه ${selectedStudent.name}`,
         payment_method: formPaymentMethod,
-        tracking_code: latinDigits(formTrackingCode).replace(/\D/g, ''),
+        tracking_code: cleanTrackingDigits,
         school_id: selectedStudent.school_id || formSchoolId,
         attachment_url: formAttachment,
       });
@@ -749,14 +851,11 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
               <Mic className="w-5 h-5 text-amber-200" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-black flex items-center gap-1.5">
-                <span>ثبت صوتی هوشمند تراکنش</span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-300/20 text-amber-100 border border-amber-200/30 font-bold">
-                  شبیه حسابگو
-                </span>
+              <h2 className="text-sm sm:text-base font-black">
+                ثبت صوتی هوشمند تراکنش
               </h2>
               <p className="text-[11px] text-purple-100/90 truncate mt-0.5">
-                بگویید یا بنویسید ← همه فیلدها پر می‌شود ← عکس فاکتور را الصاق و ثبت کنید
+                بگویید یا ادامه گفتار بزنید ← همه فیلدها پر می‌شود ← عکس فیش را الصاق و ثبت کنید
               </p>
             </div>
           </div>
@@ -782,40 +881,54 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
 
           {/* Voice Capture & Transcript Card */}
           <section className="bg-white rounded-3xl border border-[#e5dde8] p-4 shadow-2xs space-y-3">
-            <div className="flex flex-col sm:flex-row items-center gap-3.5">
-              {/* Primary Mic Button */}
-              <button
-                type="button"
-                onClick={isRecording ? stopVoiceRecording : startVoiceRecording}
-                disabled={isAnalyzing}
-                className={`relative w-full sm:w-auto sm:min-w-[175px] px-5 py-3.5 rounded-2xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition-all active:scale-95 disabled:opacity-60 ${
-                  isRecording
-                    ? 'bg-rose-600 hover:bg-rose-700 text-white ring-4 ring-rose-300/50 animate-pulse'
-                    : 'text-white hover:brightness-110'
-                }`}
-                style={!isRecording ? { backgroundColor: accentColor } : undefined}
-              >
-                {isAnalyzing ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                    <span>در حال تحلیل هوشمند...</span>
-                  </>
-                ) : isRecording ? (
-                  <>
-                    <Square className="w-4 h-4 fill-white" />
-                    <span>توقف و تحلیل ({toPersianDigits(recordingSeconds)} ثانیه)</span>
-                  </>
-                ) : (
-                  <>
-                    <Mic className="w-5 h-5 text-amber-200" />
-                    <span>شروع گفتار صوتی</span>
-                  </>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-start gap-3.5">
+              {/* Primary & Append Mic Controls */}
+              <div className="flex flex-col gap-2 w-full sm:w-auto sm:min-w-[182px]">
+                <button
+                  type="button"
+                  onClick={isRecording ? stopVoiceRecording : () => void startVoiceRecording('replace')}
+                  disabled={isAnalyzing}
+                  className={`relative w-full px-4 py-3.5 rounded-2xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition-all active:scale-95 disabled:opacity-60 ${
+                    isRecording
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white ring-4 ring-rose-300/50 animate-pulse'
+                      : 'text-white hover:brightness-110'
+                  }`}
+                  style={!isRecording ? { backgroundColor: accentColor } : undefined}
+                >
+                  {isAnalyzing ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      <span>در حال تحلیل هوشمند...</span>
+                    </>
+                  ) : isRecording ? (
+                    <>
+                      <Square className="w-4 h-4 fill-white" />
+                      <span>توقف و تحلیل ({toPersianDigits(recordingSeconds)} ثانیه)</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="w-5 h-5 text-amber-200" />
+                      <span>{spokenText.trim() ? 'گفتار از نو' : 'شروع گفتار صوتی'}</span>
+                    </>
+                  )}
+                </button>
+
+                {!isRecording && spokenText.trim().length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void startVoiceRecording('append')}
+                    disabled={isAnalyzing}
+                    className="w-full px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                  >
+                    <Mic className="w-3.5 h-3.5 text-amber-700" />
+                    <span>ادامه گفتار (افزودن کد/تاریخ)</span>
+                  </button>
                 )}
-              </button>
+              </div>
 
               <div className="flex-1 w-full space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] font-bold text-[#341648]">
-                  <span>متن گفتار (قابل ویرایش مستقیم)</span>
+                  <span>متن گفتار (اگر جمله طولانی بود، ادامه گفتار بزنید)</span>
                   <button
                     type="button"
                     onClick={() => void runAnalysis({ text: spokenText })}
@@ -827,10 +940,10 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
                   </button>
                 </div>
                 <textarea
-                  rows={2}
+                  rows={3}
                   value={spokenText}
                   onChange={(e) => setSpokenText(e.target.value)}
-                  placeholder="مثلاً: امروز دویست هزار تومان بابت خرید ماژیک و کاغذ از کارت تن‌خواه هزینه شد"
+                  placeholder="مثلاً: امروز دویست هزار تومان بابت خرید ماژیک از کارت تن‌خواه، کد پیگیری ۴۸۲۹۱۰۱۲۳۴۵۶"
                   className="w-full rounded-2xl border border-[#e5dde8] bg-[#fcfaff] px-3.5 py-2.5 text-xs sm:text-sm text-[#341648] focus:border-[#62205f] focus:outline-hidden resize-none leading-6"
                 />
               </div>
@@ -909,7 +1022,10 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setFormKind('expense')}
+                onClick={() => {
+                  setFormKind('expense');
+                  if (!formJalaliDate.trim()) setFormJalaliDate(todayJalali());
+                }}
                 className={`py-2.5 px-3 rounded-2xl border text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
                   formKind === 'expense'
                     ? 'bg-[#62205f] text-white border-[#62205f] shadow-xs'
@@ -921,7 +1037,10 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setFormKind('tuition')}
+                onClick={() => {
+                  setFormKind('tuition');
+                  if (!dateWasExplicit) setFormJalaliDate('');
+                }}
                 className={`py-2.5 px-3 rounded-2xl border text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
                   formKind === 'tuition'
                     ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
@@ -1068,10 +1187,19 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
 
               <div>
                 <JalaliDatePicker
-                  label="تاریخ سند"
+                  label={formKind === 'tuition' ? 'تاریخ واریز شهریه' : 'تاریخ سند'}
                   value={formJalaliDate}
-                  onChange={setFormJalaliDate}
+                  onChange={(val) => {
+                    setFormJalaliDate(val);
+                    setDateWasExplicit(Boolean(val.trim()));
+                  }}
+                  required={true}
                 />
+                {!formJalaliDate.trim() && (
+                  <p className="mt-1 text-[10px] font-bold text-rose-700">
+                    تاریخ در گفتار مشخص نشد؛ تاریخ دقیق را انتخاب کنید.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1195,16 +1323,35 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
             {/* Tracking Code & Description */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-bold text-[#341648] mb-1">شماره پیگیری (اختیاری)</label>
+                <label className="flex items-center justify-between text-xs font-bold text-[#341648] mb-1">
+                  <span>
+                    شماره پیگیری {isTrackingRequired ? <span className="text-rose-500">*</span> : '(اختیاری)'}
+                  </span>
+                  {cleanTrackingDigits.length > 0 && (
+                    <span className="text-[10px] font-semibold text-gray-500 tabular-nums">
+                      {toPersianDigits(cleanTrackingDigits.length)} رقم
+                    </span>
+                  )}
+                </label>
                 <input
                   type="text"
                   inputMode="numeric"
                   dir="ltr"
+                  maxLength={28}
                   value={formTrackingCode}
                   onChange={(e) => setFormTrackingCode(latinDigits(e.target.value).replace(/\D/g, ''))}
-                  placeholder="مثلا 482910"
-                  className="w-full rounded-xl border border-[#e5dde8] bg-[#fcfaff] px-3 py-2.5 text-xs font-mono"
+                  placeholder="مثلا 482910123456"
+                  className={`w-full rounded-xl border bg-[#fcfaff] px-3 py-2.5 text-xs font-mono ${
+                    isTrackingRequired && !cleanTrackingDigits
+                      ? 'border-rose-300 bg-rose-50/40'
+                      : 'border-[#e5dde8]'
+                  }`}
                 />
+                {isTrackingRequired && !cleanTrackingDigits && (
+                  <p className="mt-1 text-[10px] font-bold text-rose-700">
+                    شماره پیگیری الزامی است.
+                  </p>
+                )}
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs font-bold text-[#341648] mb-1">شرح سند</label>

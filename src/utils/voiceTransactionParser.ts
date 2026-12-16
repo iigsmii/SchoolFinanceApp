@@ -49,6 +49,7 @@ export interface ParsedVoiceTransaction {
   amount_rial: number;
   currency_spoken: VoiceCurrencySpoken;
   jalali_date: string;
+  date_explicit?: boolean;
   payment_source: VoiceExpensePaymentSource;
   payment_method: VoiceTuitionPaymentMethod;
   tracking_code: string;
@@ -209,10 +210,14 @@ export function parsePersianAmountFromText(rawText: string): {
     return { amountRial: 0, currencySpoken: 'assumed_toman', matchedPhrase: '' };
   }
 
-  // Mask out dates and tracking codes before scanning amounts so years (1405) or tracking numbers aren't picked as money
-  const masked = norm
+  // Mask out dates and full tracking-code spans (including spaced / spoken digits) before scanning amounts
+  const trackingMatch = extractTrackingCodeMatch(cleanedRaw);
+  const withoutTracking = trackingMatch.matchedSegment
+    ? norm.replace(trackingMatch.matchedSegment, ' ')
+    : norm;
+  const masked = withoutTracking
     .replace(/\b1[34]\d{2}\s*\/\s*\d{1,2}\s*\/\s*\d{1,2}\b/g, ' ')
-    .replace(/(?:کد|شماره)\s*(?:پیگیری|ارجاع|رسید|فیش|چک|کارت)\s*[:：]?\s*\d{4,20}/g, ' ');
+    .replace(/(?:کد|شماره|شناسه)\s*(?:پیگیری|ارجاع|مرجع|رهگیری|رسید|فیش|چک|کارت)\s*[:：]?\s*[\d\s-]{4,35}/g, ' ');
 
   const tokens = masked.split(' ').filter(Boolean);
 
@@ -323,12 +328,14 @@ const WEEKDAY_MAP: Record<string, number> = {
   شنبه: 6,
 };
 
-export function resolvePersianDateFromText(rawText: string, todayJalaliInput?: string): string {
+export function resolvePersianDateDetails(
+  rawText: string,
+  todayJalaliInput?: string
+): { jalaliDate: string; explicit: boolean } {
   const baseToday = normalizeJalaliString(todayJalaliInput) || getTodayJalali();
   const norm = normalizePersianVoiceText(rawText);
-  if (!norm) return baseToday;
+  if (!norm) return { jalaliDate: baseToday, explicit: false };
 
-  // Explicit Jalali date: YYYY/MM/DD or YYYY-MM-DD
   const explicitMatch = norm.match(/\b(13\d{2}|14\d{2})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})\b/);
   if (explicitMatch) {
     const jy = Number(explicitMatch[1]);
@@ -336,13 +343,12 @@ export function resolvePersianDateFromText(rawText: string, todayJalaliInput?: s
     const jd = Number(explicitMatch[3]);
     try {
       jalaliToIso(`${jy}/${jm}/${jd}`);
-      return `${jy}/${String(jm).padStart(2, '0')}/${String(jd).padStart(2, '0')}`;
+      return { jalaliDate: `${jy}/${String(jm).padStart(2, '0')}/${String(jd).padStart(2, '0')}`, explicit: true };
     } catch {
       /* ignore invalid */
     }
   }
 
-  // Named Persian month: "۱۵ آذر" or "۱۵ آذر ۱۴۰۵"
   for (let mIdx = 0; mIdx < JALALI_MONTH_NAMES.length; mIdx++) {
     const mName = normalizePersianVoiceText(JALALI_MONTH_NAMES[mIdx]);
     const re = new RegExp(`(\\d{1,2})\\s+${mName}(?:\\s+(13\\d{2}|14\\d{2}))?`);
@@ -354,33 +360,31 @@ export function resolvePersianDateFromText(rawText: string, todayJalaliInput?: s
       const jd = Number(m[1]);
       try {
         jalaliToIso(`${jy}/${jm}/${jd}`);
-        return `${jy}/${String(jm).padStart(2, '0')}/${String(jd).padStart(2, '0')}`;
+        return { jalaliDate: `${jy}/${String(jm).padStart(2, '0')}/${String(jd).padStart(2, '0')}`, explicit: true };
       } catch {
         /* ignore invalid */
       }
     }
   }
 
-  if (/(?:^|\s)پس\s*پریروز(?=\s|$)/.test(norm)) return addDaysToJalali(baseToday, -3);
-  if (/(?:^|\s)پریروز(?=\s|$)/.test(norm)) return addDaysToJalali(baseToday, -2);
-  if (/(?:^|\s)دیروز(?=\s|$)/.test(norm)) return addDaysToJalali(baseToday, -1);
-  if (/(?:^|\s)امروز(?=\s|$)/.test(norm)) return baseToday;
+  if (/(?:^|\s)پس\s*پریروز(?=\s|$)/.test(norm)) return { jalaliDate: addDaysToJalali(baseToday, -3), explicit: true };
+  if (/(?:^|\s)پریروز(?=\s|$)/.test(norm)) return { jalaliDate: addDaysToJalali(baseToday, -2), explicit: true };
+  if (/(?:^|\s)دیروز(?=\s|$)/.test(norm)) return { jalaliDate: addDaysToJalali(baseToday, -1), explicit: true };
+  if (/(?:^|\s)امروز(?=\s|$)/.test(norm)) return { jalaliDate: baseToday, explicit: true };
 
-  // "N روز پیش" / "N روز قبل"
   const nDaysMatch = norm.match(/(\d+|یک|دو|سه|چهار|پنج|شش|هفت)\s+روز\s+(?:پیش|قبل|گذشته)/);
   if (nDaysMatch) {
     const rawNum = nDaysMatch[1];
     const num = /^\d+$/.test(rawNum) ? Number(rawNum) : SINGLE_WORDS[rawNum] || 0;
     if (num > 0 && num <= 60) {
-      return addDaysToJalali(baseToday, -num);
+      return { jalaliDate: addDaysToJalali(baseToday, -num), explicit: true };
     }
   }
 
   if (/(?:^|\s)هفته\s+(?:پیش|قبل|گذشته)(?=\s|$)/.test(norm)) {
-    return addDaysToJalali(baseToday, -7);
+    return { jalaliDate: addDaysToJalali(baseToday, -7), explicit: true };
   }
 
-  // Named weekday (within last 7 days)
   const compactWeek = norm.replace(/\s+/g, '');
   for (const [dayName, targetDow] of Object.entries(WEEKDAY_MAP)) {
     const cleanDay = dayName.replace(/\u200c/g, '');
@@ -391,14 +395,21 @@ export function resolvePersianDateFromText(rawText: string, todayJalaliInput?: s
         const currentDow = new Date(Date.UTC(gy, gm - 1, gd)).getUTCDay();
         let diff = (currentDow - targetDow + 7) % 7;
         if (diff === 0 && /(?:پیش|قبل|گذشته)/.test(norm)) diff = 7;
-        return addDaysToJalali(baseToday, -diff);
+        return { jalaliDate: addDaysToJalali(baseToday, -diff), explicit: true };
       } catch {
         break;
       }
     }
   }
 
-  return baseToday;
+  return { jalaliDate: baseToday, explicit: false };
+}
+
+export function resolvePersianDateFromText(
+  rawText: string,
+  todayJalaliInput?: string
+): string {
+  return resolvePersianDateDetails(rawText, todayJalaliInput).jalaliDate;
 }
 
 export function normalizeJalaliString(input?: string): string {
@@ -417,19 +428,88 @@ export function normalizeJalaliString(input?: string): string {
   }
 }
 
-export function extractTrackingCodeFromText(rawText: string): string {
-  const norm = normalizePersianVoiceText(rawText);
-  if (!norm) return '';
+const TRACKING_STOP_TOKENS = new Set([
+  'تومان', 'تومن', 'ریال', 'تاریخ', 'بابت', 'برای', 'دانش', 'اموز', 'آموز',
+  'مدرسه', 'مهد', 'هزینه', 'شهریه', 'قسط', 'توضیح', 'توضیحات', 'شرح',
+  'با', 'از', 'در', 'کارت', 'پوز', 'کارتخوان', 'نقد', 'نقدی', 'چک', 'صیادی',
+  'امروز', 'دیروز', 'پریروز', 'شنبه', 'یکشنبه', 'دوشنبه', 'سهشنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه',
+  'مبلغ', 'به', 'تایید', 'ثبت', 'شد', 'انجام',
+  ...JALALI_MONTH_NAMES.map((m) => normalizePersianVoiceText(m)),
+]);
+const TRACKING_FILLER_TOKENS = new Set(['به', 'شماره', 'کد', 'است', 'هست', 'میشه', 'می', 'شه', 'ان', 'آن']);
+const MONEY_SCALE_TOKENS = new Set(['تومان', 'تومن', 'ریال', 'هزار', 'میلیون', 'ملیون', 'میلیارد', 'ملیارد']);
 
-  const patterns = [
-    /(?:کد\s*پیگیری|شماره\s*پیگیری|کد\s*ارجاع|شماره\s*ارجاع|شماره\s*فیش|شماره\s*رسید|شماره\s*چک|پیگیری|ارجاع)\s*[:：]?\s*(\d{4,20})/,
-  ];
+function extractTrackingCodeMatch(rawText: string): { code: string; matchedSegment: string } {
+  const preClean = latinDigits(String(rawText || ''))
+    .replace(/(\d)[-–—_٬,](\d)/g, '$1 $2');
+  const norm = normalizePersianVoiceText(preClean);
+  if (!norm) return { code: '', matchedSegment: '' };
 
-  for (const re of patterns) {
-    const m = norm.match(re);
-    if (m && m[1]) return m[1];
+  const cueRe = /(?:(?:کد|شماره|شناسه)\s*(?:پیگیری|ارجاع|مرجع|رهگیری|فیش|رسید|تراکنش|سند|چک)|پیگیری|ارجاع|رهگیری)\s*[:：]?/g;
+  let m: RegExpExecArray | null;
+  while ((m = cueRe.exec(norm)) !== null) {
+    const afterStart = m.index + m[0].length;
+    const tail = norm.slice(afterStart).trim();
+    if (!tail) continue;
+    const tokens = tail.split(' ').filter(Boolean);
+    const consumed: string[] = [];
+    let digitsOut = '';
+    let i = 0;
+
+    // Skip short speech filler right after keyword ("شماره پیگیری است ...")
+    while (i < tokens.length && i < 3 && TRACKING_FILLER_TOKENS.has(tokens[i])) {
+      consumed.push(tokens[i]);
+      i++;
+    }
+
+    while (i < tokens.length) {
+      const tok = tokens[i];
+      if (/^1[34]\d{2}\/\d{1,2}\/\d{1,2}$/.test(tok)) break;
+      if (TRACKING_STOP_TOKENS.has(tok) || MONEY_SCALE_TOKENS.has(tok)) break;
+
+      if (/^\d+$/.test(tok)) {
+        const nextTok = tokens[i + 1] || '';
+        // If this number immediately precedes "تومان/ریال/هزار/میلیون" and we already collected >=4 digits, stop (it's the amount!)
+        if (digitsOut.length >= 4 && MONEY_SCALE_TOKENS.has(nextTok)) break;
+        digitsOut += tok;
+        consumed.push(tok);
+        i++;
+        continue;
+      }
+
+      if (tok in SINGLE_WORDS) {
+        // Group 'و'-joined Persian number words (e.g. "بیست و پنج" -> "25", "دوازده" -> "12", "سه" -> "3")
+        const groupTokens: string[] = [tok];
+        let k = i + 1;
+        while (k + 1 < tokens.length && tokens[k] === 'و' && tokens[k + 1] in SINGLE_WORDS) {
+          groupTokens.push('و', tokens[k + 1]);
+          k += 2;
+        }
+        const afterGroup = tokens[k] || '';
+        if (digitsOut.length >= 4 && MONEY_SCALE_TOKENS.has(afterGroup)) break;
+        const val = parseWordGroup(groupTokens);
+        if (val === null || val < 0) break;
+        digitsOut += String(val);
+        consumed.push(...groupTokens);
+        i = k;
+        continue;
+      }
+
+      break;
+    }
+
+    if (digitsOut.length >= 4) {
+      const cleanDigits = digitsOut.slice(0, 24);
+      const matchedSegment = `${m[0]} ${consumed.join(' ')}`.replace(/\s+/g, ' ').trim();
+      return { code: cleanDigits, matchedSegment };
+    }
   }
-  return '';
+
+  return { code: '', matchedSegment: '' };
+}
+
+export function extractTrackingCodeFromText(rawText: string): string {
+  return extractTrackingCodeMatch(rawText).code;
 }
 
 function scoreMatchTokens(needleTokens: string[], haystack: string): number {
@@ -665,10 +745,15 @@ function buildCleanDescription(
   categoryName: string,
   studentName: string
 ): string {
-  let desc = normalizePersianVoiceText(rawText)
+  const trackingMatch = extractTrackingCodeMatch(rawText);
+  let desc = normalizePersianVoiceText(rawText);
+  if (trackingMatch.matchedSegment) {
+    desc = desc.replace(trackingMatch.matchedSegment, ' ');
+  }
+  desc = desc
     .replace(/(?:ثبت\s*کن|وارد\s*کن|بزن|لطفا|لطفاً|میخوام|می‌خوام)/g, ' ')
     .replace(/(?:^|\s)(?:امروز|دیروز|پریروز|پس‌پریروز)(?=\s|$)/g, ' ')
-    .replace(/(?:کد|شماره)\s*(?:پیگیری|ارجاع|رسید|فیش)\s*[:：]?\s*\d{4,20}/g, ' ')
+    .replace(/(?:کد|شماره|شناسه)\s*(?:پیگیری|ارجاع|مرجع|رهگیری|رسید|فیش)\s*[:：]?\s*[\d\s-]{4,35}/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -693,7 +778,7 @@ export function parsePersianTransactionLocally(
   const matchedStudent = matchStudent(norm, context.students || [], schoolId);
   const kind = classifyKind(norm, matchedStudent, context.preferredKind);
   const { amountRial, currencySpoken } = parsePersianAmountFromText(cleanTranscript);
-  const jalaliDate = resolvePersianDateFromText(cleanTranscript, todayStr);
+  const dateInfo = resolvePersianDateDetails(cleanTranscript, todayStr);
   const trackingCode = extractTrackingCodeFromText(cleanTranscript);
   const matchedCategory = matchCategory(norm, context.categories || []);
   const paymentSource = detectPaymentSource(norm);
@@ -713,6 +798,12 @@ export function parsePersianTransactionLocally(
   if (amountRial <= 0) {
     notes.push('مبلغ در متن شناسایی نشد؛ لطفاً مبلغ را به ریال وارد کنید.');
   }
+  if (kind === 'tuition' && !dateInfo.explicit) {
+    notes.push('تاریخ پرداخت در گفتار بیان نشد؛ انتخاب تاریخ دقیق الزامی است.');
+  }
+  if (kind === 'tuition' && paymentMethod !== 'پول نقد' && !trackingCode) {
+    notes.push('کد پیگیری در گفتار بیان نشد؛ وارد کردن کد پیگیری الزامی است.');
+  }
 
   return {
     transcript: cleanTranscript,
@@ -724,7 +815,8 @@ export function parsePersianTransactionLocally(
     student_name: studentName,
     amount_rial: amountRial,
     currency_spoken: currencySpoken,
-    jalali_date: jalaliDate,
+    jalali_date: dateInfo.jalaliDate,
+    date_explicit: dateInfo.explicit,
     payment_source: paymentSource,
     payment_method: paymentMethod,
     tracking_code: trackingCode,
@@ -773,8 +865,16 @@ export function normalizeParsedVoiceTransaction(
       ? raw.currency_spoken
       : 'assumed_toman';
 
-  const resolvedJalali =
-    normalizeJalaliString(String(raw.jalali_date || '')) || todayStr;
+  const normalizedDate = normalizeJalaliString(String(raw.jalali_date || ''));
+  const localTrackingFallback = transcript ? extractTrackingCodeFromText(transcript) : '';
+  const rawTrackingDigits = latinDigits(String(raw.tracking_code || '')).replace(/\D/g, '');
+  const trackingCode =
+    localTrackingFallback.length > rawTrackingDigits.length ? localTrackingFallback : rawTrackingDigits;
+  const dateExplicit =
+    typeof raw.date_explicit === 'boolean'
+      ? raw.date_explicit && Boolean(normalizedDate)
+      : Boolean(normalizedDate);
+  const resolvedJalali = normalizedDate || todayStr;
 
   const paymentSource: VoiceExpensePaymentSource =
     raw.payment_source === 'own' || raw.payment_source === 'bank'
@@ -787,7 +887,6 @@ export function normalizeParsedVoiceTransaction(
       ? rawMethod
       : 'کارت خوان';
 
-  const trackingCode = latinDigits(String(raw.tracking_code || '')).replace(/\D/g, '');
   const description =
     String(raw.description || '').trim() ||
     (kind === 'tuition'
@@ -805,6 +904,7 @@ export function normalizeParsedVoiceTransaction(
     amount_rial: amountRial,
     currency_spoken: currencySpoken,
     jalali_date: resolvedJalali,
+    date_explicit: dateExplicit,
     payment_source: paymentSource,
     payment_method: paymentMethod,
     tracking_code: trackingCode,

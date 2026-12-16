@@ -55,9 +55,13 @@ export const JalaliDatePicker: React.FC<JalaliDatePickerProps> = ({
       <button
         type="button"
         onClick={handleOpen}
-        className="w-full flex items-center justify-between px-4 py-3 bg-white rounded-xl border border-[#e5dde8] text-[#302735] hover:border-[#62205f] focus:outline-hidden focus:ring-2 focus:ring-[#62205f]/30 transition-all font-semibold shadow-xs"
+        className={`w-full flex items-center justify-between px-4 py-3 bg-white rounded-xl border text-[#302735] hover:border-[#62205f] focus:outline-hidden focus:ring-2 focus:ring-[#62205f]/30 transition-all font-semibold shadow-xs ${
+          required && !value ? 'border-rose-300 bg-rose-50/40' : 'border-[#e5dde8]'
+        }`}
       >
-        <span className="font-mono text-base">{value || todayJalali()}</span>
+        <span className={value ? 'font-mono text-base' : 'text-xs font-bold text-rose-700'}>
+          {value || 'انتخاب تاریخ *'}
+        </span>
         <CalendarIcon className="w-5 h-5 text-[#62205f]" style={{ color: accentColor }} />
       </button>
 

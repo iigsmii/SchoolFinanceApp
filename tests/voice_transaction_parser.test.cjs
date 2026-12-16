@@ -24,6 +24,7 @@ execFileSync(
 const {
   parsePersianAmountFromText,
   resolvePersianDateFromText,
+  resolvePersianDateDetails,
   extractTrackingCodeFromText,
   parsePersianTransactionLocally,
   normalizeParsedVoiceTransaction,
@@ -72,9 +73,13 @@ try {
 
     const a5 = parsePersianAmountFromText('تاریخ 1405/09/12 مبلغ ۲۵۰,۰۰۰ تومان کد پیگیری 482910');
     assert.equal(a5.amountRial, 2_500_000);
+
+    // Ensure spaced long tracking code is NOT mistaken for monetary amount
+    const a6 = parsePersianAmountFromText('سه میلیون تومان شهریه علی یزدانی کد پیگیری ۹۸۷۶ ۵۴۳۲ ۱۰۹۸ ۷۶۵۴');
+    assert.equal(a6.amountRial, 30_000_000);
   }
 
-  // 2. Jalali relative & named date resolution
+  // 2. Jalali relative & named date resolution + date_explicit flag
   {
     assert.equal(resolvePersianDateFromText('امروز خرید ماژیک', '1405/09/15'), '1405/09/15');
     assert.equal(resolvePersianDateFromText('دیروز واریز شهریه', '1405/09/15'), '1405/09/14');
@@ -82,12 +87,28 @@ try {
     assert.equal(resolvePersianDateFromText('۳ روز پیش خرید کاغذ', '1405/09/15'), '1405/09/12');
     assert.equal(resolvePersianDateFromText('۱۲ آذر فیش شهریه', '1405/09/15'), '1405/09/12');
     assert.equal(resolvePersianDateFromText('تاریخ 1405/9/2 واریز', '1405/09/15'), '1405/09/02');
+
+    assert.equal(resolvePersianDateDetails('شهریه علی یزدانی ۳ میلیون تومان', '1405/09/15').explicit, false);
+    assert.equal(resolvePersianDateDetails('امروز شهریه علی یزدانی ۳ میلیون تومان', '1405/09/15').explicit, true);
+    assert.equal(resolvePersianDateDetails('۱۴۰۵/۰۹/۱۲ شهریه علی', '1405/09/15').explicit, true);
   }
 
-  // 3. Tracking code extraction
+  // 3. Tracking code extraction (short, long, spaced, hyphenated, and spoken Persian digits)
   {
     assert.equal(extractTrackingCodeFromText('کارت خوان کد پیگیری ۴۸۲۹۱۰ انجام شد'), '482910');
     assert.equal(extractTrackingCodeFromText('شماره ارجاع 99123456 ثبت شد'), '99123456');
+    assert.equal(
+      extractTrackingCodeFromText('کد پیگیری ۹۸۷۶ ۵۴۳۲ ۱۰۹۸ ۷۶۵۴ برای شهریه'),
+      '9876543210987654'
+    );
+    assert.equal(
+      extractTrackingCodeFromText('شماره پیگیری 1234-5678-9012-3456-7890 مبلغ ۲ میلیون'),
+      '12345678901234567890'
+    );
+    assert.equal(
+      extractTrackingCodeFromText('کد پیگیری است یک دو سه چهار پنج شش هفت هشت نه صفر'),
+      '1234567890'
+    );
   }
 
   // 4. End-to-end local parsing: Expense from personal account
@@ -101,14 +122,15 @@ try {
     assert.equal(res.category_id, '2');
     assert.equal(res.amount_rial, 5_000_000);
     assert.equal(res.jalali_date, '1405/09/14');
+    assert.equal(res.date_explicit, true);
     assert.equal(res.payment_source, 'own');
     assert.equal(res.tracking_code, '774411');
   }
 
-  // 5. End-to-end local parsing: Tuition payment for student
+  // 5. End-to-end local parsing: Tuition payment without date leaves date_explicit=false & parses 16-digit tracking
   {
     const res = parsePersianTransactionLocally(
-      'امروز ۳ میلیون تومان شهریه علی یزدانی مدرسه نور ۲ با کارت به کارت شماره پیگیری 123456',
+      '۳ میلیون تومان شهریه علی یزدانی مدرسه نور ۲ با کارت به کارت شماره پیگیری ۱۲۳۴ ۵۶۷۸ ۹۰۱۲ ۳۴۵۶',
       sampleContext
     );
     assert.equal(res.kind, 'tuition');
@@ -116,15 +138,16 @@ try {
     assert.equal(res.student_name, 'علی یزدانی');
     assert.equal(res.school_id, 2);
     assert.equal(res.amount_rial, 30_000_000);
+    assert.equal(res.date_explicit, false);
     assert.equal(res.payment_method, 'کارت به کارت');
-    assert.equal(res.tracking_code, '123456');
+    assert.equal(res.tracking_code, '1234567890123456');
   }
 
-  // 6. Normalizer guards against out-of-range AI outputs
+  // 6. Normalizer guards against out-of-range AI outputs & truncated tracking code fallback
   {
     const normalized = normalizeParsedVoiceTransaction(
       {
-        transcript: 'تست',
+        transcript: 'شهریه فاطمه احمدی کد پیگیری ۹۹۸۸ ۷۷۶۶ ۵۵۴۴ ۳۳۲۲ ۱۱۰۰',
         kind: 'tuition',
         school_id: 9999,
         category_id: 'invalid',
@@ -135,7 +158,7 @@ try {
         jalali_date: 'invalid-date',
         payment_source: 'unknown',
         payment_method: 'کارت خوان',
-        tracking_code: '۱۲۳۴۵',
+        tracking_code: '9988',
         description: 'شهریه',
       },
       sampleContext
@@ -144,8 +167,9 @@ try {
     assert.equal(normalized.student_id, 102);
     assert.equal(normalized.amount_rial, 1_500_000);
     assert.equal(normalized.jalali_date, '1405/09/15');
+    assert.equal(normalized.date_explicit, false);
     assert.equal(normalized.payment_source, 'petty_cash');
-    assert.equal(normalized.tracking_code, '12345');
+    assert.equal(normalized.tracking_code, '99887766554433221100');
   }
 
   console.log('ALL VOICE TRANSACTION PARSER TESTS PASSED');
