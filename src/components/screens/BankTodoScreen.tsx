@@ -361,11 +361,15 @@ export const BankTodoScreen: React.FC = () => {
         setDataSource('live');
         if (partialNotice) setWarning(partialNotice);
 
-        try {
-          await idbSet(cacheKey, { rows: allRows, savedAt: Date.now() });
-        } catch (cacheError) {
-          console.warn('Could not persist complete bank todo cache', cacheError);
-          setWarning((prev) => [prev, 'ذخیره نسخه آفلاین کامل روی گوشی انجام نشد.'].filter(Boolean).join(' '));
+        if (!partialNotice) {
+          try {
+            await idbSet(cacheKey, { rows: allRows, savedAt: Date.now() });
+          } catch (cacheError) {
+            console.warn('Could not persist complete bank todo cache', cacheError);
+            setWarning((prev) => [prev, 'ذخیره نسخه آفلاین کامل روی گوشی انجام نشد.'].filter(Boolean).join(' '));
+          }
+        } else {
+          setWarning((prev) => [prev, 'به‌دلیل ناقص بودن دریافت، نسخه کامل قبلی حافظه گوشی حفظ شد.'].filter(Boolean).join(' '));
         }
       } catch (e) {
         await Promise.allSettled([rulesPromise, managersPromise]);
