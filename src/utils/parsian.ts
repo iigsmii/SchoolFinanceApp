@@ -357,18 +357,19 @@ export function generateParsianJournalEntries(
       const amount = t.credit || t.amount || 0;
       if (amount <= 0) continue;
 
-      // ردیف ۱: بدهکار (تخفیفات)
+      // ردیف ۱: بدهکار (هزینه تخفیف شهریه در حساب هزینه اختصاصی همین مدرسه)
+      const discountExpenseKol = school?.expense_kol_code ? String(school.expense_kol_code) : String(getSchoolExpenseKol(t.school_id));
       rows.push({
         row_number: 1,
         doc_number: docNumberCounter,
         date_jalali: jalaliDate,
-        kol_code: codingConfig.kol_discount,
-        kol_name: 'تخفیفات و بورسیه شهریه',
+        kol_code: discountExpenseKol,
+        kol_name: `هزینه‌های ${schoolName}`,
         moeen_code: '3',
-        moeen_name: `تخفیفات ${schoolName}`,
+        moeen_name: 'تخفیف شهریه',
         tafsili_code: school?.tafsili_code || String(t.school_id),
         tafsili_name: schoolName,
-        description: `تخفیف شهریه ${studentName} - ${t.discount_reason || t.description || 'مصوب هیئت امنا'}`,
+        description: `هزینه تخفیف شهریه ${studentName} - ${t.discount_reason || t.description || 'مصوب هیئت امنا'}`,
         debit: amount,
         credit: 0,
         tracking_code: t.tracking_code,
