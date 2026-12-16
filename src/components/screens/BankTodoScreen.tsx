@@ -109,7 +109,9 @@ export const BankTodoScreen: React.FC = () => {
   const [posAccounts, setPosAccounts] = useState<PosAccountRule[]>(() =>
     readStoredJson<PosAccountRule[]>('school_finance_pos_accounts', [])
   );
-  const [excludedSuffixes, setExcludedSuffixes] = useState<string[]>(['009']);
+  const [excludedSuffixes, setExcludedSuffixes] = useState<string[]>(() =>
+    readStoredJson<string[]>('school_finance_excluded_account_suffixes', ['009'])
+  );
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -219,7 +221,9 @@ export const BankTodoScreen: React.FC = () => {
             .catch(() => {})
         : postToAppsScript({ action: 'my_petty_cash_cards' })
             .then((res) => {
-              if (res?.success && Array.isArray(res.cards) && res.cards.length > 0) {
+              if (!res?.success) return;
+
+              if (Array.isArray(res.cards)) {
                 const mine: PettyCardRule[] = res.cards.map((c: any) => ({
                   card: String(c.card || ''),
                   managerName: String(c.managerName || currentUser?.name || ''),
@@ -234,8 +238,33 @@ export const BankTodoScreen: React.FC = () => {
                   for (const p of prev) {
                     if (!merged.some((m) => m.card === p.card)) merged.push(p);
                   }
+                  try { localStorage.setItem('school_finance_petty_cards', JSON.stringify(merged)); } catch {}
                   return merged;
                 });
+              }
+
+              // Managers also need the POS registry locally; without it offline fallback
+              // can classify petty cards but cannot recognize POS terminals or shared terminals.
+              if (Array.isArray(res.posTerminals)) {
+                const terms: PosTerminalRule[] = res.posTerminals.map((t: any) => ({
+                  terminal: String(t.terminal || t.terminal_number || ''),
+                  schoolId: Number(t.schoolId || t.school_id || 0),
+                  schoolName: t.schoolName || t.school_name || '',
+                }));
+                setPosTerminals(terms);
+                try { localStorage.setItem('school_finance_pos_terminals', JSON.stringify(terms)); } catch {}
+              }
+              if (Array.isArray(res.posAccounts)) {
+                const accs: PosAccountRule[] = res.posAccounts
+                  .map((x: any) => ({ schoolId: Number(x.schoolId || x.school_id || 0), bankAccountId: Number(x.bankAccountId || x.bank_account_id || 0) }))
+                  .filter((x: PosAccountRule) => x.schoolId > 0 && x.bankAccountId > 0);
+                setPosAccounts(accs);
+                try { localStorage.setItem('school_finance_pos_accounts', JSON.stringify(accs)); } catch {}
+              }
+              if (Array.isArray(res.excludedAccountSuffixes) && res.excludedAccountSuffixes.length > 0) {
+                const suffixes = res.excludedAccountSuffixes.map(String);
+                setExcludedSuffixes(suffixes);
+                try { localStorage.setItem('school_finance_excluded_account_suffixes', JSON.stringify(suffixes)); } catch {}
               }
             })
             .catch(() => {});
@@ -332,7 +361,12 @@ export const BankTodoScreen: React.FC = () => {
         setDataSource('live');
         if (partialNotice) setWarning(partialNotice);
 
-        void withTimeout(idbSet(cacheKey, { rows: allRows, savedAt: Date.now() }), 1500, false).catch(() => {});
+        try {
+          await idbSet(cacheKey, { rows: allRows, savedAt: Date.now() });
+        } catch (cacheError) {
+          console.warn('Could not persist complete bank todo cache', cacheError);
+          setWarning((prev) => [prev, 'ذخیره نسخه آفلاین کامل روی گوشی انجام نشد.'].filter(Boolean).join(' '));
+        }
       } catch (e) {
         await Promise.allSettled([rulesPromise, managersPromise]);
         if (allRows.length > 0) {
