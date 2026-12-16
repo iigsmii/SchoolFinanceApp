@@ -3301,7 +3301,23 @@ function myPettyCashCards_(b){
   if(legacyCard.length===16 && !cards.some(card=>digits_(card.card||'')===legacyCard)){
     cards.push({card:legacyCard,managerId:String(user.id),managerName:String(user.name||''),schoolId:managerSchoolIds[0]||0,active:true,legacy:true});
   }
-  return {success:true,cards:cards};
+  // Cacheable offline rules for POS rows: expose only terminals connected to this manager's schools.
+  // Keep every school mapping for a shared terminal, otherwise it would be misclassified as school-only.
+  const allTerminals=Array.isArray(rules.posTerminals)?rules.posTerminals:[];
+  const relevantTerminalKeys={};
+  allTerminals.forEach(t=>{
+    const sid=Number(t.schoolId||t.school_id||0);
+    const terminal=digits_(t.terminal||t.terminal_number||'');
+    if(terminal && managerSchoolIds.includes(sid)) relevantTerminalKeys[terminal]=true;
+  });
+  const posTerminals=allTerminals.filter(t=>relevantTerminalKeys[digits_(t.terminal||t.terminal_number||'')]);
+  const posAccounts=(Array.isArray(rules.posAccounts)?rules.posAccounts:[])
+    .filter(x=>managerSchoolIds.includes(Number(x.schoolId||x.school_id||0)))
+    .map(x=>({schoolId:Number(x.schoolId||x.school_id||0),bankAccountId:Number(x.bankAccountId||x.bank_account_id||0)}))
+    .filter(x=>x.schoolId>0&&x.bankAccountId>0);
+  const excludedAccountSuffixes=Array.isArray(rules.excludedAccountSuffixes)
+    ? rules.excludedAccountSuffixes.map(String) : ['009'];
+  return {success:true,cards:cards,posTerminals:posTerminals,posAccounts:posAccounts,excludedAccountSuffixes:excludedAccountSuffixes};
 }
 function bankRulesSave_(b){
   auth_(b,['senior','admin']);
