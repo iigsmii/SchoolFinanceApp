@@ -242,7 +242,7 @@ interface AppContextType {
 
   // Tuition & Transactions ops
   addTuitionDebt: (data: { student_id: number; amount: number; date: string; description: string; school_id?: number; debt_item_type?: Transaction['debt_item_type']; installment_index?: number; total_installments?: number }) => Transaction;
-  addTuitionDiscount: (data: { student_id: number; amount: number; date: string; description: string; discount_reason: string; school_id?: number }) => Transaction;
+  addTuitionDiscount: (data: { student_id: number; amount: number; date: string; description: string; discount_reason: string; school_id?: number; attachment_url?: string }) => Transaction;
   addTuitionPayment: (data: {
     student_id: number;
     amount: number;
@@ -2063,6 +2063,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     description: string;
     discount_reason: string;
     school_id?: number;
+    attachment_url?: string;
   }): Transaction => {
     const newId = nextTempId();
     const student = students.find((s) => s.id === data.student_id);
@@ -2085,6 +2086,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       payment_method: 'تخفیف / بورسیه',
       description: data.description || `تخفیف شهریه (${data.discount_reason})`,
       discount_reason: data.discount_reason,
+      attachment_url: data.attachment_url,
       reconciled: true,
       review_status: 'approved',
     };
