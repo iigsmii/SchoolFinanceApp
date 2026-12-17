@@ -327,10 +327,20 @@ export const buildStudentPayload = (student: Partial<Student> & { id: number }, 
   id: student.id,
   name: student.name,
   grade: student.grade,
+  class_name: student.class_name ?? '',
+  father_name: student.father_name ?? '',
   phone: student.phone,
   father_phone: student.father_phone,
   mother_phone: student.mother_phone,
+  home_phone: student.home_phone ?? '',
   national_id: student.national_id,
+  shenasname_serial: student.shenasname_serial ?? '',
+  birth_date: student.birth_date ?? '',
+  birth_place: student.birth_place ?? '',
+  gender: student.gender ?? '',
+  address: student.address ?? '',
+  postal_code: student.postal_code ?? '',
+  notes: student.notes ?? '',
   school_id: student.school_id,
   active: action === 'delete' ? false : student.active !== false,
 });
@@ -656,8 +666,20 @@ export const parseExcelWorkbook = (
     const phoneIdx = headers.indexOf('phone') >= 0 ? headers.indexOf('phone') : headers.indexOf('تلفن');
     const fatherPhoneIdx = headers.indexOf('fatherphone');
     const motherPhoneIdx = headers.indexOf('motherphone');
+    const homePhoneIdx = headers.indexOf('homephone');
+    const classIdx = headers.indexOf('classname') >= 0 ? headers.indexOf('classname') : headers.indexOf('کلاس');
+    const fatherNameIdx = headers.indexOf('fathername') >= 0 ? headers.indexOf('fathername') : headers.indexOf('نامپدر');
+    const birthDateIdx = headers.indexOf('birthdate') >= 0 ? headers.indexOf('birthdate') : headers.indexOf('تاریختولد');
+    const birthPlaceIdx = headers.indexOf('birthplace') >= 0 ? headers.indexOf('birthplace') : headers.indexOf('محلصدور');
+    const serialIdx = headers.indexOf('shenasnameserial');
+    const genderIdx = headers.indexOf('gender') >= 0 ? headers.indexOf('gender') : headers.indexOf('جنسیت');
+    const addressIdx = headers.indexOf('address') >= 0 ? headers.indexOf('address') : headers.indexOf('آدرس');
+    const postalIdx = headers.indexOf('postalcode') >= 0 ? headers.indexOf('postalcode') : headers.indexOf('کدپستی');
+    const notesIdx = headers.indexOf('notes') >= 0 ? headers.indexOf('notes') : headers.indexOf('توضیحات');
     const nidIdx = headers.indexOf('nationalid') >= 0 ? headers.indexOf('nationalid') : headers.indexOf('کدملی');
     const schoolIdx = headers.indexOf('schoolid') >= 0 ? headers.indexOf('schoolid') : headers.indexOf('مدرسه');
+
+    const cellStr = (r: any[], idx: number) => (idx >= 0 ? String(r[idx] ?? '').trim() : '');
 
     for (let i = 1; i < rawStudents.length; i++) {
       const row = rawStudents[i];
@@ -678,10 +700,20 @@ export const parseExcelWorkbook = (
         id,
         name,
         grade,
+        class_name: cellStr(row, classIdx),
+        father_name: cellStr(row, fatherNameIdx),
         phone,
         father_phone: String(row[fatherPhoneIdx >= 0 ? fatherPhoneIdx : -1] || phone).trim() || phone,
         mother_phone: String(row[motherPhoneIdx >= 0 ? motherPhoneIdx : -1] || '').trim(),
+        home_phone: cellStr(row, homePhoneIdx),
         national_id,
+        shenasname_serial: cellStr(row, serialIdx),
+        birth_date: cellStr(row, birthDateIdx),
+        birth_place: cellStr(row, birthPlaceIdx),
+        gender: cellStr(row, genderIdx),
+        address: cellStr(row, addressIdx),
+        postal_code: cellStr(row, postalIdx),
+        notes: cellStr(row, notesIdx),
         school_id,
         school_name: schoolMap.get(school_id) || 'مدرسه',
         active: true,
@@ -1212,10 +1244,20 @@ export const loadDataFromAppsScript = async (
       id: Number(s.id),
       name,
       grade: String(s.grade || 'اول').trim(),
+      class_name: String(s.class_name || '').trim(),
+      father_name: String(s.father_name || '').trim(),
       phone,
       father_phone: String(s.father_phone || phone).trim(),
       mother_phone: String(s.mother_phone || '').trim(),
+      home_phone: String(s.home_phone || '').trim(),
       national_id: nid,
+      shenasname_serial: String(s.shenasname_serial || '').trim(),
+      birth_date: String(s.birth_date || '').trim(),
+      birth_place: String(s.birth_place || '').trim(),
+      gender: String(s.gender || '').trim(),
+      address: String(s.address || '').trim(),
+      postal_code: String(s.postal_code || '').trim(),
+      notes: String(s.notes || '').trim(),
       school_id: sid,
       school_name: s.school_name || schoolMap.get(sid) || 'مدرسه',
       active: s.active !== false && String(s.active) !== 'false',

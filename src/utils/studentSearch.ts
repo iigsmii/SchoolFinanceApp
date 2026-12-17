@@ -66,11 +66,17 @@ export const matchesStudentSearch = (student: Partial<Student>, query: string): 
 
   const combined = [
     student.name,
+    student.father_name,
     student.national_id,
     student.grade,
+    student.class_name,
     student.phone,
     student.father_phone,
     student.mother_phone,
+    student.home_phone,
+    student.postal_code,
+    student.address,
+    student.notes,
     student.school_name,
     student.parsian_code,
   ]

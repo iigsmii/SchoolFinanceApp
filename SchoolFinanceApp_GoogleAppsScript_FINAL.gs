@@ -29,7 +29,7 @@ const HEADERS = {
   Managers: ['id','name','username','password','school_id','role','active','created_at','petty_cash_card','petty_cash_bank','petty_cash_shaba','petty_cash_limit','petty_cash_balance','gender'],
   Schools: ['id','name','code','active','created_at','petty_cash_card','type','moeen_code','expense_kol_code','income_moeen_code','tafsili_code'],
   Staff: ['id','school_id','school_name','name','national_id','phone','role_title','contract_type','hourly_rate','base_salary','insurance_employer_share','insurance_employee_share','bank_card_or_sheba','kol_code','moeen_code','tafsili_code','active','created_at','photo_url','school_ids','is_all_schools','father_name','birth_date','id_number','personnel_code','marital_status','spouse_alive','children_count','unmarried_daughters','under18_sons','education_degree','education_field','experience_years','weekly_hours','teaching_grade','student_count','private_teaching','address','home_phone','eitaa_phone','shad_phone','bank_account_number','sheba_number','total_insurance_years','quran_school_insurance_years','insurance_code','updated_at','hire_year','seniority_monthly_amount'],
-  Students: ['id','name','grade','phone','national_id','school_id','kol_code','moeen_code','tafsili_code','active','created_at','father_phone','mother_phone'],
+  Students: ['id','name','grade','phone','national_id','school_id','kol_code','moeen_code','tafsili_code','active','created_at','father_phone','mother_phone','class_name','father_name','birth_date','birth_place','shenasname_serial','gender','address','postal_code','home_phone','notes'],
   // New columns are ALWAYS appended at the end so positional writers of older code keep working.
   Tuition: ['id','date','student_id','school_id','type','amount','description','tracking_code','image_url','created_by','created_at','reconciled','approved','payment_source','review_status','rejection_reason','kind','discount_reason','debt_item_type','installment_index','total_installments','pos_terminal_number'],
   Expenses: ['id','date','school_id','category','amount','description','tracking_code','image_url','created_by','created_at','reconciled','approved','payment_source','category_id','review_status','rejection_reason','petty_cash_card','linked_account_name','bank_transaction_id'],
@@ -954,6 +954,16 @@ function students_(b) {
     const motherPhone=normalizeImportedPhone_(x.mother_phone||'');
     // Return normalized values only. Reads must never mutate spreadsheet data.
     x.phone=phone;x.father_phone=fatherPhone;x.mother_phone=motherPhone;x.national_id=nid;
+    x.home_phone=String(x.home_phone||'').trim();
+    x.class_name=String(x.class_name||'').trim();
+    x.father_name=String(x.father_name||'').trim();
+    x.birth_date=String(x.birth_date||'').trim();
+    x.birth_place=String(x.birth_place||'').trim();
+    x.shenasname_serial=String(x.shenasname_serial||'').trim();
+    x.gender=String(x.gender||'').trim();
+    x.address=String(x.address||'').trim();
+    x.postal_code=String(x.postal_code||'').trim();
+    x.notes=String(x.notes||'').trim();
     if(u.role!=='senior' && !userCanAccessSchool_(u,x.school_id)) return;
     if(b.school_id && String(x.school_id)!==String(b.school_id)) return;
     if(b.id && String(x.id)!==String(b.id)) return;
@@ -967,7 +977,7 @@ function students_(b) {
         .replace(/[\u064B-\u065F\u0670\u0640\u200b-\u200f\u202a-\u202e\ufeff]/g,'')
         .replace(/[^\p{L}\p{N}]/gu,'');
       const q=normalizeStudentSearch_(b.q);
-      const searchText=normalizeStudentSearch_([x.name,x.national_id,x.grade,x.phone,x.father_phone,x.mother_phone].join(' '));
+      const searchText=normalizeStudentSearch_([x.name,x.father_name,x.national_id,x.grade,x.class_name,x.phone,x.father_phone,x.mother_phone,x.home_phone,x.postal_code,x.address,x.notes].join(' '));
       if(q && searchText.indexOf(q)<0) return;
     }
     data.push(x);
@@ -979,13 +989,15 @@ function students_(b) {
 }
 
 function normalizeStudentName_(value){ return String(value===undefined||value===null?'':value).normalize('NFC').trim(); }
+function normalizeStudentText_(value){ return String(value===undefined||value===null?'':value).normalize('NFC').replace(/\s+/g,' ').trim(); }
 
 function ensureStudentPhoneColumns_(){
   const sh=sheet_('Students');
   let headers=sh.getRange(1,1,1,Math.max(1,sh.getLastColumn())).getDisplayValues()[0].map(h=>String(h||'').trim());
-  ['father_phone','mother_phone'].forEach(name=>{
+  ['father_phone','mother_phone','class_name','father_name','birth_date','birth_place','shenasname_serial','gender','address','postal_code','home_phone','notes'].forEach(name=>{
     if(headers.indexOf(name)<0){ const col=sh.getLastColumn()+1; sh.getRange(1,col).setValue(name); headers.push(name); }
   });
+  return headers;
 }
 
 function studentAdd_(b) {
@@ -1025,12 +1037,25 @@ function studentAdd_(b) {
     const id = requestedFree ? requestedId : nextId_('Students');
     const grade=normalizeGrade_(b.grade || 'اول');
     const codes=studentAccountCodes_(id, grade, schoolId, nid);
+    const className=normalizeStudentText_(b.class_name||'');
+    const fatherName=normalizeStudentText_(b.father_name||'');
+    const birthDate=normalizeStudentText_(b.birth_date||'');
+    const birthPlace=normalizeStudentText_(b.birth_place||'');
+    const shenasnameSerial=normalizeStudentText_(b.shenasname_serial||'');
+    const gender=normalizeStudentText_(b.gender||'');
+    const address=normalizeStudentText_(b.address||'');
+    const postalCode=digits_(b.postal_code||'');
+    const homePhone=normalizeStudentText_(b.home_phone||'');
+    const notes=normalizeStudentText_(b.notes||'');
     const sh=sheet_('Students');
     try { sh.getRange(2, 2, Math.max(1, sh.getMaxRows() - 1), 1).setNumberFormat('@'); sh.getRange(2, 4, Math.max(1, sh.getMaxRows() - 1), 2).setNumberFormat('@'); } catch(_) {}
     const createdAt=now_();
     sh.appendRow([id]);
     const appendedRow=sh.getLastRow();
-    updateRow_('Students',appendedRow,[id,fullName,grade,phone,nid,String(schoolId),codes.kol,codes.moeen,codes.tafsili,true,createdAt,fatherPhone,motherPhone]);
+    updateRow_('Students',appendedRow,[
+      id,fullName,grade,phone,nid,String(schoolId),codes.kol,codes.moeen,codes.tafsili,true,createdAt,fatherPhone,motherPhone,
+      className,fatherName,birthDate,birthPlace,shenasnameSerial,gender,address,postalCode,homePhone,notes
+    ]);
     try { const nameCol=sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].indexOf('name')+1; if(nameCol>0) sh.getRange(appendedRow,nameCol).setNumberFormat('@').setValue(fullName); } catch(_) {}
     SpreadsheetApp.flush();
     return {
@@ -1040,10 +1065,20 @@ function studentAdd_(b) {
         id:id,
         name:fullName,
         grade:grade,
+        class_name:className,
+        father_name:fatherName,
         phone:phone,
         father_phone:fatherPhone,
         mother_phone:motherPhone,
+        home_phone:homePhone,
         national_id:nid,
+        shenasname_serial:shenasnameSerial,
+        birth_date:birthDate,
+        birth_place:birthPlace,
+        gender:gender,
+        address:address,
+        postal_code:postalCode,
+        notes:notes,
         school_id:schoolId,
         kol_code:codes.kol,
         moeen_code:codes.moeen,
@@ -1062,14 +1097,37 @@ function studentsImport_(b) {
   try {
     const u=auth_(b);
     ensureCoreData_();
+    const sheetHeaders=ensureStudentPhoneColumns_();
     const schoolId=(u.role==='senior' || u.role==='admin') ? String(b.school_id||'') : (userCanAccessSchool_(u,b.school_id)?String(b.school_id||''):(userSchoolIds_(u).length===1?userSchoolIds_(u)[0]:''));
     if(!schoolId) throw new Error('مدرسه برای ورود دانش‌آموزان مشخص نشده است.');
     if(!b.base64 && !Array.isArray(b.students)) throw new Error('اطلاعات دانش‌آموزان ارسال نشده است.');
 
-    const imported=Array.isArray(b.students) ? b.students.map((s,i)=>({row_number:i+1,name:s.name,first_name:'',last_name:'',national_id:s.national_id,grade:s.grade,phone:s.phone,father_phone:s.father_phone,mother_phone:s.mother_phone,school_id:s.school_id})) : readStudentXlsx_(b.base64);
+    const isUpsert=String(b.mode||'').toLowerCase()==='upsert' || b.update_existing===true || String(b.update_existing||'').toLowerCase()==='true';
+    const imported=Array.isArray(b.students) ? b.students.map((s,i)=>({
+      row_number:i+1,
+      name:s.name,
+      first_name:'',
+      last_name:'',
+      national_id:s.national_id,
+      grade:s.grade,
+      class_name:s.class_name,
+      father_name:s.father_name,
+      phone:s.phone,
+      father_phone:s.father_phone,
+      mother_phone:s.mother_phone,
+      home_phone:s.home_phone,
+      shenasname_serial:s.shenasname_serial,
+      birth_date:s.birth_date,
+      birth_place:s.birth_place,
+      gender:s.gender,
+      address:s.address,
+      postal_code:s.postal_code,
+      notes:s.notes,
+      school_id:s.school_id
+    })) : readStudentXlsx_(b.base64);
     if(!imported.length) throw new Error('هیچ دانش‌آموز قابل خواندن از فایل Excel پیدا نشد.');
 
-    let added=0, skipped=0, invalid=0, updatedPhones=0;
+    let added=0, updated=0, skipped=0, invalid=0, updatedPhones=0;
     let validNid=0, invalidNid=0, validGrade=0, invalidGrade=0, missingName=0;
     const gradeCounts={};
     const gradeSamples=[];
@@ -1087,6 +1145,15 @@ function studentsImport_(b) {
       const k=invalidKeyOf(x.name,x.national_id,x.phone,x.grade,x.school_id);
       if(!existingByInvalidKey[k]) existingByInvalidKey[k]=x;
     });
+    const canonicalStudentHeaders=HEADERS.Students;
+    const toHeaderAlignedRow=function(canonicalValues){
+      const rowArr=new Array(sheetHeaders.length).fill('');
+      canonicalStudentHeaders.forEach(function(hName,cIdx){
+        const targetIdx=sheetHeaders.indexOf(hName);
+        if(targetIdx>=0 && canonicalValues[cIdx]!==undefined) rowArr[targetIdx]=canonicalValues[cIdx];
+      });
+      return rowArr;
+    };
     const rowsToAppend=[];
     let nextStudentId=nextId_('Students');
 
@@ -1094,7 +1161,7 @@ function studentsImport_(b) {
       const rowNo=Number(r.row_number||idx+1);
       const first=String(r.first_name||'').trim();
       const last=String(r.last_name||'').trim();
-      const name=String(r.name||[first,last].filter(Boolean).join(' ')).replace(/\s+/g,' ').trim();
+      const name=normalizeStudentName_(r.name||[first,last].filter(Boolean).join(' ')).replace(/\s+/g,' ').trim();
       const nid=normalizeNationalId_(r.national_id||'');
       const grade=normalizeGrade_(r.grade||'');
       const rowErrors=[];
@@ -1106,10 +1173,22 @@ function studentsImport_(b) {
       if(!name) { rowErrors.push('نام خالی'); }
       if(!grade) { rowErrors.push('پایه/کلاس نامعتبر یا خالی'); }
 
-      // National ID is checked globally only when it is a complete 10-digit ID.
-      // Invalid IDs are STILL imported so the manager can open/edit the student later.
       const rowSchoolId=String(r.school_id||schoolId||userSchoolIds_(u)[0]||'');
       if(!userCanAccessSchool_(u,rowSchoolId)){rowErrors.push('مدرسه انتخاب‌شده خارج از دسترسی مدیر است'); invalid++; return;}
+      const inFatherPhone=normalizeImportedPhone_(r.father_phone||r.phone||'');
+      const inMotherPhone=normalizeImportedPhone_(r.mother_phone||'');
+      const inPhone=normalizeImportedPhone_(r.phone||inFatherPhone||inMotherPhone||'');
+      const inClassName=normalizeStudentText_(r.class_name||'');
+      const inFatherName=normalizeStudentText_(r.father_name||'');
+      const inBirthDate=normalizeStudentText_(r.birth_date||'');
+      const inBirthPlace=normalizeStudentText_(r.birth_place||'');
+      const inSerial=normalizeStudentText_(r.shenasname_serial||'');
+      const inGender=normalizeStudentText_(r.gender||'');
+      const inAddress=normalizeStudentText_(r.address||'');
+      const inPostal=digits_(r.postal_code||'');
+      const inHomePhone=normalizeStudentText_(r.home_phone||'');
+      const inNotes=normalizeStudentText_(r.notes||'');
+
       const invalidKey=(name+'|'+nid+'|'+digits_(r.phone||'')+'|'+grade+'|'+rowSchoolId).toLowerCase();
       if(!/^\d{10}$/.test(nid)) {
         invalidNid++;
@@ -1118,23 +1197,67 @@ function studentsImport_(b) {
           skipped++; reasons.push('ردیف '+rowNo+' — '+name+' — رکورد نامعتبر تکراری'); return;
         }
         seen['bad:'+invalidKey]=true;
-      } else if(seen[nid] || existingByNid[nid]) {
-        // Repair missing mobile numbers on previously imported students when the same
-        // student is imported again with a valid phone number.
-        const importedPhone=normalizeImportedPhone_(r.phone||'');
-        if(importedPhone && /^0\d{10}$/.test(importedPhone)){
-          const match=existingByNid[nid] && !digits_(existingByNid[nid].phone||'') ? existingByNid[nid] : null;
-          if(match){
-            const hit=findRow_('Students',match.id);
+      } else if(seen[nid]) {
+        skipped++; reasons.push('ردیف '+rowNo+' — '+name+' — کد ملی تکراری در فایل'); return;
+      } else if(existingByNid[nid]) {
+        seen[nid]=true;
+        const match=existingByNid[nid];
+        if(isUpsert && (u.role==='senior' || u.role==='admin' || userCanAccessSchool_(u,match.school_id))) {
+          const hit=findRow_('Students',match.id);
+          if(hit) {
+            const m=hit.obj;
+            const nextName=name || m.name;
+            const nextGrade=grade || normalizeGrade_(m.grade||'') || String(m.grade||'اول');
+            const nextFather=(inFatherPhone && /^0\d{10}$/.test(inFatherPhone)) ? inFatherPhone : normalizeImportedPhone_(m.father_phone||m.phone||'');
+            const nextMother=(inMotherPhone && /^0\d{10}$/.test(inMotherPhone)) ? inMotherPhone : normalizeImportedPhone_(m.mother_phone||'');
+            const nextPhone=(inPhone && /^0\d{10}$/.test(inPhone)) ? inPhone : (nextFather || nextMother || normalizeImportedPhone_(m.phone||''));
+            const codes=studentAccountCodes_(m.id,nextGrade,rowSchoolId,nid);
+            const nextRow=[
+              m.id,
+              nextName,
+              nextGrade,
+              nextPhone,
+              nid,
+              rowSchoolId,
+              codes.kol,
+              codes.moeen,
+              codes.tafsili,
+              true,
+              m.created_at||now_(),
+              nextFather,
+              nextMother,
+              inClassName || normalizeStudentText_(m.class_name||''),
+              inFatherName || normalizeStudentText_(m.father_name||''),
+              inBirthDate || normalizeStudentText_(m.birth_date||''),
+              inBirthPlace || normalizeStudentText_(m.birth_place||''),
+              inSerial || normalizeStudentText_(m.shenasname_serial||''),
+              inGender || normalizeStudentText_(m.gender||''),
+              inAddress || normalizeStudentText_(m.address||''),
+              inPostal || normalizeStudentText_(m.postal_code||''),
+              inHomePhone || normalizeStudentText_(m.home_phone||''),
+              inNotes || normalizeStudentText_(m.notes||'')
+            ];
+            try { studentsSheet.getRange(hit.row,2,1,1).setNumberFormat('@'); studentsSheet.getRange(hit.row,4,1,2).setNumberFormat('@'); } catch(_) {}
+            updateRow_('Students',hit.row,nextRow);
+            updated++;
+            reasons.push('ردیف '+rowNo+' — '+nextName+' — بروزرسانی کامل اطلاعات انجام شد');
+            return;
+          }
+        }
+        // Fallback when not in upsert mode: repair missing mobile numbers only.
+        if(inPhone && /^0\d{10}$/.test(inPhone)){
+          const phoneMatch=!digits_(match.phone||'') ? match : null;
+          if(phoneMatch){
+            const hit=findRow_('Students',phoneMatch.id);
             if(hit){
               const m=hit.obj;
-              updateRow_('Students',hit.row,[m.id,m.name,m.grade,importedPhone,m.national_id,m.school_id,m.kol_code,m.moeen_code,m.tafsili_code,m.active,m.created_at]);
-              match.phone=importedPhone;
+              updateRow_('Students',hit.row,[m.id,m.name,m.grade,inPhone,m.national_id,m.school_id,m.kol_code,m.moeen_code,m.tafsili_code,m.active,m.created_at,inFatherPhone||inPhone,m.mother_phone||'']);
+              phoneMatch.phone=inPhone;
               updatedPhones++;
             }
           }
         }
-        skipped++; reasons.push('ردیف '+rowNo+' — '+name+' — کد ملی تکراری'+(importedPhone?' (شماره موبایل بررسی/اصلاح شد)':'')); return;
+        skipped++; reasons.push('ردیف '+rowNo+' — '+name+' — کد ملی تکراری'+(inPhone?' (شماره موبایل بررسی/اصلاح شد)':'')); return;
       } else { validNid++; }
 
       if(!name) {
@@ -1143,16 +1266,15 @@ function studentsImport_(b) {
         return;
       }
 
-      // Keep a row even when its national ID or grade needs correction.
-      // The result reports the exact problem so the manager can edit it afterwards.
       const storedGrade=grade || String(r.grade||'').trim() || 'نیازمند اصلاح';
       const id=nextStudentId++;
       const codes=studentAccountCodes_(id,storedGrade,rowSchoolId,nid);
-      rowsToAppend.push([
-        id,name,storedGrade,normalizeImportedPhone_(r.phone||''),nid,rowSchoolId,
-        codes.kol,codes.moeen,codes.tafsili,true,now_(),String(r.father_phone||''),String(r.mother_phone||'')
-      ]);
-      const newRecord={id:id,name:name,grade:storedGrade,phone:normalizeImportedPhone_(r.phone||''),national_id:nid,school_id:rowSchoolId};
+      rowsToAppend.push(toHeaderAlignedRow([
+        id,name,storedGrade,inPhone,nid,rowSchoolId,
+        codes.kol,codes.moeen,codes.tafsili,true,now_(),inFatherPhone,inMotherPhone,
+        inClassName,inFatherName,inBirthDate,inBirthPlace,inSerial,inGender,inAddress,inPostal,inHomePhone,inNotes
+      ]));
+      const newRecord={id:id,name:name,grade:storedGrade,phone:inPhone,national_id:nid,school_id:rowSchoolId};
       if(/^\d{10}$/.test(nid)) existingByNid[nid]=newRecord;
       else existingByInvalidKey[invalidKey]=newRecord;
       if(/^\d{10}$/.test(nid)) seen[nid]=true;
@@ -1176,20 +1298,24 @@ function studentsImport_(b) {
     const writeStartedAt=Date.now();
     if(rowsToAppend.length){
       const firstRow=studentsSheet.getLastRow()+1;
-      studentsSheet.getRange(firstRow,1,rowsToAppend.length,13).setValues(rowsToAppend);
+      studentsSheet.getRange(firstRow,1,rowsToAppend.length,sheetHeaders.length).setValues(rowsToAppend);
     }
     const writeMs=Date.now()-writeStartedAt;
     return {
       success:true,
+      upsert_supported:true,
       added:added,
+      updated:updated,
       skipped:skipped,
       updated_phones:updatedPhones,
       invalid:invalid,
       total:imported.length,
-      message:'ورود Excel انجام شد. موارد نامعتبر نیز ساخته شدند تا بعداً قابل اصلاح باشند.',
+      message: isUpsert
+        ? 'بروزرسانی و ورود گروهی دانش‌آموزان با موفقیت انجام شد.'
+        : 'ورود Excel انجام شد. موارد نامعتبر نیز ساخته شدند تا بعداً قابل اصلاح باشند.',
       details:reasons.slice(0,20),
       invalid_students:invalidStudents,
-      diagnostics:{parsed:imported.length,valid_nid:validNid,invalid_nid:invalidNid,valid_grade:validGrade,invalid_grade:invalidGrade,missing_name:missingName,grade_counts:gradeCounts,grade_samples:gradeSamples,backend_version:'2026.10.26-student-import-batch2',write_mode:'setValues-batch',write_ms:writeMs}
+      diagnostics:{parsed:imported.length,valid_nid:validNid,invalid_nid:invalidNid,valid_grade:validGrade,invalid_grade:invalidGrade,missing_name:missingName,grade_counts:gradeCounts,grade_samples:gradeSamples,backend_version:'2026.12.17-student-upsert-full',write_mode:'setValues-batch',write_ms:writeMs}
     };
   } finally {
     lock.releaseLock();
@@ -1376,6 +1502,7 @@ function studentUpdate_(b) {
   lock.waitLock(30000);
   try {
     const u=auth_(b);
+    ensureStudentPhoneColumns_();
     const hit=findRow_('Students',b.id);
     if(!hit) throw new Error('دانش‌آموز یافت نشد.');
     const old=hit.obj;
@@ -1393,11 +1520,22 @@ function studentUpdate_(b) {
     [phone,fatherPhone,motherPhone].forEach(p=>{ if(p && !/^0\d{10}$/.test(p)) throw new Error('شماره تلفن پدر یا مادر باید ۱۱ رقم و با ۰ شروع شود.'); });
     const grade=normalizeGrade_(b.grade!==undefined?b.grade:old.grade);
     const codes=studentAccountCodes_(old.id,grade,targetSchool,targetNid);
+    const className=normalizeStudentText_(b.class_name!==undefined?b.class_name:old.class_name||'');
+    const fatherName=normalizeStudentText_(b.father_name!==undefined?b.father_name:old.father_name||'');
+    const birthDate=normalizeStudentText_(b.birth_date!==undefined?b.birth_date:old.birth_date||'');
+    const birthPlace=normalizeStudentText_(b.birth_place!==undefined?b.birth_place:old.birth_place||'');
+    const shenasnameSerial=normalizeStudentText_(b.shenasname_serial!==undefined?b.shenasname_serial:old.shenasname_serial||'');
+    const gender=normalizeStudentText_(b.gender!==undefined?b.gender:old.gender||'');
+    const address=normalizeStudentText_(b.address!==undefined?b.address:old.address||'');
+    const postalCode=digits_(b.postal_code!==undefined?b.postal_code:old.postal_code||'');
+    const homePhone=normalizeStudentText_(b.home_phone!==undefined?b.home_phone:old.home_phone||'');
+    const notes=normalizeStudentText_(b.notes!==undefined?b.notes:old.notes||'');
     try { sheet_('Students').getRange(hit.row,2,1,1).setNumberFormat('@'); sheet_('Students').getRange(hit.row,4,1,2).setNumberFormat('@'); } catch(ignoreTextFormat) {}
     updateRow_('Students',hit.row,[
       old.id,fullName,grade,
       phone,targetNid,targetSchool,codes.kol,codes.moeen,codes.tafsili,
-      b.active!==undefined?b.active:old.active,old.created_at,fatherPhone,motherPhone
+      b.active!==undefined?b.active:old.active,old.created_at,fatherPhone,motherPhone,
+      className,fatherName,birthDate,birthPlace,shenasnameSerial,gender,address,postalCode,homePhone,notes
     ]);
     return {success:true};
   } finally {
@@ -4742,7 +4880,7 @@ function auditDescription_(action,b,r){
   const map={student_add:'افزودن دانش‌آموز',student_update:'ویرایش دانش‌آموز',student_delete:'حذف/غیرفعال‌کردن دانش‌آموز',students_import:'ورود دانش‌آموزان از Excel',tuition_add:'ثبت بدهی/پرداخت شهریه',tuition_bulk_debt:'ثبت گروهی بدهی شهریه',tuition_update:'ویرایش رکورد شهریه',tuition_delete:'حذف رکورد شهریه',expense_add:'ثبت هزینه',expense_update:'ویرایش هزینه',expense_delete:'حذف هزینه',transaction_delete:'حذف تراکنش',transaction_review:'بررسی تراکنش',bank_reconcile:'تطبیق تراکنش‌های بانک',bank_upload:'ورود فایل بانک',cheque_add:'ثبت چک',cheque_update:'ویرایش چک',cheque_return:'عودت چک',cheque_delete:'حذف چک',staff_add:'افزودن پرسنل',staff_update:'ویرایش پرسنل',staff_delete:'حذف پرسنل',staff_worklog_add:'ثبت کارکرد پرسنل',staff_worklog_delete:'حذف کارکرد پرسنل',payroll_add:'ثبت پرداخت حقوق/بیمه',payroll_delete:'حذف پرداخت حقوق/بیمه',bank_account_add:'تعریف حساب بانکی',bank_account_update:'ویرایش حساب بانکی',bank_account_delete:'حذف حساب بانکی',manager_add:'افزودن مدیر',manager_update:'ویرایش مدیر',manager_delete:'حذف/غیرفعال‌کردن مدیر',school_add:'افزودن مدرسه',school_update:'ویرایش مدرسه',school_delete:'غیرفعال‌کردن مدرسه',message_add:'ارسال پیام به مدیران',message_delete:'حذف پیام',category_add:'افزودن دسته هزینه',category_update:'ویرایش دسته هزینه',category_delete:'غیرفعال‌کردن دسته هزینه',claim_settle:'تسویه طلب مدیر'};
   let d=map[action]||action;
   if(action==='tuition_bulk_debt') d+=' | '+String(r.added||0)+' نفر | '+String(r.amount||0)+' ریال | '+String(r.description||'');
-  else if(action==='students_import') d+=' | '+String(r.added||0)+' اضافه | '+String(r.skipped||0)+' تکراری | '+String(r.invalid||0)+' نیازمند اصلاح';
+  else if(action==='students_import') d+=' | '+String(r.added||0)+' اضافه'+(r.updated?(' | '+String(r.updated)+' بروزرسانی'):'')+' | '+String(r.skipped||0)+' تکراری | '+String(r.invalid||0)+' نیازمند اصلاح';
   return d;
 }
 function auditDetails_(action,b,r){

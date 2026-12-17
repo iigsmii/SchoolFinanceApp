@@ -118,6 +118,14 @@ import {
   type DrainResult,
 } from '../services/outbox';
 import { idbGet, idbSet, idbAvailable } from '../services/idb';
+import {
+  NOOR2_SIDA_ASSET_PATH,
+  NOOR2_SIDA_SYNC_VERSION,
+  normalizeSidaDigits,
+  parseCsvMatrix,
+  parseSidaStudents,
+  type ImportedStudentDraft,
+} from '../utils/sidaImport';
 import { enableBackgroundAlerts, disableBackgroundAlerts } from '../services/backgroundAlerts';
 import { primeAttachmentCache, stripInlineImages } from '../services/attachments';
 import {
@@ -243,7 +251,11 @@ interface AppContextType {
   updateStudent: (id: number, data: Partial<Student>) => void;
   deleteStudent: (id: number) => void;
   withdrawStudent: (id: number) => void;
-  importStudents: (newStudents: Array<Omit<Student, 'id' | 'parsian_code'>>) => Promise<{ added: number; skipped: number; invalid: number }>;
+  importStudents: (
+    newStudents: Array<Omit<Student, 'id' | 'parsian_code'>>,
+    options?: { mode?: 'upsert' | 'skip' }
+  ) => Promise<{ added: number; updated: number; skipped: number; invalid: number }>;
+  syncNoor2Students: (force?: boolean) => Promise<{ added: number; updated: number; skipped: number; total: number }>;
 
   // Tuition & Transactions ops
   addTuitionDebt: (data: { student_id: number; amount: number; date: string; description: string; school_id?: number; debt_item_type?: Transaction['debt_item_type']; installment_index?: number; total_installments?: number }) => Transaction;
@@ -1475,10 +1487,43 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const anyFailed = (...keys: string[]) => keys.some((k) => failed.has(k));
     const allowEmptyFor = (key: string, ...relatedFailures: string[]) =>
       hasCompleteSyncArray(res, key, new Set([...failed, ...relatedFailures]));
-    const remoteStudents = Array.isArray(res.students) ? res.students : undefined;
+    const normStudentNid = (val: unknown) => {
+      const d = normalizeSidaDigits(val).replace(/\D/g, '');
+      return d.length > 0 && d.length <= 10 ? d.padStart(10, '0') : d;
+    };
+    const remoteStudentsRaw: Student[] | undefined = Array.isArray(res.students) ? res.students : undefined;
     const localStudents = loadFromStorage<Student[]>('students', []);
-    if (remoteStudents?.length === 0 && localStudents.length > 0 && !allowEmptyFor('students', 'students')) {
+    if (remoteStudentsRaw?.length === 0 && localStudents.length > 0 && !allowEmptyFor('students', 'students')) {
       console.warn('Cloud roster is empty or incomplete; preserving local students rather than deleting them.');
+    }
+    const localById = new Map(localStudents.map((s) => [String(s.id), s]));
+    const localByNid = new Map(
+      localStudents
+        .map((s) => [normStudentNid(s.national_id), s] as const)
+        .filter(([nid]) => nid.length === 10)
+    );
+    const extFields = [
+      'class_name', 'father_name', 'birth_date', 'birth_place',
+      'shenasname_serial', 'gender', 'address', 'postal_code', 'home_phone', 'notes',
+    ] as const;
+    const remoteStudents: Student[] | undefined = remoteStudentsRaw?.map((rs: Student) => {
+      const prev = localById.get(String(rs.id)) || localByNid.get(normStudentNid(rs.national_id));
+      if (!prev) return rs;
+      const merged: Student = { ...rs };
+      if (!merged.mother_phone && prev.mother_phone) merged.mother_phone = prev.mother_phone;
+      for (const k of extFields) {
+        if (!String(merged[k] ?? '').trim() && String(prev[k] ?? '').trim()) {
+          merged[k] = prev[k];
+        }
+      }
+      return merged;
+    });
+    const remoteNidSet = new Set((remoteStudents || []).map((s: Student) => normStudentNid(s.national_id)).filter((n: string) => n.length === 10));
+    if (remoteStudents && remoteNidSet.size > 0 && localStudents.some((s) => isTempId(s.id) && remoteNidSet.has(normStudentNid(s.national_id)))) {
+      saveToStorage(
+        'students',
+        localStudents.filter((s) => !(isTempId(s.id) && remoteNidSet.has(normStudentNid(s.national_id))))
+      );
     }
     put('students', remoteStudents, setStudents, { allowEmpty: allowEmptyFor('students', 'students') });
     if (!anyFailed('schools')) put('schools', res.schools, setSchools, { allowEmpty: allowEmptyFor('schools', 'schools') });
@@ -2021,31 +2066,261 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     logActivity('انصراف از مدرسه', `دانش‌آموز ${student.name} غیرفعال شد`, 'student', id);
   };
 
-  const importStudents = async (newStudents: Array<Omit<Student, 'id' | 'parsian_code'>>) => {
-    if (!newStudents.length) return { added: 0, skipped: 0, invalid: 0 };
-    // One authenticated request for the whole import; Apps Script validates and batch-writes.
+  const mergeStudentDraftsLocally = (drafts: Array<Omit<Student, 'id' | 'parsian_code'>>) => {
+    const normNid = (val: unknown) => {
+      const d = normalizeSidaDigits(val).replace(/\D/g, '');
+      return d.length > 0 && d.length <= 10 ? d.padStart(10, '0') : d;
+    };
+    setStudents((prev) => {
+      const next = prev.map((item) => ({ ...item }));
+      const idxByNid = new Map<string, number>();
+      next.forEach((s, idx) => {
+        const nid = normNid(s.national_id);
+        if (nid.length === 10 && !idxByNid.has(nid)) idxByNid.set(nid, idx);
+      });
+      for (const st of drafts) {
+        const nid = normNid(st.national_id);
+        const sid = Number(st.school_id || currentUser?.school_id || schools[0]?.id || 1);
+        const scObj = schools.find((sc) => sc.id === sid);
+        const parsian = buildParsianCode(nid, sid);
+        if (nid.length === 10 && idxByNid.has(nid)) {
+          const existingIdx = idxByNid.get(nid)!;
+          const old = next[existingIdx];
+          next[existingIdx] = {
+            ...old,
+            name: String(st.name || old.name).normalize('NFC').trim(),
+            grade: st.grade || old.grade,
+            class_name: st.class_name || old.class_name || '',
+            father_name: st.father_name || old.father_name || '',
+            phone: st.phone || st.father_phone || old.phone || '',
+            father_phone: st.father_phone || st.phone || old.father_phone || old.phone || '',
+            mother_phone: st.mother_phone || old.mother_phone || '',
+            home_phone: st.home_phone || old.home_phone || '',
+            national_id: nid,
+            shenasname_serial: st.shenasname_serial || old.shenasname_serial || '',
+            birth_date: st.birth_date || old.birth_date || '',
+            birth_place: st.birth_place || old.birth_place || '',
+            gender: st.gender || old.gender || '',
+            address: st.address || old.address || '',
+            postal_code: st.postal_code || old.postal_code || '',
+            notes: st.notes || old.notes || '',
+            school_id: sid,
+            school_name: st.school_name || scObj?.name || old.school_name,
+            parsian_code: parsian.fullCode,
+            active: st.active !== false,
+            needs_fix: Boolean(st.needs_fix),
+          };
+        } else {
+          const created: Student = {
+            ...st,
+            id: nextTempId(),
+            name: String(st.name || '').normalize('NFC').trim(),
+            national_id: nid,
+            school_id: sid,
+            school_name: st.school_name || scObj?.name || 'مدرسه',
+            parsian_code: parsian.fullCode,
+            active: st.active !== false,
+            created_at: new Date().toISOString(),
+          };
+          next.unshift(created);
+          if (nid.length === 10) idxByNid.set(nid, 0);
+        }
+      }
+      saveToStorage('students', next);
+      return next;
+    });
+  };
+
+  const importStudents = async (
+    newStudents: Array<Omit<Student, 'id' | 'parsian_code'>>,
+    options: { mode?: 'upsert' | 'skip' } = { mode: 'upsert' }
+  ) => {
+    if (!newStudents.length) return { added: 0, updated: 0, skipped: 0, invalid: 0 };
+    const mode = options.mode || 'upsert';
     const response: any = await postToAppsScript({
       action: 'students_import',
+      mode,
+      update_existing: mode === 'upsert',
       school_id: String(newStudents[0]?.school_id || currentUser?.school_id || schools[0]?.id || 1),
       students: newStudents.map((st) => ({
         name: String(st.name || '').trim(),
         grade: st.grade || '',
+        class_name: st.class_name || '',
+        father_name: st.father_name || '',
         phone: st.phone || st.father_phone || st.mother_phone || '',
         father_phone: st.father_phone || '',
         mother_phone: st.mother_phone || '',
+        home_phone: st.home_phone || '',
         national_id: String(st.national_id || ''),
+        shenasname_serial: st.shenasname_serial || '',
+        birth_date: st.birth_date || '',
+        birth_place: st.birth_place || '',
+        gender: st.gender || '',
+        address: st.address || '',
+        postal_code: st.postal_code || '',
+        notes: st.notes || '',
         school_id: st.school_id || currentUser?.school_id || schools[0]?.id || 1,
         active: st.active !== false,
       })),
     });
     if (!response?.success) throw new Error(response?.error || 'ورود گروهی در سرور انجام نشد.');
-    await syncWithGoogleSheets(spreadsheetId);
+
     const added = Number(response.added || 0);
-    const skipped = Number(response.skipped || 0);
+    let updated = Number(response.updated || 0);
+    let skipped = Number(response.skipped || 0);
     const invalid = Number(response.invalid || 0);
-    logActivity('ورود گروهی دانش‌آموزان', `افزودن ${added} دانش‌آموز، ${skipped} تکراری، ${invalid} نامعتبر`);
-    return { added, skipped, invalid };
+
+    // Compatibility fallback: if the live deployed Apps Script does not support upsert yet,
+    // push core updates for existing matched students via outbox_batch student_update calls.
+    if (mode === 'upsert' && !response.upsert_supported && skipped > 0) {
+      const normNid = (val: unknown) => {
+        const d = normalizeSidaDigits(val).replace(/\D/g, '');
+        return d.length > 0 && d.length <= 10 ? d.padStart(10, '0') : d;
+      };
+      const existingByNid = new Map(
+        students
+          .filter((s) => !isTempId(s.id))
+          .map((s) => [normNid(s.national_id), s] as const)
+          .filter(([nid]) => nid.length === 10)
+      );
+      const updateItems: Array<Record<string, any>> = [];
+      for (const st of newStudents) {
+        const nid = normNid(st.national_id);
+        const old = existingByNid.get(nid);
+        if (!old) continue;
+        const nextSchool = Number(st.school_id || old.school_id);
+        const nextPhone = st.father_phone || st.phone || old.father_phone || old.phone || '';
+        const nextMother = st.mother_phone || old.mother_phone || '';
+        const changed =
+          String(old.name || '').trim() !== String(st.name || '').trim() ||
+          String(old.grade || '').trim() !== String(st.grade || '').trim() ||
+          String(old.father_phone || old.phone || '').trim() !== String(nextPhone).trim() ||
+          String(old.mother_phone || '').trim() !== String(nextMother).trim() ||
+          Number(old.school_id) !== nextSchool ||
+          old.active === false;
+        if (changed) {
+          updateItems.push({
+            ...buildStudentPayload(
+              {
+                ...old,
+                ...st,
+                id: old.id,
+                phone: nextPhone,
+                father_phone: nextPhone,
+                mother_phone: nextMother,
+                school_id: nextSchool,
+                active: true,
+              },
+              'update'
+            ),
+            request_id: `noor-upd-${old.id}-${nid}`,
+          });
+        }
+      }
+      for (let i = 0; i < updateItems.length; i += 40) {
+        const chunk = updateItems.slice(i, i + 40);
+        try {
+          const batchRes: any = await postToAppsScript({ action: 'outbox_batch', items: chunk });
+          if (batchRes?.success && Array.isArray(batchRes.results)) {
+            const okCount = batchRes.results.filter((r: any) => r?.success).length;
+            updated += okCount;
+            skipped = Math.max(0, skipped - okCount);
+          }
+        } catch {
+          // Best-effort fallback; local extended state is still updated cleanly below
+        }
+      }
+    }
+
+    mergeStudentDraftsLocally(newStudents);
+    await syncWithGoogleSheets(spreadsheetId);
+    mergeStudentDraftsLocally(newStudents);
+    logActivity('ورود گروهی دانش‌آموزان', `افزودن ${added}، بروزرسانی ${updated}، ${skipped} بدون تغییر، ${invalid} نامعتبر`);
+    return { added, updated, skipped, invalid };
   };
+
+  const noor2SyncInFlight = useRef<Promise<any> | null>(null);
+
+  const syncNoor2Students = async (force = false) => {
+    if (noor2SyncInFlight.current) return await noor2SyncInFlight.current;
+    const task = (async () => {
+      const resp = await fetch(NOOR2_SIDA_ASSET_PATH);
+      if (!resp.ok) throw new Error('فایل لیست دانش‌آموزان نور ۲ در دسترس نیست.');
+      const csvText = await resp.text();
+      const matrix = parseCsvMatrix(csvText);
+      const parsed = parseSidaStudents(matrix, { defaultSchoolId: 2, schools });
+      const drafts: ImportedStudentDraft[] = parsed.students;
+      if (!drafts.length) throw new Error('هیچ دانش‌آموزی از فایل نور ۲ استخراج نشد.');
+
+      mergeStudentDraftsLocally(drafts);
+
+      const syncDoneKey = `${NOOR2_SIDA_SYNC_VERSION}_${extractSpreadsheetId(spreadsheetId)}`;
+      const authToken = typeof localStorage !== 'undefined' ? localStorage.getItem('school_finance_auth_token') : null;
+      const canPushServer = Boolean(authToken && authToken !== 'sync_direct') && (typeof navigator === 'undefined' || navigator.onLine !== false);
+      if (!canPushServer) {
+        return { added: 0, updated: drafts.length, skipped: 0, total: drafts.length };
+      }
+
+      const normNid = (val: unknown) => {
+        const d = normalizeSidaDigits(val).replace(/\D/g, '');
+        return d.length > 0 && d.length <= 10 ? d.padStart(10, '0') : d;
+      };
+      const existingByNid = new Map(
+        students
+          .filter((s) => !isTempId(s.id))
+          .map((s) => [normNid(s.national_id), s] as const)
+          .filter(([nid]) => nid.length === 10)
+      );
+      const needsServerPush = force || drafts.some((d) => {
+        const ex = existingByNid.get(normNid(d.national_id));
+        if (!ex) return true;
+        return (
+          Number(ex.school_id) !== 2 ||
+          ex.name !== d.name ||
+          ex.grade !== d.grade ||
+          (ex.father_phone || ex.phone || '') !== (d.father_phone || d.phone || '') ||
+          (ex.mother_phone || '') !== (d.mother_phone || '') ||
+          (ex.class_name || '') !== (d.class_name || '') ||
+          (ex.father_name || '') !== (d.father_name || '') ||
+          (ex.notes || '') !== (d.notes || '')
+        );
+      });
+
+      if (!needsServerPush) {
+        try { localStorage.setItem(syncDoneKey, '1'); } catch { /* ignore */ }
+        return { added: 0, updated: 0, skipped: drafts.length, total: drafts.length };
+      }
+
+      const res = await importStudents(drafts, { mode: 'upsert' });
+      try { localStorage.setItem(syncDoneKey, '1'); } catch { /* ignore */ }
+      return { added: res.added, updated: res.updated, skipped: res.skipped, total: drafts.length };
+    })();
+
+    noor2SyncInFlight.current = task;
+    try {
+      return await task;
+    } finally {
+      noor2SyncInFlight.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (!currentUser) return;
+    const allowedSchools = userAssignedSchoolIds(currentUser);
+    const canAccessNoor2 =
+      currentUser.role === 'senior' ||
+      currentUser.role === 'admin' ||
+      Number(currentUser.school_id) === 2 ||
+      allowedSchools.includes(2);
+    if (!canAccessNoor2) return;
+    const syncDoneKey = `${NOOR2_SIDA_SYNC_VERSION}_${extractSpreadsheetId(spreadsheetId)}`;
+    let alreadySynced = false;
+    try { alreadySynced = localStorage.getItem(syncDoneKey) === '1'; } catch { /* ignore */ }
+    if (alreadySynced) return;
+    void syncNoor2Students(false).catch((err) => {
+      console.warn('Auto Noor 2 SIDA sync notice:', err);
+    });
+  }, [currentUser?.id, spreadsheetId]);
 
   /** Shared by debt / discount / payment: builds the local transaction and queues the server write. */
   const commitTuitionTx = (newTx: Transaction) => {
@@ -4385,6 +4660,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         deleteStudent,
         withdrawStudent,
         importStudents,
+        syncNoor2Students,
         addTuitionDebt,
         addTuitionDiscount,
         addTuitionPayment,
