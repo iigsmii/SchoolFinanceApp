@@ -2706,7 +2706,7 @@ function bankExtractDescCodes_(desc,cardSet){
     var c=bankCodeNorm_(m);
     if(c&&c.length>=5&&!seen[c]){seen[c]=true;out.push(c);}
   });
-  var labeledRe=/(?:پیگیری|مرجع|ارجاع|شبا|فیش|حواله|trace|rrn|ref)[:：\s#-]*(\d{5,24})/gi;
+  var labeledRe=/(?:(?:کد|شماره)\s*)?(?:پیگیری|رهگیری|مرجع|ارجاع|شبا|فیش|حواله|سند|سریال|شناسه|trace|rrn|ref|serial)[:：\s#-]*(\d{5,24})/gi;
   var lm;
   while((lm=labeledRe.exec(raw))!==null){
     var m5=lm[1];
@@ -2733,10 +2733,9 @@ function bankRowCodes_(z,d){
 function bankSameCode_(a,b){
   if(!a||!b)return false;
   if(a===b)return true;
-  if((a.length===5&&b.length>=8&&b.endsWith('0'+a))||(b.length===5&&a.length>=8&&a.endsWith('0'+b)))return true;
   var minLen=Math.min(a.length,b.length),maxLen=Math.max(a.length,b.length);
-  if(minLen>=6&&maxLen>=8&&(a.endsWith(b)||b.endsWith(a)))return true;
-  return ((minLen>=8&&maxLen>=12)||(minLen>=6&&maxLen>=14))&&(a.indexOf(b)>=0||b.indexOf(a)>=0);
+  if(minLen>=5&&maxLen>=6&&(a.endsWith(b)||b.endsWith(a)))return true;
+  return (minLen>=6&&maxLen>=10)&&(a.indexOf(b)>=0||b.indexOf(a)>=0);
 }
 function bankJalaliToGregorianIso_(jy,jm,jd){
   var gdm=[0,31,28,31,30,31,30,31,31,30,31,30,31];
@@ -3112,7 +3111,7 @@ function bankReconcile_(b){
             const wide45=candidates.filter(z=>bankDayDiff_(z.obj.date,t.date)<=45);
             const hit45=pickSingleOrIdentical(wide45);
             if(hit45) return hit45;
-            if(wide45.length===0 && txCodes.some(tc=>tc.length>=6)){
+            if(wide45.length===0 && txCodes.some(tc=>tc.length>=5)){
               const wide180=candidates.filter(z=>bankDayDiff_(z.obj.date,t.date)<=180);
               const hit180=pickSingleOrIdentical(wide180);
               if(hit180) return hit180;
@@ -3121,7 +3120,7 @@ function bankReconcile_(b){
           return null;
         };
         hitRow=findCodeHit(false);
-        if(!hitRow && (!bankIsOutgoingKind_(t.kind)||String(t.kind)==='claim_settlement'||String(t.payment_source||'')!=='petty_cash') && txCodes.some(tc=>tc.length>=6)){
+        if(!hitRow && (!bankIsOutgoingKind_(t.kind)||String(t.kind)==='claim_settlement'||String(t.payment_source||'')!=='petty_cash') && txCodes.some(tc=>tc.length>=5)){
           hitRow=findCodeHit(true);
         }
       }
@@ -3323,6 +3322,80 @@ function bankReconcile_(b){
         linkBankAndTx(x,hitRec);
         matched++;unmatched=Math.max(0,unmatched-1);
       }
+    });
+
+    // Tier 3b — Strict 1-to-1 inter-bank card-to-card / bank-transfer fallback (amount + ±1d/±3d date)
+    var hasValidBankDate=function(v){
+      var iso=bankToIsoDate_(v);
+      return /^\d{4}-\d{2}-\d{2}$/.test(iso)&&!isNaN(new Date(iso).getTime());
+    };
+    var isShaparakAggBank=function(z,d){
+      var dir=String(d&&d.direction||'unknown');
+      if(dir==='withdrawal'||dir==='pos_sale')return false;
+      var txt=bankNormalizeFeeText_(z&&z.description);
+      return txt.indexOf('تجمیعی')>=0&&(txt.indexOf('شاپرک')>=0||txt.indexOf('shaparak')>=0);
+    };
+    var isCardToCardBankCand=function(x){
+      var z=x.obj,zid=String(z.id),d=bankDetailById[zid]||{};
+      if(usedBankIds[zid]||truthy_(z.matched))return false;
+      if(isShaparakAggBank(z,d)||bankIsFeeRow_(z,d))return false;
+      if(bankTermNorm_(d.terminal_number)||String(d.direction||'')==='pos_sale')return false;
+      var own=bankOwnerOf(z,d);
+      if(own.kind==='foreign_pos'||own.kind==='pos'||own.kind==='shared_pos'||own.kind==='petty')return false;
+      return bankAmount_(z.amount)>0&&hasValidBankDate(z.date);
+    };
+    var isCardToCardTxCand=function(txRec){
+      var t=txRec.obj,tIdStr=String(t.id),rev=String(t.review_status||'');
+      if(usedTxIds[tIdStr]||rev==='rejected'||rev==='delete_pending')return false;
+      if(!bankEligible_(t))return false;
+      var k=String(t.kind||'');
+      if(k==='debt'||k==='claim_settlement'||k==='discount')return false;
+      if(String(t.payment_source||'')==='چک')return false;
+      if(bankIsOutgoingKind_(k)&&String(t.payment_source||'')==='petty_cash')return false;
+      var pm=String(t.payment_source||'').trim().toLowerCase();
+      if(pm==='کارت خوان'||pm==='پوز'||pm==='pos')return false;
+      var sourceExp=k==='expense'&&t.source_id?expenseById[String(t.source_id)]:null;
+      if(bankIsFeeExpenseTx_(t,sourceExp&&sourceExp.obj))return false;
+      return bankAmount_(t.amount)>0&&hasValidBankDate(t.date);
+    };
+    var hasConflictingAlpha=function(zid,t){
+      var bAlpha=(bankCodesById[zid]||[]).filter(function(c){return /[A-Za-z]{2,}/.test(c);});
+      var tAlpha=bankExtractCodes_(t.tracking_code).filter(function(c){return /[A-Za-z]{2,}/.test(c);});
+      if(!bAlpha.length||!tAlpha.length)return false;
+      return !bAlpha.some(function(bc){return tAlpha.some(function(tc){return bankSameCode_(bc,tc);});});
+    };
+    [[1,3],[3,5]].forEach(function(winPair){
+      var maxDays=winPair[0],guardDays=winPair[1];
+      bankRows.forEach(function(x){
+        if(!isCardToCardBankCand(x))return;
+        var z=x.obj,zid=String(z.id),d=bankDetailById[zid]||{},own=bankOwnerOf(z,d);
+        var amt=bankAmount_(z.amount),amtPool=bankByAmount[String(amt)]||[];
+        var restrictAllowed=own.schoolIds.length>1||(own.strict&&own.hasExplicitSchoolIds);
+        var txCands=stillUnresolved.filter(function(txRec){
+          if(!isCardToCardTxCand(txRec))return false;
+          var t=txRec.obj;
+          if(bankAmount_(t.amount)!==amt||!dirCompatible(d,t))return false;
+          if(restrictAllowed&&!schoolOk(z,t))return false;
+          return bankDayDiff_(z.date,t.date)<=guardDays;
+        });
+        if(txCands.length!==1)return;
+        var hitTxRec=txCands[0],hitT=hitTxRec.obj;
+        if(bankDayDiff_(z.date,hitT.date)>maxDays)return;
+        if(hasConflictingAlpha(zid,hitT))return;
+
+        var bankCands=amtPool.filter(function(ox){
+          if(!isCardToCardBankCand(ox))return false;
+          var oz=ox.obj,ozid=String(oz.id),od=bankDetailById[ozid]||{},oOwn=bankOwnerOf(oz,od);
+          if(!dirCompatible(od,hitT))return false;
+          var oRestrict=oOwn.schoolIds.length>1||(oOwn.strict&&oOwn.hasExplicitSchoolIds);
+          if(oRestrict&&!schoolOk(oz,hitT))return false;
+          return bankDayDiff_(oz.date,hitT.date)<=guardDays;
+        });
+        if(bankCands.length!==1||String(bankCands[0].obj.id)!==zid)return;
+
+        linkBankAndTx(x,hitTxRec);
+        matched++;unmatched=Math.max(0,unmatched-1);
+      });
     });
 
     // Pass 2 — Auto-register remaining unmatched standalone bank fees (<= 500,000 Rials) into Expenses + Transactions.

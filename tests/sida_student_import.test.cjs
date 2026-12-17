@@ -24,10 +24,13 @@ const {
   formatSidaStudentName,
 } = loadTs('src/utils/sidaImport.ts');
 
-// 1) Test parsing the attached Noor 2 SIDA CSV export
+// 1) Test parsing the attached & bundled Noor 2 SIDA CSV export
 const csvPath = path.join(root, 'public', 'assets', 'aistudio', '___________________7e5b27e8');
+const bundledCsvPath = path.join(root, 'src', 'assets', 'noor2_sida.csv');
 const csvText = fs.readFileSync(csvPath, 'utf8');
-const matrix = parseCsvMatrix(csvText);
+const bundledCsvText = fs.readFileSync(bundledCsvPath, 'utf8');
+assert.equal(bundledCsvText, csvText, 'Bundled src/assets/noor2_sida.csv must match original Noor 2 CSV');
+const matrix = parseCsvMatrix(bundledCsvText);
 
 assert.equal(detectSidaFormat(matrix), true, 'SIDA export must be detected');
 

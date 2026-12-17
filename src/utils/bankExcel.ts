@@ -36,7 +36,7 @@ export interface ParseOptions {
 
 const normalizeHeader = (val: unknown) =>
   String(val ?? '')
-    .replace(/[‌‏‪-‮\s_:：]/g, '')
+    .replace(/[‌‏‪-‮\s_:：/\\\-–—،,;؛()]/g, '')
     .replace(/[يى]/g, 'ی')
     .replace(/ك/g, 'ک')
     .toLowerCase();
@@ -201,6 +201,7 @@ export function parseBankExcel(data: ArrayBuffer, kind: BankExcelKind, account: 
 
   const body = matrix.slice(table.headerIdx + 1);
   const headerKeys = table.headers.map(normalizeHeader);
+  const hasRowNoCol = headerKeys.includes(normalizeHeader('ردیف'));
   const exact = (cells: unknown[]) => {
     const get = (name: string) => {
       const i = headerKeys.indexOf(normalizeHeader(name));
@@ -215,7 +216,7 @@ export function parseBankExcel(data: ArrayBuffer, kind: BankExcelKind, account: 
 
     /* ------------------------------------------------- POS report of the PSP */
     if (format === 'pos_shaparak') {
-      if (!/^\d+$/.test(toLatinDigits(get('ردیف')).trim())) return; // footer / blank lines
+      if (hasRowNoCol && !/^\d+$/.test(toLatinDigits(get('ردیف')).trim())) return; // footer / blank lines
       if (/(برگشت|ابطال|مرجوع|reversal|void)/i.test(clean(get('نوع تراکنش')))) { result.skippedReversal++; return; }
       const amount = toAmount(get('مبلغ'));
       const date = toIsoDate(get('تاریخ تراکنش'));
@@ -243,7 +244,7 @@ export function parseBankExcel(data: ArrayBuffer, kind: BankExcelKind, account: 
 
     /* ------------------------------------------------- Bank Saderat statement */
     if (format === 'saderat_statement') {
-      if (!/^\d+$/.test(toLatinDigits(get('ردیف')).trim())) return; // footer / blank lines
+      if (hasRowNoCol && !/^\d+$/.test(toLatinDigits(get('ردیف')).trim())) return; // footer / blank lines
       const withdrawal = toAmount(get('برداشت'));
       const deposit = toAmount(get('واریز'));
       const amount = withdrawal || deposit;
@@ -262,9 +263,9 @@ export function parseBankExcel(data: ArrayBuffer, kind: BankExcelKind, account: 
         date,
         amount,
         school_id: 0,
-        tracking_code: codeText(get('شماره پیگیری') || get('کد پیگیری') || get('شماره پیگیری شتابی') || get('کد پیگیری شتابی')),
-        reference_number: codeText(get('شماره مرجع/قرارداد') || get('شماره مرجع تراکنش') || get('شماره مرجع شتابی') || get('شماره مرجع') || get('کد مرجع') || get('شماره ارجاع') || get('کد ارجاع') || get('شناسه واریز')),
-        pos_reference_code: codeText(get('فیش / حواله') || get('فیش/حواله') || get('فیش') || get('شماره فیش') || get('شماره حواله') || get('شماره سند')),
+        tracking_code: codeText(get('شماره پیگیری') || get('کد پیگیری') || get('شماره پیگیری شتابی') || get('کد پیگیری شتابی') || get('شماره پیگیری شتاب') || get('کد رهگیری') || get('شماره رهگیری')),
+        reference_number: codeText(get('شماره مرجع/قرارداد') || get('شماره مرجع تراکنش') || get('شماره مرجع شتابی') || get('شماره مرجع') || get('کد مرجع') || get('شماره ارجاع') || get('کد ارجاع') || get('شناسه واریز') || get('شناسه تراکنش') || get('کد شتابی') || get('شماره شتابی')),
+        pos_reference_code: codeText(get('فیش / حواله') || get('فیش/حواله') || get('فیش') || get('شماره فیش') || get('شماره حواله') || get('شماره سند') || get('شماره سریال') || get('سریال')),
         // The "serial" column of a purchase is the SHOP's terminal, so it is deliberately not a terminal_number.
         source_card_number: normalizeCard(get('شماره کارت مبدا')) || normalizeCard(get('شماره کارت مبدأ')) || undefined,
         destination_card_number: normalizeCard(get('شماره کارت مقصد')) || undefined,
@@ -308,9 +309,9 @@ export function parseBankExcel(data: ArrayBuffer, kind: BankExcelKind, account: 
       date,
       amount,
       school_id: 0,
-      tracking_code: codeText(find(['شماره پیگیری', 'کد پیگیری', 'پیگیری', 'tracking', 'trace'])),
-      reference_number: codeText(find(['شماره ارجاع', 'کد ارجاع', 'شماره مرجع/قرارداد', 'شماره مرجع', 'کد مرجع', 'ارجاع', 'مرجع', 'rrn', 'reference'])),
-      pos_reference_code: codeText(find(['فیش / حواله', 'فیش/حواله', 'شماره فیش', 'شماره حواله', 'فیش', 'حواله', 'voucher'])),
+      tracking_code: codeText(find(['شماره پیگیری', 'کد پیگیری', 'پیگیری', 'کد رهگیری', 'رهگیری', 'tracking', 'trace'])),
+      reference_number: codeText(find(['شماره ارجاع', 'کد ارجاع', 'شماره مرجع/قرارداد', 'شماره مرجع', 'کد مرجع', 'ارجاع', 'مرجع', 'شناسه واریز', 'شناسه تراکنش', 'کد شتابی', 'شتابی', 'rrn', 'reference'])),
+      pos_reference_code: codeText(find(['فیش / حواله', 'فیش/حواله', 'شماره فیش', 'شماره حواله', 'فیش', 'حواله', 'شماره سند', 'شماره سریال', 'سریال', 'voucher', 'serial'])),
       terminal_number: terminal,
       source_card_number: sourceCard || undefined,
       account_suffix: accountSuffix,

@@ -40,18 +40,22 @@ import {
 import { buildParsianCode, setSchoolRegistry } from '../utils/parsian';
 import {
   bankMatchesTxCode,
+  bankRowCodes,
   buildTerminalRegistry,
   CODE_MATCH_DAYS,
   extractBankCodes,
+  findPettyCard,
   isBankEligibleTransaction,
   isBankFeeRow,
   isFeeExpenseTx,
   isOutgoingKind,
+  isShaparakAggregateRow,
   normalizeBankText,
   normalizeTerminal,
   ownerOfRow,
   rowBelongsToAccount,
   safeDayDiff,
+  sameBankCode,
   STRONG_CODE_MATCH_DAYS,
   txSchoolIds,
   WIDE_CODE_MATCH_DAYS,
@@ -2244,9 +2248,24 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const syncNoor2Students = async (force = false) => {
     if (noor2SyncInFlight.current) return await noor2SyncInFlight.current;
     const task = (async () => {
-      const resp = await fetch(NOOR2_SIDA_ASSET_PATH);
-      if (!resp.ok) throw new Error('فایل لیست دانش‌آموزان نور ۲ در دسترس نیست.');
-      const csvText = await resp.text();
+      let csvText = '';
+      try {
+        const bundled = await import('../assets/noor2_sida.csv?raw');
+        if (typeof bundled?.default === 'string' && bundled.default.trim() && !/^\s*</.test(bundled.default)) {
+          csvText = bundled.default;
+        }
+      } catch {
+        // Fallback to static fetch if dynamic chunk loading fails
+      }
+      if (!csvText) {
+        const resp = await fetch(NOOR2_SIDA_ASSET_PATH);
+        if (!resp.ok) throw new Error('فایل لیست دانش‌آموزان نور ۲ در دسترس نیست.');
+        const fetchedText = await resp.text();
+        if (/^\s*<!doctype|^\s*<html/i.test(fetchedText)) {
+          throw new Error('فایل لیست دانش‌آموزان نور ۲ در دسترس نیست.');
+        }
+        csvText = fetchedText;
+      }
       const matrix = parseCsvMatrix(csvText);
       const parsed = parseSidaStudents(matrix, { defaultSchoolId: 2, schools });
       const drafts: ImportedStudentDraft[] = parsed.students;
@@ -3286,7 +3305,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
     // Step C: Standard auto-matching tiers (Code 5d/45d/180d, Petty Card, POS Terminal, Fee Tier 4)
     updatedBank.forEach((bt) => {
-      if (bt.reconciled) return;
+      if (bt.reconciled || isShaparakAggregateRow(bt) || Number(bt.amount || 0) <= 0) return;
       const acc = accountForBankRow(bt);
       const owner = ownerOfRow(bt, terminalReg, pettyCardsList, acc);
       const terminal = normalizeTerminal(bt.terminal_number);
@@ -3299,7 +3318,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           })
         : undefined;
       const dedicatedAccountSchool = Number(acc?.school_id || 0);
-      const hasExplicitSchoolIds = !!String(acc?.school_ids || '').trim();
+      const hasExplicitSchoolIds = Boolean(
+        Array.isArray(acc?.school_ids) ? acc.school_ids.length > 0 : String(acc?.school_ids || '').trim(),
+      );
       const strictSchools = owner.candidateSchoolIds.length
         ? owner.candidateSchoolIds
         : dedicatedAccountSchool > 0
@@ -3315,14 +3336,14 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         return bankMatchesTxCode(bt, t.tracking_code);
       });
       // Legacy single-school default bank accounts (without explicit multi-school school_ids allow-list)
-      // can still match strong >=6-digit card-to-card codes across schools when no same-school match exists.
+      // can still match >=5-digit card-to-card codes across schools when no same-school match exists.
       if (!codeHitsAll.length && !hasCardOrPos && !hasExplicitSchoolIds && strictSchools.length <= 1) {
         codeHitsAll = updatedTxs.filter((t) => {
           if (t.reconciled || usedTxIds.has(Number(t.id)) || Number(t.amount) !== Number(bt.amount)) return false;
           if (!isBankEligibleTransaction(t, chequeList)) return false;
           if (!compatible(bt, t)) return false;
           if (t.payment_source === 'petty_cash') return false;
-          if (!extractBankCodes(t.tracking_code).some((c) => c.length >= 6)) return false;
+          if (!extractBankCodes(t.tracking_code).some((c) => c.length >= 5)) return false;
           return bankMatchesTxCode(bt, t.tracking_code);
         });
       }
@@ -3331,15 +3352,15 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
             const sameSchool = codeHitsAll.filter((t) => txSchoolIds(t).includes(Number(bt.school_id)));
             if (sameSchool.length > 0) return sameSchool;
             // Allow cross-school exact strong code match when row sits on a shared account without terminal/petty-card ownership
-            const hasStrongCode = codeHitsAll.length === 1 && extractBankCodes(codeHitsAll[0].tracking_code).some((c) => c.length >= 6);
+            const hasStrongCode = codeHitsAll.length === 1 && extractBankCodes(codeHitsAll[0].tracking_code).some((c) => c.length >= 5);
             return hasStrongCode ? codeHitsAll : [];
           })()
         : codeHitsAll;
 
-      // Prefer unique exact-code match (within ±45d, or ±180d for strong >=6-digit codes), then petty-cash card + amount, then POS terminal.
+      // Prefer unique exact-code match (within ±45d, or ±180d for strong >=5-digit codes), then petty-cash card + amount, then POS terminal.
       let matchedTx = codeHits.length === 1 && (
         safeDayDiff(bt.date, codeHits[0].date) <= WIDE_CODE_MATCH_DAYS ||
-        (safeDayDiff(bt.date, codeHits[0].date) <= STRONG_CODE_MATCH_DAYS && extractBankCodes(codeHits[0].tracking_code).some((c) => c.length >= 6))
+        (safeDayDiff(bt.date, codeHits[0].date) <= STRONG_CODE_MATCH_DAYS && extractBankCodes(codeHits[0].tracking_code).some((c) => c.length >= 5))
       ) ? codeHits[0] : undefined;
       if (!matchedTx && codeHits.length > 1) {
         const near = codeHits.filter((t) => safeDayDiff(bt.date, t.date) <= CODE_MATCH_DAYS);
@@ -3410,6 +3431,71 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       }
       if (matchedTx) applyMatch(bt, matchedTx);
     });
+
+    // Step D (Tier 3b): Strict 1-to-1 inter-bank card-to-card / bank-transfer fallback (amount + ±1d/±3d date)
+    const isCardToCardBankCandidate = (bt: BankTransaction) => {
+      if (bt.reconciled || isShaparakAggregateRow(bt) || Number(bt.amount || 0) <= 0) return false;
+      if (normalizeTerminal(bt.terminal_number) || bt.direction === 'pos_sale') return false;
+      if (isBankFeeRow(bt)) return false;
+      const acc = accountForBankRow(bt);
+      if (findPettyCard(bt, pettyCardsList, acc)) return false;
+      const owner = ownerOfRow(bt, terminalReg, pettyCardsList, acc);
+      if (owner.foreignAccount) return false;
+      return Number.isFinite(safeDayDiff(bt.date, bt.date));
+    };
+    const isCardToCardTxCandidate = (t: Transaction) => {
+      if (t.reconciled || usedTxIds.has(Number(t.id)) || Number(t.amount || 0) <= 0) return false;
+      if (!isBankEligibleTransaction(t, chequeList)) return false;
+      if (t.kind === 'تسویه_مدیر' || t.kind === 'شهریه_بدهی' || t.kind === 'تخفیف_شهریه') return false;
+      if (isFeeExpenseTx(t)) return false;
+      if (t.payment_source === 'چک' || t.payment_method === 'چک') return false;
+      if (isOutgoingKind(t.kind) && t.payment_source === 'petty_cash') return false;
+      if (normalizeTerminal(t.pos_terminal_number) || /کارت\s*خوان|پوز|pos/i.test(String(t.payment_method || t.payment_source || ''))) return false;
+      return Number.isFinite(safeDayDiff(t.date, t.date));
+    };
+    const hasConflictingAlpha = (bt: BankTransaction, t: Transaction) => {
+      const bAlpha = bankRowCodes(bt).filter((c) => /[A-Za-z]{2,}/.test(c));
+      const tAlpha = extractBankCodes(t.tracking_code).filter((c) => /[A-Za-z]{2,}/.test(c));
+      if (!bAlpha.length || !tAlpha.length) return false;
+      return !bAlpha.some((bc) => tAlpha.some((tc) => sameBankCode(bc, tc)));
+    };
+    for (const [maxDays, guardDays] of [[1, 3], [3, 5]] as const) {
+      updatedBank.forEach((bt) => {
+        if (!isCardToCardBankCandidate(bt)) return;
+        const acc = accountForBankRow(bt);
+        const owner = ownerOfRow(bt, terminalReg, pettyCardsList, acc);
+        const hasExplicitSchoolIds = Boolean(
+          Array.isArray(acc?.school_ids) ? acc.school_ids.length > 0 : String(acc?.school_ids || '').trim(),
+        );
+        const restrictToAllowed = hasExplicitSchoolIds || owner.candidateSchoolIds.length > 1;
+        const amt = Number(bt.amount);
+
+        const txInGuard = updatedTxs.filter((t) => {
+          if (!isCardToCardTxCandidate(t) || Number(t.amount) !== amt || !compatible(bt, t)) return false;
+          if (restrictToAllowed && !txMatchesAllowedSchools(t, owner.candidateSchoolIds, bt, owner.foreignAccount, false)) return false;
+          return safeDayDiff(bt.date, t.date) <= guardDays;
+        });
+        if (txInGuard.length !== 1) return;
+        const hitTx = txInGuard[0];
+        if (safeDayDiff(bt.date, hitTx.date) > maxDays) return;
+        if (hasConflictingAlpha(bt, hitTx)) return;
+
+        const bankInGuard = updatedBank.filter((ob) => {
+          if (!isCardToCardBankCandidate(ob) || Number(ob.amount) !== amt || !compatible(ob, hitTx)) return false;
+          const obAcc = accountForBankRow(ob);
+          const obOwner = ownerOfRow(ob, terminalReg, pettyCardsList, obAcc);
+          const obExplicit = Boolean(
+            Array.isArray(obAcc?.school_ids) ? obAcc.school_ids.length > 0 : String(obAcc?.school_ids || '').trim(),
+          );
+          const obRestrict = obExplicit || obOwner.candidateSchoolIds.length > 1;
+          if (obRestrict && !txMatchesAllowedSchools(hitTx, obOwner.candidateSchoolIds, ob, obOwner.foreignAccount, false)) return false;
+          return safeDayDiff(ob.date, hitTx.date) <= guardDays;
+        });
+        if (bankInGuard.length !== 1 || Number(bankInGuard[0].id) !== Number(bt.id)) return;
+
+        applyMatch(bt, hitTx);
+      });
+    }
 
     return { matchedCount, stateChanged, updatedBank, updatedTxs };
   };

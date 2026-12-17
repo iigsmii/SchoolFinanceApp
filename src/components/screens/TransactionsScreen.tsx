@@ -68,6 +68,7 @@ export const TransactionsScreen: React.FC = () => {
     accentColor,
     schools,
     setCurrentScreen,
+    reconcileBank,
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
@@ -677,6 +678,29 @@ export const TransactionsScreen: React.FC = () => {
 
         {/* Transactions List */}
         <div className="space-y-3">
+          {isSenior && filterStatus === 'bank_pending' && filtered.length > 0 && (
+            <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-indigo-950 font-bold">
+                تراکنش‌های کارت به کارت یا حواله که صورتحساب بانکی آن‌ها وارد شده با تطبیق خودکار متصل می‌شوند.
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const res = reconcileBank({ silent: false });
+                  setActionNotice(
+                    res.matched > 0
+                      ? `${res.matched.toLocaleString('fa-IR')} تراکنش به‌صورت خودکار با صورتحساب بانک تطبیق داده شد و برای همگام‌سازی در صف قرار گرفت.`
+                      : 'مورد جدیدی برای تطبیق خودکار پیدا نشد؛ مطمئن شوید اکسل صورتحساب و پوز مربوطه وارد شده باشد.'
+                  );
+                }}
+                className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs active:scale-95 transition-all"
+              >
+                <Landmark className="w-3.5 h-3.5" />
+                <span>تطبیق خودکار با بانک</span>
+              </button>
+            </div>
+          )}
+
           <div className="text-xs text-gray-500 font-semibold flex items-center justify-between">
             <span>نمایش {filtered.length === 0 ? 0 : effectiveTransactionPage * TRANSACTION_PAGE_SIZE + 1} تا {Math.min((effectiveTransactionPage + 1) * TRANSACTION_PAGE_SIZE, filtered.length)} از {filtered.length.toLocaleString('fa-IR')} تراکنش</span>
           </div>

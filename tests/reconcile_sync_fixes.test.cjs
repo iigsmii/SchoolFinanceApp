@@ -119,6 +119,48 @@ try {
     [[101, 1], [103, 3], [102, 2]],
   );
 
+  // Card-to-card regressions:
+  // a) 6-digit trace embedded inside 12-digit RRN + 5-digit suffix match
+  assert.equal(sameBankCode('777666', '117776662233'), true);
+  assert.equal(sameBankCode('83363', '991100183363'), true);
+  // b) Inter-bank card-to-card where sender receipt code != receiving bank statement code (Tier 3b 1-to-1 ±1..3d)
+  // c) Shared legacy account (no explicit school_ids) allows unique card-to-card from School 2
+  // d) Ambiguous duplicate card-to-card amount within guard window MUST stay unmatched
+  const legacyCentralAcc = { id: 1, name: 'صادرات مرکزی', bank_name: 'صادرات', account_number: '6037', school_id: 1, active: true };
+  const c2cClientMatches = autoMatchBankRows(
+    [
+      bank(301, { date: '2026-11-10', tracking_code: '112233', amount: 14750000, description: 'انتقال کارت به کارت' }),
+      bank(302, { date: '2026-11-12', tracking_code: '', reference_number: '115544332299', amount: 22300000, description: 'واریز شتابی' }),
+      bank(303, { date: '2026-11-15', tracking_code: '900001', amount: 10000000, description: 'انتقال کارت به کارت' }),
+    ],
+    [
+      tx(31, { date: '2026-11-09', school_id: 2, tracking_code: '884411', amount: 14750000, payment_source: 'کارت به کارت', payment_method: 'کارت به کارت' }),
+      tx(32, { date: '2026-11-12', school_id: 2, tracking_code: '554433', amount: 22300000, payment_source: 'کارت به کارت', payment_method: 'کارت به کارت' }),
+      tx(33, { date: '2026-11-15', school_id: 1, tracking_code: '100001', amount: 10000000, payment_source: 'کارت به کارت', payment_method: 'کارت به کارت' }),
+      tx(34, { date: '2026-11-16', school_id: 2, tracking_code: '100002', amount: 10000000, payment_source: 'کارت به کارت', payment_method: 'کارت به کارت' }),
+    ],
+    [],
+    { registry, cards: [], account: legacyCentralAcc },
+  );
+  assert.deepEqual(
+    c2cClientMatches.map((m) => [m.bankId, m.txId]),
+    [[302, 32], [301, 31]],
+    'Client autoMatchBankRows must match 6-digit-in-12-RRN, 1-to-1 card-to-card across ±1..3d, and skip ambiguous equal amounts',
+  );
+
+  // Explicit allow-listed account ([1]) must NOT use Tier 3b to match School 2
+  const explicitAcc1 = { id: 2, name: 'اختصاصی ۱', bank_name: 'صادرات', account_number: '6038', school_id: 1, school_ids: [1], active: true };
+  assert.equal(
+    autoMatchBankRows(
+      [bank(304, { date: '2026-11-18', bank_account: '6038', amount: 9150000, tracking_code: '' })],
+      [tx(35, { date: '2026-11-18', school_id: 2, amount: 9150000, payment_method: 'کارت به کارت', tracking_code: '' })],
+      [],
+      { registry, cards: [], account: explicitAcc1 },
+    ).length,
+    0,
+    'Explicit single-school account must remain isolated from School 2 card-to-card rows',
+  );
+
   // Ali Yazdani scenario: 21-digit composite mobile-bank code, description-embedded trace (card excluded), Jalali vs ISO dates
   assert.equal(sameBankCode('687524', '140509120603276875242'), true);
   assert.equal(sameBankCode('060327687524', '140509120603276875242'), true);
@@ -256,6 +298,18 @@ try {
   assert.equal(parsedSaderat.rows[0].tracking_code, '550011');
   assert.equal(parsedSaderat.rows[0].reference_number, '008877665544');
   assert.equal(parsedSaderat.rows[0].pos_reference_code, '900123');
+
+  // Saderat statement lacking 'ردیف' column and using hyphen/space header punctuation must still parse codes
+  const saderatNoRowNoBuf = makeXlsxBuffer([
+    ['تاریخ', 'شرح تراکنش', 'برداشت', 'واریز', 'مانده', 'کد رهگیری', 'شماره مرجع - قرارداد', 'فیش - حواله'],
+    ['1405/07/24', 'انتقال کارت به کارت', 0, 7250000, 22250000, '334455', '991122334455', '881122'],
+  ]);
+  const parsedNoRowNo = parseBankExcel(saderatNoRowNoBuf, 'statement', account);
+  assert.equal(parsedNoRowNo.format, 'saderat_statement');
+  assert.equal(parsedNoRowNo.rows.length, 1);
+  assert.equal(parsedNoRowNo.rows[0].tracking_code, '334455');
+  assert.equal(parsedNoRowNo.rows[0].reference_number, '991122334455');
+  assert.equal(parsedNoRowNo.rows[0].pos_reference_code, '881122');
 
   const posBuf = makeXlsxBuffer([
     ['ردیف', 'تاریخ تراکنش', 'شماره پایانه', 'مبلغ', 'کارمزد', 'شماره پیگیری', 'شماره ارجاع'],
@@ -601,5 +655,54 @@ const unmatchHist = post({ action: 'bank_unmatch', token: senior, id: 10 });
 assert.equal(unmatchHist.success, true);
 assert.equal(String(run("findRow_('Bank',10).obj.matched")), 'false');
 assert.equal(String(run(`findRow_('Transactions', ${histTx.obj.id}).obj.reconciled`)), 'false');
+
+// Tier 3b Apps Script VM test: inter-bank card-to-card with mismatched sender vs receiver trace + 6-in-12 RRN
+store.Bank.appendRow(rowOf('Bank', {
+  id: 11, date: '2026-12-10', school_id: '', amount: 14750000,
+  description: 'انتقال کارت به کارت', tracking_code: '112233',
+  bank_account: '6037', created_at: '2026-12-10 10:00:00', matched_transaction_id: '', matched: false, approved: true,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: 11, direction: 'deposit' }));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 950, date: '1405/09/18', school_id: '2', kind: 'payment', amount: 14750000,
+  description: 'شهریه کارت به کارت بین بانکی', tracking_code: '884411',
+  created_by: 2, reconciled: false, approved: true, source_id: 950, payment_source: 'کارت به کارت',
+}));
+
+store.Bank.appendRow(rowOf('Bank', {
+  id: 12, date: '2026-12-12', school_id: '', amount: 22300000,
+  description: 'واریز شتابی', tracking_code: '',
+  bank_account: '6037', created_at: '2026-12-12 10:00:00', matched_transaction_id: '', matched: false, approved: true,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: 12, direction: 'deposit', reference_number: '115544332299' }));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 951, date: '2026-12-12', school_id: '2', kind: 'payment', amount: 22300000,
+  description: 'شهریه با کد ۶ رقمی داخل ۱۲ رقمی', tracking_code: '554433',
+  created_by: 2, reconciled: false, approved: true, source_id: 951, payment_source: 'کارت به کارت',
+}));
+
+// Ambiguous card-to-card (two txs of 10,000,000 within guard window) must NOT auto-match
+store.Bank.appendRow(rowOf('Bank', {
+  id: 13, date: '2026-12-15', school_id: '', amount: 10000000,
+  description: 'انتقال کارت به کارت', tracking_code: '900001',
+  bank_account: '6037', created_at: '2026-12-15 10:00:00', matched_transaction_id: '', matched: false, approved: true,
+}));
+store.BankDetails.appendRow(rowOf('BankDetails', { bank_id: 13, direction: 'deposit' }));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 952, date: '2026-12-15', school_id: '1', kind: 'payment', amount: 10000000,
+  tracking_code: '100001', created_by: 2, reconciled: false, approved: true, source_id: 952, payment_source: 'کارت به کارت',
+}));
+store.Transactions.appendRow(rowOf('Transactions', {
+  id: 953, date: '2026-12-16', school_id: '2', kind: 'payment', amount: 10000000,
+  tracking_code: '100002', created_by: 2, reconciled: false, approved: true, source_id: 953, payment_source: 'کارت به کارت',
+}));
+
+const recC2cRes = post({ action: 'bank_reconcile', token: senior });
+assert.equal(recC2cRes.success, true);
+assert.equal(String(run("findRow_('Bank',11).obj.matched")), 'true', 'GAS Tier 3b must match unique 1-to-1 card-to-card with mismatched sender/receiver codes');
+assert.equal(String(run("findRow_('Transactions',950).obj.reconciled")), 'true');
+assert.equal(String(run("findRow_('Bank',12).obj.matched")), 'true', 'GAS must match 6-digit trace inside 12-digit RRN');
+assert.equal(String(run("findRow_('Transactions',951).obj.reconciled")), 'true');
+assert.equal(String(run("findRow_('Bank',13).obj.matched")), 'false', 'GAS Tier 3b must NOT match ambiguous equal-amount deposits');
 
 console.log('reconcile_sync_fixes.test.cjs: ALL ASSERTIONS PASSED');
