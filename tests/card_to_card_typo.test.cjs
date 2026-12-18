@@ -10,7 +10,11 @@ const { autoMatchBankRows, buildTerminalRegistry, codeEditDistance } = require(p
 const ctx = { registry: buildTerminalRegistry([], []), cards: [], account: null };
 const bank = (o) => ({ id: 1, date: '2026-10-24', amount: 50000000, direction: 'deposit', description: 'انتقالبهکارت · (INTERNET)', reconciled: false, matched: false, ...o });
 const tx = (o) => ({ id: 100, date: '2026-10-24', kind: 'شهریه', amount: 50000000, school_id: 6, payment_source: 'کارت به کارت', reconciled: false, ...o });
-const run = (b, t) => autoMatchBankRows(b, t, [], ctx).map((m) => [m.bankId, m.txId]);
+// Two unrelated same-amount deposits on the same day keep the generic 1-to-1 amount/date fallback (Tier 3b) from firing,
+// so these tests exercise only the code-typo tier.
+const noise = () => [bank({ id: 90, reference_number: '111111111190' }), bank({ id: 91, reference_number: '222222222291' })];
+const run = (b, t) => autoMatchBankRows([...b, ...noise()], t, [], ctx)
+  .map((m) => [m.bankId, m.txId]).filter(([bid]) => bid < 90);
 
 assert.equal(codeEditDistance('186052006266', '186052006274'), 2);
 assert.equal(codeEditDistance('786', '123'), 3);

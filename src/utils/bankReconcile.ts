@@ -602,7 +602,7 @@ export function autoMatchBankRows(
     if (hits.length === 1) { take(b, hits[0], 'reference', bankSchool); done.add(b.id); }
   });
 
-  // Tier 1c — the manager mistyped 1-2 digits of a long receipt number (>=10 digits). Same amount, <=3 days and the
+  // Tier 1d — the manager mistyped 1-2 digits of a long receipt number (>=10 digits). Same amount, <=3 days and the
   // pairing must be unique from BOTH sides (one bank row <-> one transaction), otherwise it is left for manual review.
   {
     const pairs: Array<{ b: BankTransaction; t: Transaction; schoolId: number }> = [];
