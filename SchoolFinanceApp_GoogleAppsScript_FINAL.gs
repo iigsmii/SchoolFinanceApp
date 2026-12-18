@@ -3679,6 +3679,9 @@ function bankIdentityTime_(v){
   var m=bankLatinDigits_(v).match(/(\d{1,2}):(\d{2})/);
   return m?(('0'+m[1]).slice(-2)+':'+m[2]):'';
 }
+/** A code that can tell two lines apart: not empty and not just zeros (card-to-card deposits carry "0" / "000000000000000" in
+ *  the POS-code column; treating that as a code collapsed every same-amount deposit of a day into one). */
+function bankUsableCode_(v){var c=bankCodeNorm_(v);return(c&&!/^0+$/.test(c))?c:'';}
 /** o = Bank row (bank_account, date, amount, tracking_code, description); d = BankDetails row (pos_reference_code, reference_number, transaction_time).
  *  Returns {key, strong}. */
 function bankLineIdentity_(o,d){
@@ -3686,7 +3689,7 @@ function bankLineIdentity_(o,d){
   var acct=bankIdentityAccount_(o.bank_account!==undefined&&o.bank_account!==''?o.bank_account:o.card_number),
     date=bankToIsoDate_(o.date),
     amount=bankAmountNorm_(o.amount),
-    code=bankCodeNorm_(d.pos_reference_code)||bankCodeNorm_(d.reference_number)||bankCodeNorm_(o.tracking_code);
+    code=bankUsableCode_(d.pos_reference_code)||bankUsableCode_(d.reference_number)||bankUsableCode_(o.tracking_code);
   if(code)return {key:['S',acct,date,amount,code].join('|'),strong:true};
   return {key:['W',acct,date,amount,bankNormalizeFeeText_(o.description),bankIdentityTime_(d.transaction_time)].join('|'),strong:false};
 }
@@ -3716,6 +3719,49 @@ function bankLinkedTwin_(bankObj,detailObj){
     return zid!==String(bankObj.id)&&linked[zid]&&bankLineIdentity_(x.obj,detailById[zid]||{}).key===ident.key;
   });
   return hit?{bank:hit.obj,tx:linked[String(hit.obj.id)]}:null;
+}
+
+/* Second and third identity of a bank line. bankLineIdentity_ contains the date and the code text, so a re-import that read
+ * either of them differently (a wrong date, "0123" vs "123", an aggregate date) used to create a SECOND copy of the same
+ * line and every copy was later counted again. These two do not depend on them:
+ *   POS line:       terminal + reference number (one per card-reader transaction)
+ *   statement line: account + direction + amount + running balance + time (the balance moves with every line) */
+function bankPosKey_(terminal,refCode){
+  var t=bankTermNorm_(terminal),c=bankCodeNorm_(refCode);
+  return (t&&c)?('P|'+t+'|'+c):'';
+}
+function bankBalanceKey_(o,d){
+  o=o||{};d=d||{};
+  if(String(d.direction||'')==='pos_sale')return '';
+  var bal=d.balance;
+  if(bal===''||bal===null||bal===undefined)return '';
+  var n=bankAmountNorm_(bal);
+  if(!n)return '';
+  var time=bankIdentityTime_(d.transaction_time);
+  if(!time)return '';
+  return ['B',bankIdentityAccount_(o.bank_account!==undefined&&o.bank_account!==''?o.bank_account:o.card_number),String(d.direction||''),bankAmountNorm_(o.amount),n,time].join('|');
+}
+/** A date that can be trusted: yyyy-mm-dd, a real calendar day, 2015..today+1. Never replaced by "today". */
+function bankPlausibleIsoDate_(iso){
+  var m=String(iso||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(!m)return false;
+  var y=Number(m[1]),mo=Number(m[2]),da=Number(m[3]);
+  if(y<2015||mo<1||mo>12||da<1||da>31)return false;
+  var dt=new Date(Date.UTC(y,mo-1,da));
+  if(dt.getUTCFullYear()!==y||dt.getUTCMonth()!==mo-1||dt.getUTCDate()!==da)return false;
+  return dt.getTime()<=Date.now()+2*86400000;
+}
+function bankAltIndex_(bankRows,detailById,detailRowById){
+  var pos=Object.create(null),bal=Object.create(null);
+  bankRows.slice().sort(function(p,q){return Number(p.obj.id)-Number(q.obj.id);}).forEach(function(x){
+    var o=x.obj,id=String(o.id),d=detailById[id]||{};
+    var linked=truthy_(o.matched)||String(o.matched_transaction_id||'')!=='';
+    var pk=String(d.direction||'')==='pos_sale'?bankPosKey_(d.terminal_number,d.reference_number):'';
+    if(pk&&(pos[pk]===undefined||(linked&&!pos[pk].linked)))pos[pk]={id:Number(o.id),row:x.row,detailRow:detailRowById[id],bank:o,detail:d,linked:linked};
+    var bk=bankBalanceKey_(o,d);
+    if(bk&&bal[bk]===undefined)bal[bk]=Number(o.id);
+  });
+  return {pos:pos,bal:bal};
 }
 
 /** Removes school tags that nothing registered justifies (old default "school 1" etc.). Rows already linked to an
@@ -4033,20 +4079,33 @@ function bankUpload_(b){
     if(b.rows.length>10000)throw new Error('حداکثر ۱۰٬۰۰۰ ردیف در هر بار ورود مجاز است.');
     const bankRules=bankRulesLoad_();
     const termMap=bankTerminalMap_(bankRules);
-    let added=0,skipped=0,skippedInvalid=0,dupExisting=0,dupBatch=0;const addedBankIds=[],rowIds=[];
+    let added=0,skipped=0,skippedInvalid=0,dupExisting=0,dupBatch=0,updated=0,invalidDate=0;const addedBankIds=[],rowIds=[];
     // Identity of a real bank line = account | date | amount | pos_reference_code, else reference_number, else
     // tracking_code (see bankLineIdentity_). The school is NOT part of it: it changes when a terminal gets registered,
     // the same fee can sit under two schools, and every re-import creates NEW Bank ids. Duplicates are skipped both
     // against the rows already stored and inside this very batch.
-    const detailOf={};rows_('BankDetails').forEach(x=>{detailOf[String(x.obj.bank_id)]=x.obj;});
-    const idx=bankIdentityIndex_(rows_('Bank'),detailOf);
-    const batchStrong=Object.create(null),batchWeakSeen=Object.create(null);
+    // On top of that identity two more keys catch the same line read differently: terminal+reference for POS lines and
+    // account+amount+balance+time for statement lines (bankAltIndex_). A POS line that is already stored is UPDATED in
+    // place (date, time, settlement) instead of being skipped or added again, so a wrong date can be corrected by re-importing.
+    const detailOf={},detailRowOf={};rows_('BankDetails').forEach(x=>{detailOf[String(x.obj.bank_id)]=x.obj;detailRowOf[String(x.obj.bank_id)]=x.row;});
+    const bankRowsNow=rows_('Bank');
+    const idx=bankIdentityIndex_(bankRowsNow,detailOf);
+    const alt=bankAltIndex_(bankRowsNow,detailOf,detailRowOf);
+    const batchStrong=Object.create(null),batchWeakSeen=Object.create(null),batchPos=Object.create(null),batchBal=Object.create(null);
+    // Ids already referenced by an expense (Transactions.bank_transaction_id, voided ones too) are never reused: an
+    // expense pointing at an id that a new bank row takes would look "linked" to a line it has nothing to do with.
+    const referencedBankIds=Object.create(null);
+    rows_('Transactions',true).forEach(x=>{const v=String(x.obj.bank_transaction_id==null?'':x.obj.bank_transaction_id).trim();if(v)referencedBankIds[v]=true;});
     let nextBankId=nextId_('Bank');
+    const takeBankId=function(){while(referencedBankIds[String(nextBankId)])nextBankId++;return nextBankId++;};
     const bankList=[],detailList=[];
     b.rows.forEach(r=>{
       const amount=bankAmountNorm_(r.amount),track=String(r.tracking_code||'').trim(),refCode=String(r.reference_number||'').trim(),posCode=String(r.pos_reference_code||'').trim();
       const anyCode=track||refCode||posCode;
       if(!amount||(!anyCode&&!String(r.description||'').trim())){skipped++;skippedInvalid++;rowIds.push(null);return;}
+      // A line without a believable date is rejected; it is never stamped with the import day.
+      const isoDate=bankToIsoDate_(r.date);
+      if(!bankPlausibleIsoDate_(isoDate)){skipped++;skippedInvalid++;invalidDate++;rowIds.push(null);return;}
       const terminal=bankTermNorm_(r.terminal_number);
       // School comes ONLY from a registered POS terminal or a registered petty card. No default school.
       let schoolId='';
@@ -4058,7 +4117,29 @@ function bankUpload_(b){
         schoolId=pc?String(pc.schoolId):'';
       }
       const bankAccount=String(r.bank_account||r.card_number||'');
-      const ident=bankLineIdentity_({bank_account:bankAccount,date:r.date,amount:amount,tracking_code:track,description:r.description},{pos_reference_code:posCode,reference_number:refCode,transaction_time:r.transaction_time});
+      const ident=bankLineIdentity_({bank_account:bankAccount,date:isoDate,amount:amount,tracking_code:track,description:r.description},{pos_reference_code:posCode,reference_number:refCode,transaction_time:r.transaction_time});
+      const posKey=String(r.direction||'')==='pos_sale'?bankPosKey_(r.terminal_number,refCode):'';
+      const balKey=bankBalanceKey_({bank_account:bankAccount,amount:amount},{direction:r.direction,balance:r.balance,transaction_time:r.transaction_time});
+      if(posKey){
+        if(batchPos[posKey]!==undefined){skipped++;dupBatch++;rowIds.push(batchPos[posKey]);return;}
+        const ex=alt.pos[posKey];
+        if(ex){
+          // Same card-reader transaction already stored: fix what the earlier import got wrong, never add a copy.
+          const bankPatch={},detPatch={};
+          if(bankToIsoDate_(ex.bank.date)!==isoDate)bankPatch.date=isoDate;
+          if(track&&String(ex.bank.tracking_code||'').trim()!==track)bankPatch.tracking_code=track;
+          if(r.transaction_time&&bankIdentityTime_(ex.detail.transaction_time)!==bankIdentityTime_(r.transaction_time))detPatch.transaction_time=String(r.transaction_time);
+          if(r.settlement_date&&bankToIsoDate_(ex.detail.settlement_date)!==bankToIsoDate_(r.settlement_date))detPatch.settlement_date=bankToIsoDate_(r.settlement_date);
+          if(Object.keys(bankPatch).length){patchRow_('Bank',ex.row,bankPatch);}
+          if(Object.keys(detPatch).length&&ex.detailRow){patchRow_('BankDetails',ex.detailRow,detPatch);}
+          if(Object.keys(bankPatch).length||Object.keys(detPatch).length)updated++;
+          skipped++;dupExisting++;rowIds.push(ex.id);return;
+        }
+      }
+      if(balKey){
+        if(batchBal[balKey]!==undefined){skipped++;dupBatch++;rowIds.push(batchBal[balKey]);return;}
+        if(alt.bal[balKey]!==undefined){skipped++;dupExisting++;rowIds.push(alt.bal[balKey]);return;}
+      }
       if(ident.strong){
         if(batchStrong[ident.key]!==undefined){skipped++;dupBatch++;rowIds.push(batchStrong[ident.key]);return;}
         if(idx.strong[ident.key]!==undefined){skipped++;dupExisting++;rowIds.push(idx.strong[ident.key]);return;}
@@ -4068,9 +4149,11 @@ function bankUpload_(b){
         const stored=idx.weak[ident.key]||[];
         if(n<=stored.length){skipped++;dupExisting++;rowIds.push(stored[n-1]);return;}
       }
-      const bankId=nextBankId++;
+      const bankId=takeBankId();
       if(ident.strong)batchStrong[ident.key]=bankId;
-      bankList.push([bankId,String(r.date||''),schoolId,amount,String(r.description||''),track,bankAccount,now_(),'','false','false']);
+      if(posKey)batchPos[posKey]=bankId;
+      if(balKey)batchBal[balKey]=bankId;
+      bankList.push([bankId,isoDate,schoolId,amount,String(r.description||''),track,bankAccount,now_(),'','false','false']);
       detailList.push([
         bankId,String(r.source_card_number||''),String(r.destination_card_number||''),String(r.terminal_number||''),
         String(r.direction||'unknown'),(r.balance===''||r.balance===undefined||r.balance===null)?'':Number(r.balance||0),refCode,
@@ -4091,7 +4174,7 @@ function bankUpload_(b){
     let notified={messages:0,rows:0};
     try{notified=bankNotifyManagers_(addedSet);}catch(notifyError){reconcileWarning+=' اطلاع‌رسانی به مدیران ناموفق بود: '+String(notifyError&&notifyError.message||notifyError);}
     SpreadsheetApp.flush();
-    return {success:true,message:'فایل بانک پردازش شد.',count:added,skipped:skipped,matched:reconciliation.matched||0,unmatched:reconciliation.unmatched??added,fees_registered:reconciliation.fees_registered||0,fees_skipped_duplicate:reconciliation.fees_skipped_duplicate||0,skipped_duplicates:dupExisting+dupBatch,skipped_duplicates_existing:dupExisting,skipped_duplicates_in_batch:dupBatch,skipped_invalid:skippedInvalid,row_ids:rowIds,petty_cash_alerts:notified.messages,notified_rows:notified.rows,warning:reconcileWarning};
+    return {success:true,message:'فایل بانک پردازش شد.',count:added,skipped:skipped,matched:reconciliation.matched||0,unmatched:reconciliation.unmatched??added,fees_registered:reconciliation.fees_registered||0,fees_skipped_duplicate:reconciliation.fees_skipped_duplicate||0,skipped_duplicates:dupExisting+dupBatch,skipped_duplicates_existing:dupExisting,skipped_duplicates_in_batch:dupBatch,skipped_invalid:skippedInvalid,skipped_invalid_date:invalidDate,updated:updated,integrity:{parsed:b.rows.length,added:added,updated:updated,duplicates:dupExisting+dupBatch,invalid:skippedInvalid,invalid_date:invalidDate},row_ids:rowIds,petty_cash_alerts:notified.messages,notified_rows:notified.rows,warning:reconcileWarning};
   }
   if(!b.base64) throw new Error('فایل بانک ارسال نشده است.');
   if(b.school_id) activeSchool_(b.school_id);

@@ -884,6 +884,12 @@ const identityAccount = (v: unknown): string => {
   return s.replace(/\s+/g, ' ').toLowerCase();
 };
 
+/** A code that can tell two lines apart: not empty and not only zeros (card-to-card deposits carry "0" in the POS-code column). */
+const usableCode = (v: unknown): string => {
+  const c = codeOf(v).toUpperCase();
+  return c && !/^0+$/.test(c) ? c : '';
+};
+
 const identityDate = (v: unknown): string => toLatinDigits(v).trim().slice(0, 10).replace(/\//g, '-');
 
 const identityTime = (v: unknown): string => {
@@ -905,7 +911,7 @@ export function bankLineIdentity(
   const acct = identityAccount(row.bank_account || row.card_number || '');
   const date = identityDate(row.date);
   const amount = parseBankAmount(row.amount);
-  const code = codeOf(row.pos_reference_code).toUpperCase() || codeOf(row.reference_number).toUpperCase() || codeOf(row.tracking_code).toUpperCase();
+  const code = usableCode(row.pos_reference_code) || usableCode(row.reference_number) || usableCode(row.tracking_code);
   if (code) return { key: ['S', acct, date, amount, code].join('|'), strong: true };
   return { key: ['W', acct, date, amount, normalizeBankText(row.description), identityTime(row.transaction_time)].join('|'), strong: false };
 }
