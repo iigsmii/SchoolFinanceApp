@@ -1722,6 +1722,9 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                 .filter((r) => shaparak.settledAggregateIds.has(r.id))
                 .reduce((n, r) => n + Number(r.amount || 0), 0),
               missing: bankTransactions.filter((r) => shaparak.missingAggregateIds.has(r.id)),
+              unmatchedDetails: shaparak.unmatchedDetails.filter(
+                (g) => g.day <= bankTransactions.reduce((m, r) => (shaparak.settledAggregateIds.has(r.id) || shaparak.missingAggregateIds.has(r.id)) && r.date > m ? r.date : m, ''),
+              ),
             }}
             schools={schools}
             busy={todoBusy}
