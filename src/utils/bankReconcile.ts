@@ -367,6 +367,28 @@ export const bankMatchesTxCode = (
   return bankCodes.some((bc) => txCodes.some((tc) => sameBankCode(bc, tc)));
 };
 
+/** Edit distance (insert/delete/substitute), capped: returns max+1 as soon as it cannot be within `max`. */
+export const codeEditDistance = (a: string, b: string, max = 2): number => {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      const v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      cur.push(v);
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+};
+
+/** Date window and typo budget for a "mistyped receipt number" match. */
+export const TYPO_CODE_MATCH_DAYS = 3;
+export const TYPO_CODE_MIN_LEN = 10;
+
 export function autoMatchBankRows(
   bankRows: BankTransaction[],
   transactions: Transaction[],
@@ -457,6 +479,39 @@ export function autoMatchBankRows(
     });
     if (hits.length === 1) { take(b, hits[0], 'reference', bankSchool); done.add(b.id); }
   });
+
+  // Tier 1c — the manager mistyped 1-2 digits of a long receipt number (>=10 digits). Same amount, <=3 days and the
+  // pairing must be unique from BOTH sides (one bank row <-> one transaction), otherwise it is left for manual review.
+  {
+    const pairs: Array<{ b: BankTransaction; t: Transaction; schoolId: number }> = [];
+    open.forEach((b) => {
+      if (done.has(b.id)) return;
+      const bankCodes = bankRowCodes(b).filter((c) => c.length >= TYPO_CODE_MIN_LEN);
+      if (!bankCodes.length) return;
+      const owner = ownerOfRow(b, ctx.registry, ctx.cards, ctx.account);
+      eligible.forEach((t) => {
+        if (used.has(t.id) || Number(t.amount) !== Number(b.amount) || !compatible(b, t)) return;
+        if (!txMatchesAllowedSchools(t, owner.candidateSchoolIds)) return;
+        if (safeDayDiff(b.date, t.date) > TYPO_CODE_MATCH_DAYS) return;
+        const txCodes = extractBankCodes(t.tracking_code).filter((c) => c.length >= TYPO_CODE_MIN_LEN);
+        if (txCodes.some((tc) => bankCodes.some((bc) => codeEditDistance(bc, tc, 2) <= 2))) {
+          pairs.push({ b, t, schoolId: owner.schoolId });
+        }
+      });
+    });
+    const perBank = new Map<number, number>();
+    const perTx = new Map<number, number>();
+    pairs.forEach((p) => {
+      perBank.set(p.b.id, (perBank.get(p.b.id) || 0) + 1);
+      perTx.set(p.t.id, (perTx.get(p.t.id) || 0) + 1);
+    });
+    pairs.forEach((p) => {
+      if (perBank.get(p.b.id) !== 1 || perTx.get(p.t.id) !== 1) return;
+      if (done.has(p.b.id) || used.has(p.t.id)) return;
+      take(p.b, p.t, 'reference', p.schoolId);
+      done.add(p.b.id);
+    });
+  }
 
   // Tier 2 — petty-cash withdrawal: registered card + same amount + expense paid by that card within 4 days.
   open.forEach((b) => {
