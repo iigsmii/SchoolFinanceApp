@@ -26,12 +26,13 @@ export const toTuitionAmount = (value: unknown): number => parseTuitionAmount(va
 export const isFinancialReportApproved = (status?: string): boolean =>
   String(status || 'approved').toLowerCase() === 'approved';
 
-export function calculateStudentTuitionBalance(studentId: number, transactions: Transaction[]) {
-  const ledgerTransactions = transactions.filter((t) => {
-    if (Number(t.student_id) !== Number(studentId) || !TUITION_LEDGER_KINDS.has(String(t.kind || ''))) return false;
-    const status = String(t.review_status || 'approved').toLowerCase();
-    return status !== 'pending' && status !== 'rejected' && status !== 'delete_pending';
-  });
+const isTuitionLedgerEntry = (t: Transaction): boolean => {
+  if (!TUITION_LEDGER_KINDS.has(String(t.kind || ''))) return false;
+  const status = String(t.review_status || 'approved').toLowerCase();
+  return status !== 'pending' && status !== 'rejected' && status !== 'delete_pending';
+};
+
+function summarizeTuitionLedger(ledgerTransactions: Transaction[]) {
   let totalDebit = 0;
   let totalCredit = 0;
   ledgerTransactions.forEach((t) => {
@@ -52,6 +53,40 @@ export function calculateStudentTuitionBalance(studentId: number, transactions: 
     balance,
     debt: Math.max(0, balance),
     credit: Math.max(0, -balance),
+  };
+}
+
+export type TuitionBalance = ReturnType<typeof summarizeTuitionLedger>;
+
+export function calculateStudentTuitionBalance(studentId: number, transactions: Transaction[]): TuitionBalance {
+  return summarizeTuitionLedger(
+    transactions.filter((t) => Number(t.student_id) === Number(studentId) && isTuitionLedgerEntry(t))
+  );
+}
+
+/**
+ * Same result as calculateStudentTuitionBalance, but the ledger is grouped by student once.
+ * Looking one student up used to scan every transaction, so a list over all students cost
+ * students x transactions on every render.
+ */
+export function buildTuitionBalanceIndex(transactions: Transaction[]): (studentId: number) => TuitionBalance {
+  const byStudent = new Map<number, Transaction[]>();
+  for (const t of transactions) {
+    if (!isTuitionLedgerEntry(t)) continue;
+    const id = Number(t.student_id);
+    const list = byStudent.get(id);
+    if (list) list.push(t);
+    else byStudent.set(id, [t]);
+  }
+  const cache = new Map<number, TuitionBalance>();
+  return (studentId: number) => {
+    const id = Number(studentId);
+    let hit = cache.get(id);
+    if (!hit) {
+      hit = summarizeTuitionLedger(byStudent.get(id) || []);
+      cache.set(id, hit);
+    }
+    return hit;
   };
 }
 

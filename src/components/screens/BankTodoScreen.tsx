@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -137,6 +137,13 @@ export const BankTodoScreen: React.FC = () => {
   const [contributionRow, setContributionRow] = useState<TodoRow | null>(null);
 
   const cacheKey = `bank_todo_rows_${String(currentUser?.id || 'unknown')}`;
+
+  // `refreshBankData` is a new function on every provider render. Keeping it (and the row count) out of
+  // `load`'s dependencies stops the whole to-do list from being re-fetched after every state change.
+  const refreshBankDataRef = useRef(refreshBankData);
+  refreshBankDataRef.current = refreshBankData;
+  const bankRowCountRef = useRef(bankTransactions.length);
+  bankRowCountRef.current = bankTransactions.length;
 
   const load = useCallback(
     async (force = false) => {
@@ -383,12 +390,12 @@ export const BankTodoScreen: React.FC = () => {
       } finally {
         setLoading(false);
         // After primary bank_todo finishes, lazily populate bankTransactions if empty or explicitly forced
-        if (force || bankTransactions.length === 0) {
-          void refreshBankData({ force }).catch(() => false);
+        if (force || bankRowCountRef.current === 0) {
+          void refreshBankDataRef.current({ force }).catch(() => false);
         }
       }
     },
-    [cacheKey, isSenior, currentUser?.id, currentUser?.name, bankTransactions.length, refreshBankData]
+    [cacheKey, isSenior, currentUser?.id, currentUser?.name]
   );
 
   useEffect(() => {

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useMemo } from 'react';
 import {
   User,
   School,
@@ -71,7 +71,7 @@ import {
   type StaffPayrollSummary,
   userAssignedSchoolIds,
 } from '../utils/staffHelpers';
-import { calculateStudentOverdue, calculateStudentTuitionBalance, DEFAULT_SMS_TEMPLATE, formatSmsTemplate } from '../utils/debt';
+import { buildTuitionBalanceIndex, calculateStudentOverdue, DEFAULT_SMS_TEMPLATE, formatSmsTemplate } from '../utils/debt';
 import { hasCompleteSyncArray, isReviewStatus, remapPairReferences, withTransactionAmount } from '../utils/syncReconciliation';
 import {
   DEFAULT_SPREADSHEET_ID,
@@ -512,6 +512,31 @@ function saveToStorage<T>(key: string, value: T) {
   }
 }
 
+/**
+ * Field-by-field record comparison. A sync compares thousands of rows, and stringifying every one of
+ * them twice froze the UI for a moment after each pull. Like JSON.stringify, it ignores undefined values.
+ */
+function sameRecord(a: any, b: any): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  let countA = 0;
+  for (const k in a) {
+    const x = a[k];
+    if (x === undefined) continue;
+    countA++;
+    const y = b[k];
+    if (x === y) continue;
+    if (x && y && typeof x === 'object' && typeof y === 'object') {
+      if (JSON.stringify(x) !== JSON.stringify(y)) return false;
+    } else {
+      return false;
+    }
+  }
+  let countB = 0;
+  for (const k in b) if (b[k] !== undefined) countB++;
+  return countA === countB;
+}
+
 // Cloud records win on duplicate IDs, but missing cloud fields must not erase
 // locally captured student details while a legacy Apps Script deployment catches up.
 function mergeCloudAndLocal<T extends { id: string | number }>(remote: T[], local: T[]): T[] {
@@ -807,6 +832,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     }));
   });
   const [transactions, setTransactions] = useState<Transaction[]>(() => loadFromStorage('transactions', INITIAL_TRANSACTIONS));
+  // One stable lookup per `transactions` value. It used to be a new function on every provider render
+  // that rescanned all transactions for each student, so any state change recomputed the debtor lists.
+  const getStudentBalance = useMemo(() => buildTuitionBalanceIndex(transactions), [transactions]);
   const [cheques, setCheques] = useState<Cheque[]>(() => loadFromStorage('cheques', INITIAL_CHEQUES));
   const [bankTransactions, setBankTransactions] = useState<BankTransaction[]>(() => loadFromStorage('bank_txs', INITIAL_BANK_TRANSACTIONS));
   const [bankUploadReport, setBankUploadReport] = useState<BankUploadReport | null>(null);
@@ -1484,9 +1512,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       const merged = reconcileEntity(name, remote, existing);
       // Compare complete records, not only IDs. Direct edits in Google Sheets keep the same
       // row IDs, so an ID-only check silently left stale names and other fields on the device.
-      const isDiff = merged.length !== existing.length || merged.some((item, idx) =>
-        JSON.stringify(item) !== JSON.stringify(existing[idx])
-      );
+      const isDiff = merged.length !== existing.length || merged.some((item, idx) => !sameRecord(item, existing[idx]));
       if (isDiff) {
         setter(merged);
       }
@@ -4008,9 +4034,6 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     setFeedbacks((prev) => prev.filter((f) => f.id !== id));
     logActivity('حذف بازخورد', `حذف بازخورد ${id}`, 'feedback', id);
   };
-
-  const getStudentBalance = (studentId: number) =>
-    calculateStudentTuitionBalance(studentId, transactions);
 
   const recordSmsLog: AppContextType['recordSmsLog'] = (entry) => {
     const kind: 'tuition' | 'announcement' | 'staff' =
