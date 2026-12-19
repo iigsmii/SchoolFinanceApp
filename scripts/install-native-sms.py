@@ -1,109 +1,65 @@
 #!/usr/bin/env python3
-"""Install the native direct-SMS Capacitor bridge after cap sync."""
+"""Install the native SMS-composer Capacitor bridge after cap sync.
+
+The app no longer sends SMS itself (no SEND_SMS permission): it opens the phone's own messaging app with the
+recipients and text filled in, and the person presses send there. This keeps the APK free of the SMS-sending
+permission that Google Play Protect treats as high risk."""
 from pathlib import Path
 
 root = Path("android/app/src/main")
 nl = chr(10)
 manifest = root / "AndroidManifest.xml"
 content = manifest.read_text()
-if "android.permission.SEND_SMS" not in content:
-    content = content.replace("<application", '    <uses-permission android:name="android.permission.SEND_SMS" />' + nl + '    <application', 1)
+# Never request SEND_SMS: remove it if a previous project state still declares it.
+content = "".join(line for line in content.splitlines(True) if "android.permission.SEND_SMS" not in line)
 manifest.write_text(content)
 
 java = root / "java/com/iigsmii/schoolfinance/NativeSmsPlugin.java"
 java.parent.mkdir(parents=True, exist_ok=True)
 java.write_text("""package com.iigsmii.schoolfinance;
-import android.Manifest;
-import android.app.Activity;
-import android.app.PendingIntent;
-import android.content.BroadcastReceiver;
-import android.content.Context;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.content.IntentFilter;
-import android.content.pm.PackageManager;
-import android.telephony.SmsManager;
+import android.net.Uri;
 import com.getcapacitor.*;
 import com.getcapacitor.annotation.*;
 import java.util.ArrayList;
-import java.util.UUID;
 
-@CapacitorPlugin(name = "NativeSms", permissions = {
- @Permission(alias = "sms", strings = { Manifest.permission.SEND_SMS })
-})
+@CapacitorPlugin(name = "NativeSms")
 public class NativeSmsPlugin extends Plugin {
+ // No permission is needed any more; kept so older web code that asks for it keeps working.
  @PluginMethod public void requestPermission(PluginCall call) {
-  requestPermissionForAlias("sms", call, "permissionResult");
- }
- @PermissionCallback private void permissionResult(PluginCall call) {
   JSObject result = new JSObject();
-  result.put("granted", getPermissionState("sms") == PermissionState.GRANTED);
+  result.put("granted", true);
   call.resolve(result);
  }
- @PluginMethod public void send(PluginCall call) {
-  String phone = call.getString("phone", "");
+
+ /** Opens the phone's messaging app with every recipient (one group message) and the text prefilled. */
+ @PluginMethod public void compose(PluginCall call) {
   String message = call.getString("message", "");
-  if (getContext().checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-   call.reject("مجوز ارسال پیامک صادر نشده است."); return;
-  }
-  if (phone.isEmpty() || message.isEmpty()) { call.reject("شماره یا متن پیام خالی است."); return; }
-
-  Context context = getContext();
-  BroadcastReceiver receiver = null;
-  boolean receiverRegistered = false;
+  JSArray raw = call.getArray("phones");
+  ArrayList<String> phones = new ArrayList<>();
   try {
-   SmsManager manager;
-   if (android.os.Build.VERSION.SDK_INT >= 31) manager = context.getSystemService(SmsManager.class);
-   else manager = SmsManager.getDefault();
-   if (manager == null) { call.reject("سرویس پیامک اندروید در دسترس نیست."); return; }
-
-   ArrayList<String> parts = manager.divideMessage(message);
-   final int[] remaining = { Math.max(1, parts.size()) };
-   final boolean[] completed = { false };
-   String action = context.getPackageName() + ".NATIVE_SMS_SENT." + UUID.randomUUID().toString();
-   IntentFilter filter = new IntentFilter(action);
-   receiver = new BroadcastReceiver() {
-    @Override public void onReceive(Context receiverContext, Intent intent) {
-     if (completed[0]) return;
-     int resultCode = getResultCode();
-     if (resultCode != Activity.RESULT_OK) {
-      completed[0] = true;
-      try { receiverContext.unregisterReceiver(this); } catch (Exception ignored) { }
-      call.setKeepAlive(false);
-      call.reject("ارسال پیامک توسط شبکه تأیید نشد (کد " + resultCode + ").");
-      return;
-     }
-     remaining[0]--;
-     if (remaining[0] == 0) {
-      completed[0] = true;
-      try { receiverContext.unregisterReceiver(this); } catch (Exception ignored) { }
-      call.setKeepAlive(false);
-      JSObject result = new JSObject();
-      result.put("accepted", true);
-      result.put("status", "sent");
-      call.resolve(result);
-     }
-    }
-   };
-   if (android.os.Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
-   else context.registerReceiver(receiver, filter);
-   receiverRegistered = true;
-   call.setKeepAlive(true);
-
-   ArrayList<PendingIntent> sentIntents = new ArrayList<>();
-   int requestBase = (int) (System.nanoTime() & 0x7fffffff);
-   for (int i = 0; i < remaining[0]; i++) {
-    Intent sent = new Intent(action).setPackage(context.getPackageName()).putExtra("part", i);
-    sentIntents.add(PendingIntent.getBroadcast(context, requestBase + i, sent,
-      PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+   for (int i = 0; raw != null && i < raw.length(); i++) {
+    String digits = raw.getString(i).replaceAll("[^0-9+]", "");
+    if (!digits.isEmpty() && !phones.contains(digits)) phones.add(digits);
    }
-   if (parts.size() > 1) manager.sendMultipartTextMessage(phone, null, parts, sentIntents, null);
-   else manager.sendTextMessage(phone, null, message, sentIntents.get(0), null);
+  } catch (Exception e) { call.reject("فهرست شماره‌ها نامعتبر است."); return; }
+  if (phones.isEmpty()) { call.reject("شماره‌ای برای ارسال انتخاب نشده است."); return; }
+  if (message.trim().isEmpty()) { call.reject("متن پیام خالی است."); return; }
+
+  Intent intent = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + android.text.TextUtils.join(";", phones)));
+  intent.putExtra("sms_body", message);
+  intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+  try {
+   getContext().startActivity(intent);
+   JSObject result = new JSObject();
+   result.put("opened", true);
+   result.put("recipients", phones.size());
+   call.resolve(result);
+  } catch (ActivityNotFoundException e) {
+   call.reject("برنامه پیامک روی این گوشی پیدا نشد.");
   } catch (Exception e) {
-   if (receiverRegistered && receiver != null) {
-    try { context.unregisterReceiver(receiver); } catch (Exception ignored) { }
-   }
-   call.setKeepAlive(false);
-   call.reject("ارسال توسط سیستم اندروید انجام نشد: " + e.getMessage(), e);
+   call.reject("باز کردن برنامه پیامک انجام نشد: " + e.getMessage(), e);
   }
  }
 }
@@ -125,4 +81,4 @@ if "NativeSmsPlugin" not in source:
         raise SystemExit("Could not find MainActivity class declaration")
     source = source.replace(class_line, registration, 1)
 activity.write_text(source)
-print("Native SMS plugin and SEND_SMS permission installed (sentIntent result awaited).")
+print("Native SMS composer plugin installed (no SEND_SMS permission).")

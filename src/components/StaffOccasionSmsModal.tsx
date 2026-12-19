@@ -18,10 +18,10 @@ import { useBackClose } from '../hooks/useBackClose';
 import {
   formatSmsSentAt,
   normalizeSmsPhone,
-  requestNativeSmsPermission,
-  sendNativeSimSms,
+  groupSmsByMessage,
 } from '../services/nativeSms';
 import { StaffMember } from '../types';
+import { SmsComposeQueueModal } from './SmsComposeQueueModal';
 import { toPersianDigits } from '../utils/jalali';
 import {
   canUserAccessStaff,
@@ -385,7 +385,28 @@ export const StaffOccasionSmsModal: React.FC<StaffOccasionSmsModalProps> = ({
     };
   };
 
-  const handleSendAll = async () => {
+  type StaffSmsItem = { person: (typeof selectedTargets)[number]; phone: string; text: string };
+  const [smsQueue, setSmsQueue] = useState<ReturnType<typeof groupSmsByMessage<StaffSmsItem>> | null>(null);
+
+  const logStaffSms = (item: StaffSmsItem, status: 'sent' | 'failed', error?: string) => {
+    const { schoolId, schoolName } = resolveStaffLogSchool(item.person);
+    recordSmsLog({
+      kind: 'staff',
+      student_id: item.person.id,
+      student_name: item.person.name,
+      school_id: schoolId,
+      school_name: schoolName,
+      grade: item.person.role_title,
+      phone: item.phone,
+      message: item.text,
+      status,
+      ...(error ? { error } : {}),
+    });
+  };
+
+  // Opens the phone's messaging app. Colleagues who get exactly the same text become one group message; texts that
+  // contain a personal field (name...) are opened one by one.
+  const handleSendAll = () => {
     if (!messageTemplate.trim()) {
       setNotice({ type: 'error', text: 'متن پیامک نمی‌تواند خالی باشد.' });
       return;
@@ -394,89 +415,18 @@ export const StaffOccasionSmsModal: React.FC<StaffOccasionSmsModalProps> = ({
       setNotice({ type: 'error', text: 'حداقل یک همکار دارای شماره موبایل معتبر انتخاب کنید.' });
       return;
     }
-
-    setIsSending(true);
     setNotice(null);
-    setSendProgress({ done: 0, total: selectedTargets.length });
-
-    try {
-      const permission = await requestNativeSmsPermission();
-      if (!permission.granted) {
-        setNotice({
-          type: 'error',
-          text: permission.webOnly
-            ? 'ارسال خودکار با سیم‌کارت فقط در نسخه اندروید فعال است؛ در نسخه وب می‌توانید از دکمه «کپی متن و شماره‌ها» استفاده کنید.'
-            : 'مجوز ارسال پیامک (SMS) صادر نشد؛ لطفاً در تنظیمات اندروید دسترسی پیامک را فعال کنید.',
-        });
-        return;
-      }
-
-      let sentCount = 0;
-      let failedCount = 0;
-
-      for (let i = 0; i < selectedTargets.length; i++) {
-        const person = selectedTargets[i];
-        const phone = normalizeSmsPhone(person.phone);
-        const text = renderStaffSmsTemplate(
-          messageTemplate,
-          person,
-          schools,
-          schoolFilterId || undefined
-        );
-        const { schoolId, schoolName } = resolveStaffLogSchool(person);
-
-        try {
-          await sendNativeSimSms(phone, text);
-          recordSmsLog({
-            kind: 'staff',
-            student_id: person.id,
-            student_name: person.name,
-            school_id: schoolId,
-            school_name: schoolName,
-            grade: person.role_title,
-            phone,
-            message: text,
-            status: 'sent',
-          });
-          sentCount++;
-        } catch (err) {
-          recordSmsLog({
-            kind: 'staff',
-            student_id: person.id,
-            student_name: person.name,
-            school_id: schoolId,
-            school_name: schoolName,
-            grade: person.role_title,
-            phone,
-            message: text,
-            status: 'failed',
-            error: err instanceof Error ? err.message : 'خطا در ارسال پیامک',
-          });
-          failedCount++;
-        }
-
-        setSendProgress({ done: i + 1, total: selectedTargets.length });
-      }
-
-      if (failedCount === 0) {
-        setNotice({
-          type: 'success',
-          text: `پیامک برای ${toPersianDigits(sentCount)} همکار با موفقیت به سیم‌کارت ارسال و در تاریخچه ثبت شد.`,
-        });
-      } else {
-        setNotice({
-          type: 'error',
-          text: `${toPersianDigits(sentCount)} مورد ارسال شد و ${toPersianDigits(failedCount)} مورد ناموفق بود (جزئیات در تاریخچه ثبت شد).`,
-        });
-      }
-    } catch (error) {
-      setNotice({
-        type: 'error',
-        text: error instanceof Error ? error.message : 'خطا در ارسال پیامک به پرسنل.',
-      });
-    } finally {
-      setIsSending(false);
+    const entries = selectedTargets.map((person) => {
+      const phone = normalizeSmsPhone(person.phone);
+      const text = renderStaffSmsTemplate(messageTemplate, person, schools, schoolFilterId || undefined);
+      return { phone, message: text, item: { person, phone, text } as StaffSmsItem };
+    });
+    const groups = groupSmsByMessage(entries);
+    if (groups.length === 0) {
+      setNotice({ type: 'error', text: 'شماره موبایل معتبر یا متن پیام برای ارسال وجود ندارد.' });
+      return;
     }
+    setSmsQueue(groups);
   };
 
   return (
@@ -964,22 +914,33 @@ export const StaffOccasionSmsModal: React.FC<StaffOccasionSmsModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => void handleSendAll()}
+                onClick={handleSendAll}
                 disabled={isSending || selectedTargets.length === 0 || !messageTemplate.trim()}
                 className="min-h-[44px] px-5 py-2 rounded-xl text-white text-xs font-bold shadow-sm active:scale-95 transition-all flex items-center justify-center gap-2 disabled:opacity-50 whitespace-nowrap"
                 style={{ backgroundColor: accentColor }}
               >
                 <Send className="w-4 h-4" />
                 <span>
-                  {isSending && sendProgress
-                    ? `در حال ارسال ${toPersianDigits(sendProgress.done)} از ${toPersianDigits(sendProgress.total)}...`
-                    : `ارسال پیامک (${toPersianDigits(selectedTargets.length)} همکار)`}
+                  {`باز کردن در برنامه پیامک (${toPersianDigits(selectedTargets.length)} همکار)`}
                 </span>
               </button>
             </div>
           </div>
         )}
       </div>
+      {smsQueue && (
+        <SmsComposeQueueModal
+          title="پیامک همکاران"
+          groups={smsQueue}
+          nameOf={(item) => item.person.name}
+          onOpened={(group) => group.items.forEach((item) => logStaffSms(item, 'sent'))}
+          onFailed={(group, error) => group.items.forEach((item) => logStaffSms(item, 'failed', error))}
+          onClose={() => {
+            setSmsQueue(null);
+            setNotice({ type: 'success', text: 'پیام در برنامه پیامک آماده شد؛ ارسال نهایی را همان‌جا انجام دهید. سابقه در تاریخچه ثبت شد.' });
+          }}
+        />
+      )}
     </div>
   );
 };

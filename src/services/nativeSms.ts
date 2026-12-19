@@ -2,8 +2,8 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { jalaliFromGregorian } from '../utils/jalali';
 
 export interface NativeSmsPlugin {
-  send(options: { phone: string; message: string }): Promise<{ accepted: boolean; message?: string }>;
-  requestPermission(): Promise<{ granted: boolean }>;
+  /** Opens the phone's own messaging app with all recipients (one group message) and the text filled in. */
+  compose(options: { phones: string[]; message: string }): Promise<{ opened: boolean; recipients?: number }>;
 }
 
 export const NativeSms = registerPlugin<NativeSmsPlugin>('NativeSms');
@@ -43,20 +43,49 @@ export const isNativeSmsAvailable = (): boolean => {
   }
 };
 
-export async function requestNativeSmsPermission(): Promise<{ granted: boolean; webOnly?: boolean }> {
-  if (!isNativeSmsAvailable()) return { granted: false, webOnly: true };
-  const res = await NativeSms.requestPermission();
-  return { granted: Boolean(res?.granted) };
+export interface SmsComposeGroup<T = unknown> {
+  phones: string[];
+  message: string;
+  /** The caller's own items (students, staff...) that make up this group, in order. */
+  items: T[];
 }
 
-export async function sendNativeSimSms(phone: string, message: string): Promise<{ accepted: boolean; message?: string }> {
-  const normalized = normalizeSmsPhone(phone);
-  if (!/^0\d{10}$/.test(normalized)) {
-    throw new Error('شماره موبایل نامعتبر است.');
+/**
+ * Splits recipients into messages that can go out as one group each: everyone who receives exactly the same text is in
+ * the same group (a phone number appears once per group). Personalised texts therefore become one group of one.
+ */
+export function groupSmsByMessage<T>(entries: Array<{ phone: string; message: string; item: T }>): SmsComposeGroup<T>[] {
+  const byText = new Map<string, SmsComposeGroup<T>>();
+  entries.forEach(({ phone, message, item }) => {
+    const normalized = normalizeSmsPhone(phone);
+    const text = String(message ?? '').trim();
+    if (!/^09\d{9}$/.test(normalized) || !text) return;
+    const group = byText.get(text) || { phones: [], message: text, items: [] };
+    if (!group.phones.includes(normalized)) group.phones.push(normalized);
+    group.items.push(item);
+    byText.set(text, group);
+  });
+  return Array.from(byText.values());
+}
+
+/** Builds the sms: link used when the app runs in a browser (no native bridge). */
+export const buildSmsHref = (phones: string[], message: string, ios = false): string =>
+  `sms:${phones.join(ios ? ',' : ';')}${ios ? '&' : '?'}body=${encodeURIComponent(message)}`;
+
+/**
+ * Opens the phone's messaging app with the numbers and text ready; the person presses send there. Several numbers
+ * arrive as one group. Nothing is sent by this app, so the real outcome is not known here.
+ */
+export async function composeSms(phones: string[], message: string): Promise<void> {
+  const list = Array.from(new Set(phones.map(normalizeSmsPhone).filter((p) => /^09\d{9}$/.test(p))));
+  if (list.length === 0) throw new Error('شماره موبایل معتبری برای ارسال وجود ندارد.');
+  const text = message.trim();
+  if (!text) throw new Error('متن پیام خالی است.');
+  if (isNativeSmsAvailable()) {
+    const result = await NativeSms.compose({ phones: list, message: text });
+    if (!result?.opened) throw new Error('برنامه پیامک باز نشد.');
+    return;
   }
-  const result = await NativeSms.send({ phone: normalized, message: message.trim() });
-  if (!result?.accepted) {
-    throw new Error(result?.message || 'ارسال توسط اندروید پذیرفته نشد.');
-  }
-  return result;
+  const ios = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent);
+  window.location.href = buildSmsHref(list, text, ios);
 }

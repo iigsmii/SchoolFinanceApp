@@ -10,13 +10,13 @@ import { PersianVoiceTypingButton } from '../PersianVoiceTypingButton';
 import { PersianSearchInput } from '../PersianSearchInput';
 import { Student } from '../../types';
 import { setNavHint } from '../../utils/alerts';
+import { SmsComposeQueueModal } from '../SmsComposeQueueModal';
 import {
   formatSmsSentAt,
-  isNativeSmsAvailable,
+  composeSms,
+  groupSmsByMessage,
   isValidMobilePhone,
   normalizeSmsPhone,
-  requestNativeSmsPermission,
-  sendNativeSimSms,
 } from '../../services/nativeSms';
 import {
   MessageSquare,
@@ -93,13 +93,9 @@ export const SmsScreen: React.FC = () => {
 
   // Batch & Single Sending State
   const [isBatchConfirmOpen, setIsBatchConfirmOpen] = useState(false);
-  useBackClose(isBatchConfirmOpen, () => !isSendingBatch && setIsBatchConfirmOpen(false));
-  const [batchResult, setBatchResult] = useState<{ sentCount: number; failedCount: number } | null>(null);
+  const [smsQueue, setSmsQueue] = useState<ReturnType<typeof groupSmsByMessage<SmsTarget>> | null>(null);
+  useBackClose(isBatchConfirmOpen, () => setIsBatchConfirmOpen(false));
   const [sendNotice, setSendNotice] = useState<string>('');
-  const [isSendingBatch, setIsSendingBatch] = useState(false);
-  const [sendingSingleId, setSendingSingleId] = useState<number | null>(null);
-  const [batchProgress, setBatchProgress] = useState<{ processed: number; total: number } | null>(null);
-  const [showSmsGuide, setShowSmsGuide] = useState(false);
   const [debtorPage, setDebtorPage] = useState(0);
   const DEBTOR_PAGE_SIZE = 50;
 
@@ -356,9 +352,9 @@ export const SmsScreen: React.FC = () => {
       status: 'sent',
     });
 
-    const isIOS = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent);
-    const separator = isIOS ? '&' : '?';
-    window.location.href = `sms:${phone}${separator}body=${encodeURIComponent(textToSend)}`;
+    composeSms([phone], textToSend).catch((err) => {
+      setSendNotice(err instanceof Error ? err.message : 'باز کردن برنامه پیامک انجام نشد.');
+    });
   };
 
   const handleCopyToClipboard = (text: string) => {
@@ -367,83 +363,49 @@ export const SmsScreen: React.FC = () => {
     setTimeout(() => setCopiedNotice(false), 3000);
   };
 
-  const sendTargetsViaAutoSim = async (targets: SmsTarget[], onStep?: (done: number, total: number) => void) => {
-    if (!isNativeSmsAvailable()) {
-      setSendNotice(
-        'ارسال خودکار مستقیم با سیم‌کارت فقط در نسخه نصب‌شده اندروید (APK) فعال است. در مرورگر می‌توانید از دکمه‌های «پیام به مادر / پدر» استفاده کنید.'
-      );
-      return { sentCount: 0, failedCount: 0, aborted: true };
-    }
-    const perm = await requestNativeSmsPermission();
-    if (!perm.granted) {
-      setShowSmsGuide(true);
-      setSendNotice('مجوز پیامک اندروید هنوز فعال نیست. راهنمای فعال‌سازی در پایین صفحه تنظیمات قرار دارد.');
-      return { sentCount: 0, failedCount: 0, aborted: true };
-    }
-    setShowSmsGuide(false);
-    let sentCount = 0;
-    let failedCount = 0;
-
-    for (let i = 0; i < targets.length; i++) {
-      const target = targets[i];
-      const schoolName = getSchoolName(target.student);
-      try {
-        await sendNativeSimSms(target.phone, target.message);
-        recordSmsLog({
-          kind: 'tuition',
-          student_id: target.student.id,
-          student_name: target.student.name,
-          school_id: target.student.school_id,
-          school_name: schoolName,
-          grade: target.student.grade,
-          recipient: target.who,
-          phone: target.phone,
-          amount: target.debt,
-          overdue_days: target.overdueDays,
-          message: target.message,
-          status: 'sent',
-        });
-        sentCount++;
-      } catch (err) {
-        recordSmsLog({
-          kind: 'tuition',
-          student_id: target.student.id,
-          student_name: target.student.name,
-          school_id: target.student.school_id,
-          school_name: schoolName,
-          grade: target.student.grade,
-          recipient: target.who,
-          phone: target.phone,
-          amount: target.debt,
-          overdue_days: target.overdueDays,
-          message: target.message,
-          status: 'failed',
-          error: err instanceof Error ? err.message : 'خطا در ارسال پیامک',
-        });
-        failedCount++;
-      }
-      onStep?.(i + 1, targets.length);
-      if (i + 1 < targets.length) {
-        await new Promise((resolve) => setTimeout(resolve, 450));
-      }
-    }
-    return { sentCount, failedCount, aborted: false };
+  const logTarget = (target: SmsTarget, status: 'sent' | 'failed', error?: string) => {
+    recordSmsLog({
+      kind: 'tuition',
+      student_id: target.student.id,
+      student_name: target.student.name,
+      school_id: target.student.school_id,
+      school_name: getSchoolName(target.student),
+      grade: target.student.grade,
+      recipient: target.who,
+      phone: target.phone,
+      amount: target.debt,
+      overdue_days: target.overdueDays,
+      message: target.message,
+      status,
+      ...(error ? { error } : {}),
+    });
   };
 
-  const handleSendSingleAuto = async (
+  // The app does not send SMS itself: the phone's messaging app opens with the numbers and text ready. Targets that
+  // get exactly the same text become one group message; personalised texts are walked through one by one.
+  const openTargetsInSmsApp = (targets: SmsTarget[]) => {
+    const groups = groupSmsByMessage(targets.map((t) => ({ phone: t.phone, message: t.message, item: t })));
+    if (groups.length === 0) {
+      setSendNotice('شماره موبایل معتبر یا متن پیام برای ارسال وجود ندارد.');
+      return;
+    }
+    setSendNotice('');
+    setSmsQueue(groups);
+  };
+
+  const handleSendSingleAuto = (
     student: Student,
     customText?: string,
     overridePhone?: string,
     overrideWho?: 'mother' | 'father'
   ) => {
-    if (sendingSingleId !== null || isSendingBatch) return;
     setSendNotice('');
 
     if (sendMethod === 'panel') {
       setSendNotice(
         smsConfig.apiKey.trim()
-          ? 'ارسال مستقیم از پنل پیامکی نیازمند اتصال سرور پیامکی است؛ فعلاً روش «سیم‌کارت گوشی (خودکار)» را انتخاب کنید.'
-          : 'پنل پیامکی هنوز پیکربندی نشده است؛ روش ارسال را روی «سیم‌کارت گوشی (خودکار)» بگذارید یا کلید API را در تنظیمات ثبت کنید.'
+          ? 'ارسال مستقیم از پنل پیامکی نیازمند اتصال سرور پیامکی است؛ فعلاً روش «برنامه پیامک گوشی» را انتخاب کنید.'
+          : 'پنل پیامکی هنوز پیکربندی نشده است؛ روش ارسال را روی «برنامه پیامک گوشی» بگذارید یا کلید API را در تنظیمات ثبت کنید.'
       );
       return;
     }
@@ -470,56 +432,26 @@ export const SmsScreen: React.FC = () => {
       return;
     }
 
-    setSendingSingleId(student.id);
-    try {
-      const res = await sendTargetsViaAutoSim(validTargets);
-      if (!res.aborted) {
-        if (res.sentCount > 0) {
-          setSendNotice(`پیامک یادآوری برای ${student.name} به سیم‌کارت گوشی ارسال و در تاریخچه ثبت شد.`);
-        } else {
-          setSendNotice(`ارسال خودکار برای ${student.name} ناموفق بود؛ جزئیات در تاریخچه ثبت شد.`);
-        }
-      }
-    } finally {
-      setSendingSingleId(null);
-    }
+    openTargetsInSmsApp(validTargets as SmsTarget[]);
   };
 
-  const handleExecuteBatch = async () => {
-    if (isSendingBatch) return;
+  const handleExecuteBatch = () => {
     if (sendMethod === 'panel') {
       setSendNotice(
         smsConfig.apiKey.trim()
-          ? 'ارسال گروهی از پنل وب‌سرویس نیازمند سرویس سرور پیامکی است؛ برای ارسال فوری و خودکار از روش «سیم‌کارت گوشی (خودکار)» استفاده کنید.'
-          : 'پنل پیامکی پیکربندی نشده است؛ روش ارسال را روی «سیم‌کارت گوشی (خودکار)» قرار دهید.'
+          ? 'ارسال گروهی از پنل وب‌سرویس نیازمند سرویس سرور پیامکی است؛ فعلاً روش «برنامه پیامک گوشی» را انتخاب کنید.'
+          : 'پنل پیامکی پیکربندی نشده است؛ روش ارسال را روی «برنامه پیامک گوشی» قرار دهید.'
       );
       setIsBatchConfirmOpen(false);
       return;
     }
-
     if (batchTargets.length === 0) {
       setSendNotice('هیچ شماره موبایل معتبری در دانش‌آموزان انتخاب‌شده وجود ندارد.');
       setIsBatchConfirmOpen(false);
       return;
     }
-
-    setIsSendingBatch(true);
-    setBatchProgress({ processed: 0, total: batchTargets.length });
-    setBatchResult(null);
-    setSendNotice('');
-    try {
-      const res = await sendTargetsViaAutoSim(batchTargets, (done, total) => {
-        setBatchProgress({ processed: done, total });
-      });
-      if (!res.aborted) {
-        setBatchResult({ sentCount: res.sentCount, failedCount: res.failedCount });
-        setIsBatchConfirmOpen(false);
-        setTimeout(() => setBatchResult(null), 8000);
-      }
-    } finally {
-      setIsSendingBatch(false);
-      setBatchProgress(null);
-    }
+    setIsBatchConfirmOpen(false);
+    openTargetsInSmsApp(batchTargets);
   };
 
   const handleSaveSettings = (e: React.FormEvent) => {
@@ -551,27 +483,16 @@ export const SmsScreen: React.FC = () => {
       setTestStatus(
         apiKey.trim()
           ? 'ارسال واقعی با پنل پیامکی نیازمند اتصال درگاه سمت سرور است.'
-          : 'کلید API پنل وارد نشده است. برای ارسال خودکار از سیم‌کارت گوشی استفاده کنید.'
+          : 'کلید API پنل وارد نشده است. از «برنامه پیامک گوشی» استفاده کنید.'
       );
       return;
     }
-    if (!isNativeSmsAvailable()) {
-      setTestStatus('ارسال آزمایشی سیم‌کارت فقط روی برنامه نصب‌شده اندروید فعال است.');
-      return;
-    }
     setIsTestingSms(true);
-    setTestStatus('در حال بررسی مجوز و ارسال پیامک آزمایشی...');
     try {
-      const perm = await requestNativeSmsPermission();
-      if (!perm.granted) {
-        setShowSmsGuide(true);
-        setTestStatus('مجوز پیامک فعال نیست؛ راهنمای فعال‌سازی در همین صفحه را انجام دهید.');
-        return;
-      }
-      await sendNativeSimSms(normalized, 'پیامک آزمایشی سامانه مالی مدرسة القرآن');
-      setTestStatus(`پیامک آزمایشی به شماره ${normalized} توسط سیم‌کارت پذیرفته شد.`);
+      await composeSms([normalized], 'پیامک آزمایشی سامانه مالی مدرسة القرآن');
+      setTestStatus(`برنامه پیامک گوشی با شماره ${normalized} باز شد؛ دکمه‌ی ارسال را همان‌جا بزنید.`);
     } catch (err) {
-      setTestStatus(err instanceof Error ? err.message : 'خطا در ارسال پیامک آزمایشی');
+      setTestStatus(err instanceof Error ? err.message : 'باز کردن برنامه پیامک انجام نشد');
     } finally {
       setIsTestingSms(false);
     }
@@ -602,7 +523,7 @@ export const SmsScreen: React.FC = () => {
                   }`}
                 >
                   {sendMethod === 'sim'
-                    ? '● ارسال خودکار با سیم‌کارت گوشی'
+                    ? '● ارسال با برنامه پیامک گوشی'
                     : smsConfig.apiKey.trim()
                       ? '● پنل پیامکی تنظیم‌شده'
                       : '○ پنل پیامکی نیازمند کلید API'}
@@ -610,14 +531,14 @@ export const SmsScreen: React.FC = () => {
               </div>
               <h2 className="text-xl font-black mt-1">سامانه ارسال خودکار پیامک یادآوری شهریه</h2>
               <p className="text-xs text-white/80 mt-1 max-w-xl">
-                محاسبه روزهای معوق بر اساس تاریخ آخرین پرداخت دانش‌آموز، ارسال مستقیم با سیم‌کارت گوشی و همگام‌سازی سابقه تمام مدیران برای مدیر ارشد
+                محاسبه روزهای معوق بر اساس تاریخ آخرین پرداخت دانش‌آموز، ارسال با برنامه پیامک گوشی و همگام‌سازی سابقه تمام مدیران برای مدیر ارشد
               </p>
             </div>
 
             <div className="flex items-center gap-2 self-stretch sm:self-auto">
               <button
                 onClick={() => setIsBatchConfirmOpen(true)}
-                disabled={batchTargets.length === 0 || isSendingBatch}
+                disabled={batchTargets.length === 0}
                 className="w-full sm:w-auto px-5 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 active:scale-95 text-[#341648] font-black text-xs shadow-md transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Send className="w-4 h-4" />
@@ -628,17 +549,6 @@ export const SmsScreen: React.FC = () => {
         </div>
 
         {/* Notices */}
-        {batchResult && (
-          <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-800 text-xs font-semibold flex items-center justify-between shadow-xs">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-              <span>
-                صف ارسال گروهی پایان یافت: {batchResult.sentCount.toLocaleString('fa-IR')} پیامک ارسال و ثبت شد و {batchResult.failedCount.toLocaleString('fa-IR')} مورد ناموفق بود.
-              </span>
-            </div>
-          </div>
-        )}
-
         {sendNotice && (
           <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-2xl text-blue-900 text-xs font-semibold flex items-center justify-between gap-2">
             <span>{sendNotice}</span>
@@ -718,7 +628,7 @@ export const SmsScreen: React.FC = () => {
                     }}
                     className="w-full py-2.5 px-3 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-bold text-[#302735] focus:outline-hidden"
                   >
-                    <option value="sim">روش: سیم‌کارت گوشی (خودکار)</option>
+                    <option value="sim">روش: برنامه پیامک گوشی</option>
                     <option value="panel">روش: پنل پیامکی</option>
                   </select>
                 </div>
@@ -865,7 +775,7 @@ export const SmsScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsBatchConfirmOpen(true)}
-                  disabled={batchTargets.length === 0 || isSendingBatch}
+                  disabled={batchTargets.length === 0}
                   className="px-4 py-1.5 rounded-xl bg-[#62205f] hover:opacity-95 text-white text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 disabled:opacity-50"
                   style={{ backgroundColor: accentColor }}
                 >
@@ -994,14 +904,14 @@ export const SmsScreen: React.FC = () => {
 
                           <button
                             type="button"
-                            disabled={sendingSingleId === st.id || isSendingBatch}
+                            
                             onClick={() => handleSendSingleAuto(st)}
                             className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition-all shadow-2xs flex items-center gap-1 disabled:opacity-50"
                             style={{ backgroundColor: accentColor }}
-                            title="ارسال خودکار با سیم‌کارت گوشی"
+                            title="باز کردن در برنامه پیامک گوشی"
                           >
                             <Send className="w-3.5 h-3.5" />
-                            <span>{sendingSingleId === st.id ? 'در حال ارسال...' : 'ارسال خودکار'}</span>
+                            <span>باز کردن در پیامک</span>
                           </button>
                         </div>
                       </div>
@@ -1038,21 +948,6 @@ export const SmsScreen: React.FC = () => {
                 </div>
               )}
             </div>
-
-            {showSmsGuide && (
-              <section className="bg-white rounded-2xl border border-[#e5dde8] p-4 space-y-2 text-xs text-gray-700 leading-7">
-                <div className="font-bold text-sm flex items-center gap-2 text-[#341648]">
-                  <Smartphone className="w-4 h-4" /> راهنمای فعال‌سازی مجوز پیامک در اندروید
-                </div>
-                <ol className="list-decimal pr-5 space-y-1">
-                  <li>وارد تنظیمات گوشی شوید و بخش «برنامه‌ها / Apps» را باز کنید.</li>
-                  <li>برنامه «SchoolFinanceApp» را انتخاب کنید.</li>
-                  <li>از منوی سه‌نقطه بالای صفحه، گزینه «Allow restricted settings» را تأیید کنید.</li>
-                  <li>وارد «Permissions / مجوزها» شوید، گزینه «SMS» را باز و «Allow» را انتخاب کنید.</li>
-                  <li>به برنامه برگردید و ارسال را دوباره بزنید.</li>
-                </ol>
-              </section>
-            )}
           </div>
         )}
 
@@ -1203,11 +1098,11 @@ export const SmsScreen: React.FC = () => {
                 <div>
                   <h3 className="text-sm font-bold text-[#341648]">تنظیمات ارسال خودکار پیامک شهریه</h3>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    مشابه بخش اطلاع‌رسانی والدین، ارسال پیش‌فرض از سیم‌کارت گوشی بدون نیاز به کلید API انجام می‌شود
+                    مشابه بخش اطلاع‌رسانی والدین، ارسال پیش‌فرض با برنامه پیامک گوشی و بدون نیاز به کلید API انجام می‌شود
                   </p>
                 </div>
                 <span className="text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1 rounded-xl">
-                  {settingsMethod === 'sim' ? 'ارسال خودکار سیم‌کارت' : 'حالت پنل وب‌سرویس'}
+                  {settingsMethod === 'sim' ? 'ارسال با برنامه پیامک گوشی' : 'حالت پنل وب‌سرویس'}
                 </span>
               </div>
 
@@ -1227,7 +1122,7 @@ export const SmsScreen: React.FC = () => {
                       onChange={(e) => setSettingsMethod(e.target.value as SendMethod)}
                       className="w-full py-2.5 px-3 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-xs font-bold text-[#302735]"
                     >
-                      <option value="sim">سیم‌کارت همین گوشی اندروید (خودکار - پیشنهادی)</option>
+                      <option value="sim">برنامه پیامک همین گوشی (پیشنهادی)</option>
                       <option value="panel">پنل پیامکی (نیازمند اتصال سرور و کلید API)</option>
                     </select>
                   </div>
@@ -1431,33 +1326,15 @@ export const SmsScreen: React.FC = () => {
               </div>
             </div>
 
-            {/* Android Permission Guide (matches AnnouncementsScreen) */}
-            <section className="bg-white rounded-2xl border border-[#e5dde8] p-4 space-y-3">
-              <button
-                type="button"
-                onClick={() => setShowSmsGuide((v) => !v)}
-                className="w-full flex items-center justify-between gap-2 text-right font-bold text-sm"
-              >
-                <span className="flex items-center gap-2">
-                  <Smartphone className="w-4 h-4" /> راهنمای فعال‌سازی مجوز پیامک در اندروید
-                </span>
-                <span>{showSmsGuide ? '−' : '+'}</span>
-              </button>
-              {showSmsGuide && (
-                <div className="text-xs text-gray-700 leading-7 space-y-2">
-                  <p>
-                    این مراحل فقط برای اولین بار و در نصب APK خارج از Google Play ممکن است لازم باشد. اندروید برای محافظت از گوشی، فعال‌سازی این مجوز را به تأیید خودتان واگذار می‌کند.
-                  </p>
-                  <ol className="list-decimal pr-5 space-y-1">
-                    <li>وارد تنظیمات گوشی شوید و بخش «برنامه‌ها / Apps» را باز کنید.</li>
-                    <li>برنامه «SchoolFinanceApp» را انتخاب کنید.</li>
-                    <li>از منوی سه‌نقطهٔ بالای صفحه، گزینهٔ «Allow restricted settings / اجازه تنظیمات محدودشده» را انتخاب و تأیید کنید.</li>
-                    <li>به صفحه اطلاعات برنامه برگردید و وارد «Permissions / مجوزها» شوید.</li>
-                    <li>گزینه «SMS» را باز کنید و «Allow / اجازه دادن» را انتخاب کنید.</li>
-                    <li>به برنامه برگردید و ارسال را دوباره شروع کنید؛ برنامه مجوز را مجدداً بررسی می‌کند.</li>
-                  </ol>
-                </div>
-              )}
+            <section className="bg-white rounded-2xl border border-[#e5dde8] p-4 space-y-2 text-xs text-gray-700 leading-7">
+              <div className="font-bold text-sm flex items-center gap-2 text-[#341648]">
+                <Smartphone className="w-4 h-4" /> ارسال با برنامه پیامک گوشی
+              </div>
+              <p>
+                برنامه خودش پیامک نمی‌فرستد و مجوز پیامک هم نمی‌خواهد. با هر بار ارسال، برنامه پیامک خود گوشی با شماره و متن آماده باز
+                می‌شود و شما دکمه‌ی ارسال را می‌زنید (سیم‌کارت را هم همان‌جا انتخاب می‌کنید). شماره‌هایی که متن یکسان می‌گیرند در
+                یک گروه می‌آیند؛ پیامک‌های شخصی‌شده (مثل مبلغ بدهی هر دانش‌آموز) یکی‌یکی باز می‌شوند.
+              </p>
             </section>
           </div>
         )}
@@ -1578,14 +1455,14 @@ export const SmsScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    void handleSendSingleAuto(previewStudent, editableMessage, previewTargetPhone, previewRecipient);
+                    handleSendSingleAuto(previewStudent, editableMessage, previewTargetPhone, previewRecipient);
                     setPreviewStudent(null);
                   }}
                   className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md"
                   style={{ backgroundColor: accentColor }}
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>ارسال خودکار با سیم‌کارت</span>
+                  <span>باز کردن در برنامه پیامک</span>
                 </button>
 
                 <button
@@ -1616,35 +1493,17 @@ export const SmsScreen: React.FC = () => {
             </div>
 
             <p className="text-xs text-gray-600 leading-relaxed">
-              آیا از ارسال خودکار پیامک یادآوری شهریه به تعداد <strong className="text-purple-900">{batchTargets.length.toLocaleString('fa-IR')} شماره</strong> از طریق{' '}
-              <strong>{sendMethod === 'sim' ? 'سیم‌کارت گوشی' : 'پنل پیامکی'}</strong> اطمینان دارید؟
+              آیا از باز کردن پیامک یادآوری شهریه برای <strong className="text-purple-900">{batchTargets.length.toLocaleString('fa-IR')} شماره</strong> از طریق{' '}
+              <strong>{sendMethod === 'sim' ? 'برنامه پیامک گوشی' : 'پنل پیامکی'}</strong> اطمینان دارید؟
             </p>
 
             <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-[11px] text-amber-900 leading-6">
-              ارسال با فاصله زمانی کوتاه انجام می‌شود و تمام سوابق در تاریخچه پیامک‌ها برای بررسی مدیر و مدیر ارشد ثبت می‌گردد.
+              پیامک‌ها یکی‌یکی در برنامه پیامک گوشی باز می‌شوند و شما دکمه‌ی ارسال را می‌زنید. سوابق در تاریخچه پیامک‌ها برای مدیر و مدیر ارشد ثبت می‌شود.
             </div>
-            {isSendingBatch && batchProgress && (
-              <div className="rounded-xl border border-purple-200 bg-purple-50 p-3 space-y-2">
-                <div className="flex justify-between text-xs font-bold text-purple-900">
-                  <span>در حال ارسال خودکار پیامک‌ها...</span>
-                  <span>
-                    {batchProgress.processed} از {batchProgress.total}
-                  </span>
-                </div>
-                <div className="h-2 rounded-full bg-purple-100 overflow-hidden">
-                  <div
-                    className="h-full bg-purple-700 transition-all"
-                    style={{ width: `${batchProgress.total ? (batchProgress.processed / batchProgress.total) * 100 : 0}%` }}
-                  />
-                </div>
-              </div>
-            )}
-
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => !isSendingBatch && setIsBatchConfirmOpen(false)}
-                disabled={isSendingBatch}
+                onClick={() => setIsBatchConfirmOpen(false)}
                 className="px-4 py-2 rounded-xl border border-gray-300 text-xs font-bold text-gray-600 disabled:opacity-40"
               >
                 انصراف
@@ -1652,16 +1511,26 @@ export const SmsScreen: React.FC = () => {
               <button
                 type="button"
                 onClick={handleExecuteBatch}
-                disabled={isSendingBatch}
                 className="px-5 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-md active:scale-95 disabled:opacity-50"
                 style={{ backgroundColor: accentColor }}
               >
                 <Send className="w-4 h-4" />
-                <span>{isSendingBatch ? 'در حال ارسال...' : 'تأیید و شروع ارسال'}</span>
+                <span>تأیید و باز کردن در پیامک</span>
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {smsQueue && (
+        <SmsComposeQueueModal
+          title="پیامک شهریه"
+          groups={smsQueue}
+          nameOf={(t) => `${t.student.name}${t.who === 'mother' ? ' (مادر)' : ' (پدر)'}`}
+          onOpened={(group) => group.items.forEach((t) => logTarget(t, 'sent'))}
+          onFailed={(group, error) => group.items.forEach((t) => logTarget(t, 'failed', error))}
+          onClose={() => setSmsQueue(null)}
+        />
       )}
     </div>
   );
