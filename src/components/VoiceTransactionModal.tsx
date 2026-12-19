@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { duplicateReferenceMessage, findDuplicateReference } from '../utils/duplicateReference';
 import { useBackClose } from '../hooks/useBackClose';
 import { postToAppsScript } from '../services/googleSheets';
 import { analyzeVoiceTransaction, blobToBase64 } from '../services/voiceTransactionAi';
@@ -107,6 +108,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     accentColor,
     addExpense,
     addTuitionPayment,
+    transactions,
   } = useApp();
 
   useBackClose(isOpen, onClose);
@@ -742,6 +744,11 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
         return;
       }
 
+      const expenseDup = findDuplicateReference(transactions, { kind: 'هزینه', amount: amt, date: isoDate, tracking_code: cleanTrackingDigits });
+      if (expenseDup) {
+        setSubmitError(duplicateReferenceMessage(expenseDup));
+        return;
+      }
       addExpense({
         category_id: formCategoryId,
         amount: amt,
@@ -767,6 +774,17 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     // Tuition payment
     if (!selectedStudent) {
       setSubmitError('لطفاً دانش‌آموز مربوط به شهریه را از فهرست انتخاب کنید.');
+      return;
+    }
+
+    const tuitionDup = findDuplicateReference(transactions, {
+      kind: 'شهریه',
+      amount: amt,
+      date: isoDate,
+      tracking_code: formPaymentMethod === 'چک' ? cleanSayadDigits || cleanTrackingDigits : cleanTrackingDigits,
+    });
+    if (tuitionDup) {
+      setSubmitError(duplicateReferenceMessage(tuitionDup));
       return;
     }
 

@@ -29,10 +29,10 @@ assert.deepEqual(run([pos({ reference_number: '3456' })], [tx({ tracking_code: '
 // 6) two payments with the same reference, or two rows with it: left for manual review
 assert.deepEqual(run([pos()], [tx({ id: 100 }), tx({ id: 101 })]), []);
 assert.deepEqual(run([pos({ id: 1 }), pos({ id: 2 })], [tx()]), []);
-// 6b) ordinary transfers inside an account with an explicit school list keep that list
+// 6b) ordinary transfers match too: school (account allow-list) is not a condition, the payment's school wins
 const acc = { id: 1, school_id: 1, school_ids: [1, 2] };
 const transfer = { id: 7, date: '2026-10-24', school_id: 0, amount: 15000000, direction: 'deposit', reference_number: '866209780711', description: 'انتقال', reconciled: false };
-assert.equal(autoMatchBankRows([transfer], [tx({ school_id: 3, payment_source: 'کارت به کارت' })], [], { registry, cards: [], account: acc }).length, 0);
+assert.deepEqual(autoMatchBankRows([transfer], [tx({ school_id: 3, payment_source: 'کارت به کارت' })], [], { registry, cards: [], account: acc }).map((m) => [m.bankId, m.txId, m.schoolId]), [[7, 100, 3]]);
 // 7) an already reconciled payment is never taken again
 assert.deepEqual(run([pos()], [tx({ reconciled: true })]), []);
 console.log('cross_school_exact_code: ok');

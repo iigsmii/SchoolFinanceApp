@@ -42,6 +42,7 @@ import { AttachmentViewer } from '../AttachmentViewer';
 import { VoiceTransactionModal } from '../VoiceTransactionModal';
 import { ComplexContributionModal } from '../ComplexContributionModal';
 import { ManualBankMatchModal } from '../ManualBankMatchModal';
+import { duplicatePaymentGroups } from '../../utils/duplicateReference';
 
 const formatPaymentMethodLabel = (method?: string, source?: string): string => {
   const raw = String(method || source || '').trim();
@@ -322,6 +323,25 @@ export const TransactionsScreen: React.FC = () => {
       .filter((group) => group.length > 1)
       .map((group) => group.sort((a, b) => Number(a.id) - Number(b.id)));
   }, [scopedTxs]);
+
+  // Tuition payments entered twice (same student, amount and receipt number). The reconciled copy is kept and a
+  // reconciled copy is never removed, so a duplicate can no longer sit unmatched next to its twin.
+  const duplicatePayments = useMemo(() => (isSenior ? duplicatePaymentGroups(scopedTxs) : []), [isSenior, scopedTxs]);
+  const duplicatePaymentRemoveCount = duplicatePayments.reduce((sum, g) => sum + g.remove.length, 0);
+
+  const removeDuplicatePayments = () => {
+    if (!isSenior || duplicatePaymentRemoveCount === 0) return;
+    const message = [
+      `${duplicatePayments.length.toLocaleString('fa-IR')} پرداخت شهریه دوبار ثبت شده است (دانش‌آموز، مبلغ و کد پیگیری یکسان).`,
+      'در هر گروه، سند تطبیق‌شده نگه داشته می‌شود و اگر هیچ‌کدام تطبیق نشده بود، قدیمی‌ترین سند.',
+      `تعداد سندهایی که حذف می‌شوند: ${duplicatePaymentRemoveCount.toLocaleString('fa-IR')}`,
+      '',
+      'آیا ادامه می‌دهید؟',
+    ].join('\n');
+    if (!window.confirm(message)) return;
+    duplicatePayments.forEach((g) => g.remove.forEach((tx) => deleteTransaction(tx.id)));
+    setActionNotice(`درخواست حذف ${duplicatePaymentRemoveCount.toLocaleString('fa-IR')} پرداخت تکراری ثبت شد.`);
+  };
 
   const duplicateExpenseRows = useMemo(
     () => duplicateGroups.flat().sort((a, b) => String(b.date).localeCompare(String(a.date)) || Number(a.id) - Number(b.id)),
@@ -686,6 +706,41 @@ export const TransactionsScreen: React.FC = () => {
             ))}
             {duplicateGroups.length > 30 && (
               <p className="text-center text-[11px] text-amber-900">۳۰ گروه اول در صفحه نمایش داده شده؛ خروجی CSV شامل تمام {duplicateGroups.length.toLocaleString('fa-IR')} گروه است.</p>
+            )}
+          </section>
+        )}
+
+        {isSenior && duplicatePayments.length > 0 && (
+          <section className="rounded-3xl border border-rose-200 bg-rose-50/60 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-rose-950 font-black text-sm">
+                <AlertTriangle className="w-5 h-5" />
+                <span>پرداخت‌های شهریه‌ی تکراری</span>
+              </div>
+              <button
+                type="button"
+                onClick={removeDuplicatePayments}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-rose-300 bg-white px-4 py-2 text-xs font-bold text-rose-800 hover:bg-rose-100"
+              >
+                <Trash2 className="h-4 w-4" />
+                حذف تکراری‌ها ({duplicatePaymentRemoveCount.toLocaleString('fa-IR')})
+              </button>
+            </div>
+            <p className="text-[11px] leading-6 text-rose-950/80">
+              هر گروه یک دانش‌آموز با مبلغ و کد پیگیری یکسان است. سند تطبیق‌شده (یا در نبود آن، قدیمی‌ترین) می‌ماند و بقیه حذف می‌شوند؛ سند تطبیق‌شده هرگز حذف نمی‌شود.
+            </p>
+            {duplicatePayments.slice(0, 20).map((g) => (
+              <div key={g.keep.id} className="rounded-2xl border border-rose-200 bg-white p-3 text-xs space-y-1">
+                <div className="font-bold text-gray-800">
+                  {g.keep.student_name || 'دانش‌آموز'} · {formatRial(g.keep.amount)} ریال · {jalaliFromGregorian(g.keep.date)}
+                </div>
+                <div className="text-[10px] text-gray-600">
+                  پیگیری: {g.keep.tracking_code} · می‌ماند: #{g.keep.id}{g.keep.reconciled ? ' (تطبیق‌شده)' : ''} · حذف می‌شود: {g.remove.map((t) => `#${t.id}`).join('، ')}
+                </div>
+              </div>
+            ))}
+            {duplicatePayments.length > 20 && (
+              <p className="text-center text-[11px] text-rose-900">۲۰ گروه اول نمایش داده شده؛ دکمه حذف همه‌ی گروه‌ها را شامل می‌شود.</p>
             )}
           </section>
         )}

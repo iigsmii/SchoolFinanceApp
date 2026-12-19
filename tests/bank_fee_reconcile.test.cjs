@@ -142,10 +142,11 @@ try {
       .map((m) => [m.bankId, m.txId, m.tier]),
     [[26, 26, 'reference']],
   );
-  assert.equal(
-    autoMatchBankRows([sharedCardToCard], [tx(27, { school_id: 3, kind: 'شهریه', amount: 25000000, tracking_code: '734388849171' })], [], { registry, cards: [], account: accSharedLinked }).length,
-    0,
-    'A shared account must not match transactions from schools outside its allow-list',
+  // School is not a condition for an exact long reference + amount + date: the payment's school wins.
+  assert.deepEqual(
+    autoMatchBankRows([sharedCardToCard], [tx(27, { school_id: 3, kind: 'شهریه', amount: 25000000, tracking_code: '734388849171' })], [], { registry, cards: [], account: accSharedLinked })
+      .map((m) => [m.bankId, m.txId, m.schoolId]),
+    [[26, 27, 3]],
   );
 
   // Shared account with two DIFFERENT schools both having 7,200 fees and generic descriptions must NOT guess arbitrarily

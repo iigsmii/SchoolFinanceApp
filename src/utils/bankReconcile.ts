@@ -442,7 +442,7 @@ export const codeEditDistance = (a: string, b: string, max = 2): number => {
 
 /** Date window and typo budget for a "mistyped receipt number" match. */
 export const TYPO_CODE_MATCH_DAYS = 3;
-/** Shortest receipt/reference number that proves a match on its own, whatever school or terminal the row is filed under. */
+/** Shortest receipt/reference number that proves a match on its own, whatever school, terminal or account the row is filed under. */
 export const EXACT_CODE_MIN_LEN = 6;
 export const TYPO_CODE_MIN_LEN = 10;
 
@@ -637,16 +637,15 @@ export function autoMatchBankRows(
     });
   }
 
-  // Tier 1e — card-reader (POS) rows: a long receipt/reference number that agrees exactly, with the same amount and
-  // date, is proof enough even when the terminal is registered to another school or the account's school list does
-  // not include the payment's school. A card reader is sometimes carried to another complex, so the terminal's
-  // registered school can be wrong; the payment's own school wins. Ordinary transfers keep their school rules.
-  // The pairing must be unique from BOTH sides, otherwise it stays for manual review.
+  // Tier 1e — school is NOT a condition here. A long receipt/reference number (>= EXACT_CODE_MIN_LEN) that agrees
+  // exactly, with the same amount and a date within CODE_MATCH_DAYS, is proof enough even when the terminal or
+  // account is filed under another school (card readers get carried between complexes, accounts are shared).
+  // The payment's own school wins and is written onto the bank row. The pairing must be unique from BOTH sides
+  // (one bank row <-> one payment), otherwise it stays for manual review.
   {
     const pairs: Array<{ b: BankTransaction; t: Transaction }> = [];
     open.forEach((b) => {
       if (done.has(b.id)) return;
-      if (b.direction !== 'pos_sale' && !normalizeTerminal(b.terminal_number)) return;
       const bankCodes = bankRowCodes(b).filter((c) => c.length >= EXACT_CODE_MIN_LEN);
       if (!bankCodes.length) return;
       eligible.forEach((t) => {

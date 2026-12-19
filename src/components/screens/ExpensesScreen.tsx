@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
+import { duplicateReferenceMessage, findDuplicateReference } from '../../utils/duplicateReference';
 import { Header } from '../Header';
 import { Transaction } from '../../types';
 import { JalaliDatePicker } from '../JalaliDatePicker';
@@ -687,6 +688,15 @@ export const ExpensesScreen: React.FC = () => {
 
     try {
       const isoDate = jalaliToIso(formJalaliDate);
+      const duplicateOf = findDuplicateReference(
+        transactions,
+        { kind: 'هزینه', amount: amt, date: isoDate, tracking_code: formTracking },
+        editingExpense?.id,
+      );
+      if (duplicateOf) {
+        setFormError(duplicateReferenceMessage(duplicateOf));
+        return;
+      }
       const targetSchoolObj = schools.find((s) => s.id === formSchoolId);
       const schoolTafsili = targetSchoolObj?.tafsili_code || String(formSchoolId);
       const shouldReturnToTodo = !editingExpense && linkedBankExpense?.return_to === 'bank_todo';
