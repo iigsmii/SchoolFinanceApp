@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { Transaction, BankTransaction } from '../../types';
 import { isBankEligibleTransaction } from '../../utils/bankReconcile';
+import { buildUnmatchedExplainer } from '../../utils/unmatchedReason';
 import { canDeleteTransaction } from '../../utils/transactionPermissions';
 import { initialTransactionStatusFilter, matchesTransactionStatus, safeTransactionPage } from '../../utils/transactionsScreen';
 import type { TransactionStatusFilter } from '../../utils/transactionsScreen';
@@ -135,6 +136,14 @@ export const TransactionsScreen: React.FC = () => {
     });
     return { bankById: byId, reconciledBankByTxId: byTx };
   }, [bankTransactions]);
+
+  // Only the senior manager loads the full bank list, so only they get a reason (other users would see a wrong "not in the statement").
+  const unmatchedExplainer = useMemo(
+    () => (isSenior && bankTransactions.length > 0
+      ? buildUnmatchedExplainer(bankTransactions, transactions, cheques, (id) => schools.find((sc) => Number(sc.id) === id)?.name || '')
+      : null),
+    [isSenior, bankTransactions, transactions, cheques, schools],
+  );
 
   const resolveLinkedReconciledBank = (t: Transaction): BankTransaction | undefined => {
     const direct = reconciledBankByTxId.get(Number(t.id));
@@ -784,10 +793,22 @@ export const TransactionsScreen: React.FC = () => {
                               تطبیق یافته با بانک
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 shadow-2xs">
-                              <Clock className="w-3 h-3 text-indigo-600" />
-                              در انتظار تطبیق
-                            </span>
+                            <>
+                              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 shadow-2xs">
+                                <Clock className="w-3 h-3 text-indigo-600" />
+                                در انتظار تطبیق
+                              </span>
+                              {(() => {
+                                const reason = unmatchedExplainer?.forTransaction(t);
+                                if (!reason) return null;
+                                return (
+                                  <div className="basis-full rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-5 text-amber-900">
+                                    <div className="font-bold">چرا تطبیق نخورده؟ {reason.text}</div>
+                                    <div className="text-amber-800/90">{reason.hint}</div>
+                                  </div>
+                                );
+                              })()}
+                            </>
                           )
                         )}
                         {isApproved && (

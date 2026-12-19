@@ -58,6 +58,7 @@ import {
   rowBelongsToAccount,
   safeDayDiff,
 } from '../../utils/bankReconcile';
+import { buildUnmatchedExplainer } from '../../utils/unmatchedReason';
 import { parseBankExcel, sameAccountNumber, type BankExcelKind } from '../../utils/bankExcel';
 import { groupShaparakSettlements } from '../../utils/shaparakSettlement';
 import { BankTodoPanel } from '../bank/BankTodoPanel';
@@ -548,6 +549,10 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
   // Subsets
   const unmatchedRows = useMemo(() => visibleBankRows.filter((r) => !r.reconciled && r.shaparak !== 'aggregate_settled'), [visibleBankRows]);
+  const unmatchedExplainer = useMemo(
+    () => buildUnmatchedExplainer(bankTransactions, transactions, cheques, (id) => schools.find((sc) => Number(sc.id) === id)?.name || ''),
+    [bankTransactions, transactions, cheques, schools],
+  );
   const matchedRows = useMemo(() => visibleBankRows.filter((r) => r.reconciled || r.shaparak === 'aggregate_settled'), [visibleBankRows]);
   const feeRows = useMemo(() => visibleBankRows.filter((r) => r.stream === 'fees'), [visibleBankRows]);
 
@@ -1848,6 +1853,17 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                         {row.terminal_number && <span>پایانه: {row.terminal_number}</span>}
                         {row.card_number && <span>کارت: {row.card_number}</span>}
                       </div>
+
+                      {(() => {
+                        const reason = isShaparakAggregateRow(row) ? null : unmatchedExplainer.forBankRow(row);
+                        if (!reason) return null;
+                        return (
+                          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-5 text-amber-900">
+                            <div className="font-bold">چرا تطبیق نخورده؟ {reason.text}</div>
+                            <div className="text-amber-800/90">{reason.hint}</div>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {/* Right Amount & 1-Click Action */}
