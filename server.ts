@@ -191,6 +191,26 @@ function pipeGoogleSheetXlsx(sheetId: string, res: Response) {
   fetchFollow(targetUrl);
 }
 
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+const RECEIPT_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    is_receipt: { type: Type.BOOLEAN, description: 'true only if the image is a bank/POS/transfer payment receipt or invoice with a payable amount.' },
+    status: { type: Type.STRING, description: '"success" or "failed" as printed on the receipt; "success" if not stated.' },
+    payment_kind: { type: Type.STRING, description: '"pos" for a card-reader (POS/PSP) slip, "transfer" for a bank-app/ATM transfer or card-to-card receipt, otherwise "other".' },
+    amount_printed: { type: Type.STRING, description: 'The amount exactly as printed, digits only (no separators, no unit).' },
+    currency_printed: { type: Type.STRING, description: '"rial" or "toman", whichever unit is printed next to the amount; "rial" if no unit is printed.' },
+    jalali_date: { type: Type.STRING, description: 'Transaction date as YYYY/MM/DD in the Jalali calendar, ASCII digits; "" if unreadable.' },
+    time: { type: Type.STRING, description: 'Transaction time HH:MM:SS (or HH:MM), ASCII digits; "" if absent.' },
+    tracking_code: { type: Type.STRING, description: 'The main number to enter: for transfers the شماره پیگیری; for POS slips the شماره مرجع / RRN (usually 12 digits), falling back to شماره پیگیری. Digits only.' },
+    secondary_code: { type: Type.STRING, description: 'The other of شماره پیگیری / شماره مرجع if both are printed, digits only, else "".' },
+    terminal_number: { type: Type.STRING, description: 'شماره پایانه / ترمینال of a POS slip, digits only, else "".' },
+    confidence: { type: Type.STRING, description: '"high" when every digit of amount, date and code is clearly legible, "medium" or "low" otherwise.' },
+  },
+  required: ['is_receipt', 'amount_printed', 'currency_printed', 'jalali_date', 'tracking_code', 'confidence'],
+};
+
 const TRANSACTION_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
   properties: {
@@ -432,6 +452,72 @@ async function startServer() {
       res.status(status >= 400 && status < 600 ? status : 502).json({
         error: 'سرویس هوش مصنوعی نتوانست درخواست را پردازش کند.',
       });
+    }
+  });
+
+  app.post('/api/ai/parse-receipt', (req: Request, res: Response, next: NextFunction) => {
+    if (!consumeAiRateLimit(req.ip || 'unknown')) {
+      res.status(429).json({ error: 'تعداد درخواست‌ها بیش از حد مجاز است؛ یک دقیقه بعد دوباره تلاش کنید.' });
+      return;
+    }
+    next();
+  }, express.json({ limit: '9mb' }), async (req: Request, res: Response) => {
+    const body = (req.body || {}) as { imageBase64?: string; imageMimeType?: string; todayJalali?: string };
+    const dataUrl = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+    const imageBase64 = dataUrl.replace(/^data:[^;]+;base64,/i, '');
+    const mimeFromUrl = /^data:([^;]+);base64,/i.exec(dataUrl)?.[1]?.toLowerCase();
+    const mime = String(body.imageMimeType || mimeFromUrl || 'image/jpeg').split(';')[0].trim().toLowerCase();
+
+    const token = /^Bearer\s+(.+)$/i.exec(req.get('Authorization') || '')?.[1]?.trim() || '';
+    if (!token || token.length > 4096 || !(await validateAppSession(token))) {
+      res.status(401).json({ error: 'برای خواندن رسید باید ابتدا آنلاین وارد سامانه شوید.' });
+      return;
+    }
+    if (!imageBase64) {
+      res.status(400).json({ error: 'تصویری برای خواندن ارسال نشده است.' });
+      return;
+    }
+    if (!ALLOWED_IMAGE_MIMES.has(mime) || imageBase64.length > 8_000_000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(imageBase64)) {
+      res.status(413).json({ error: 'تصویر نامعتبر است یا از اندازهٔ مجاز بیشتر است.' });
+      return;
+    }
+    const ai = getAiClient();
+    if (!ai) {
+      res.status(503).json({ error: 'کلید سرور هوش مصنوعی (GEMINI_API_KEY) روی سرور تنظیم نشده است.', code: 'MISSING_GEMINI_API_KEY' });
+      return;
+    }
+    const todayJalali = typeof body.todayJalali === 'string' && body.todayJalali.trim() ? body.todayJalali.trim().slice(0, 12) : '';
+
+    const systemInstruction = [
+      'You read photos or screenshots of Iranian payment receipts (bank-app transfer receipts, card-to-card, Paya/Satna, POS card-reader slips, ATM slips) and return exact structured fields.',
+      'Rules:',
+      '1. Read every digit carefully; Persian/Arabic-Indic digits must be returned as ASCII digits. Never guess a digit: if a number is unreadable set it to "" and lower the confidence.',
+      '2. Amount: return the printed number only in amount_printed and the printed unit in currency_printed. Do NOT convert units yourself.',
+      '3. Date: Jalali YYYY/MM/DD. If the receipt only shows a Gregorian date, convert it to Jalali. Time as printed.',
+      '4. tracking_code: transfers -> شماره پیگیری; POS slips -> شماره مرجع (RRN, usually 12 digits), else شماره پیگیری. Put the other one in secondary_code. Never use card numbers, account numbers, terminal numbers, IBANs or phone numbers as a tracking code.',
+      '5. If the image is not a payment receipt (selfie, document, blank) set is_receipt=false and leave the rest empty.',
+      todayJalali ? `Today in Jalali is ${todayJalali}; use it only to decide the year when a receipt prints a two-digit year.` : '',
+    ].filter(Boolean).join('\n');
+
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [
+          { inlineData: { data: imageBase64, mimeType: mime } },
+          { text: 'Extract the receipt fields.' },
+        ],
+        config: { systemInstruction, responseMimeType: 'application/json', responseSchema: RECEIPT_RESPONSE_SCHEMA },
+      });
+      const rawJson = (response.text || '').trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'پاسخ خالی از سرویس هوش مصنوعی دریافت شد.' });
+        return;
+      }
+      res.json({ success: true, source: 'gemini', parsed: JSON.parse(rawJson) });
+    } catch (err: unknown) {
+      const status = typeof (err as { status?: number })?.status === 'number' ? (err as { status: number }).status : 502;
+      console.error('[AI Parse Receipt Error]', status, err instanceof Error ? err.name : 'UnknownError');
+      res.status(status >= 400 && status < 600 ? status : 502).json({ error: 'سرویس هوش مصنوعی نتوانست رسید را بخواند.' });
     }
   });
 

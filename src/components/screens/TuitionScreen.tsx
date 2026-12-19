@@ -3,6 +3,8 @@ import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
 import { duplicateReferenceMessage, findDuplicateReference } from '../../utils/duplicateReference';
+import { planReceiptFill, type ReceiptScan } from '../../utils/receiptScan';
+
 import { Header } from '../Header';
 import { Student, Transaction } from '../../types';
 import { JalaliDatePicker } from '../JalaliDatePicker';
@@ -527,6 +529,22 @@ export const TuitionScreen: React.FC = () => {
     } catch (err) {
       setFormError(String(err));
     }
+  };
+
+  // Receipt photo read by AI: fills only empty fields (see planReceiptFill); differences are shown as warnings.
+  const handleReceiptScan = (scan: ReceiptScan) => {
+    const plan = planReceiptFill(
+      { amount: formAmount, date: formJalaliDate, tracking: formTracking, method: formMethod, terminal: formPosTerminal },
+      scan,
+      todayJalali(),
+      { canSetMethod: true },
+    );
+    if (plan.fill.amount) setFormAmount(plan.fill.amount);
+    if (plan.fill.date) setFormJalaliDate(plan.fill.date);
+    if (plan.fill.tracking) setFormTracking(plan.fill.tracking);
+    if (plan.fill.method) setFormMethod(plan.fill.method);
+    if (plan.fill.terminal) setFormPosTerminal(plan.fill.terminal);
+    return { filled: plan.filled, warnings: plan.warnings };
   };
 
   const handleSaveBulk = (e: React.FormEvent) => {
@@ -1375,6 +1393,7 @@ export const TuitionScreen: React.FC = () => {
                 value={formAttachment}
                 onChange={setFormAttachment}
                 required={true}
+                onScanResult={formMethod === 'چک' ? undefined : handleReceiptScan}
                 label={formMethod === 'چک' ? 'تصویر برگه چک صیادی' : 'تصویر رسید پرداخت / فیش بانکی'}
                 helperText="ارسال عکس رسید الزامی است؛ عکس‌ها به صورت فشرده با کیفیت بالا و حجم بسیار کم ذخیره می‌شوند."
               />

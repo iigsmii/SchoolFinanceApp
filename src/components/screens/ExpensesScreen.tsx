@@ -3,6 +3,8 @@ import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
 import { duplicateReferenceMessage, findDuplicateReference } from '../../utils/duplicateReference';
+import { planReceiptFill, type ReceiptScan } from '../../utils/receiptScan';
+
 import { Header } from '../Header';
 import { Transaction } from '../../types';
 import { JalaliDatePicker } from '../JalaliDatePicker';
@@ -1551,6 +1553,13 @@ export const ExpensesScreen: React.FC = () => {
                 onChange={setFormAttachment}
                 required={true}
                 label="تصویر فاکتور / رسید خرید"
+                onScanResult={(scan) => {
+                  const plan = planReceiptFill({ amount: formAmount, date: formJalaliDate, tracking: formTracking }, scan, todayJalali());
+                  if (plan.fill.amount) setFormAmount(plan.fill.amount);
+                  if (plan.fill.date) setFormJalaliDate(plan.fill.date);
+                  if (plan.fill.tracking) setFormTracking(plan.fill.tracking);
+                  return { filled: plan.filled, warnings: plan.warnings };
+                }}
                 helperText="ارسال عکس فاکتور الزامی است؛ حجم عکس‌ها به صورت خودکار بدون افت کیفیت فشرده می‌شود."
               />
 

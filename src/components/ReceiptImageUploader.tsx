@@ -3,6 +3,8 @@ import { useBackClose } from '../hooks/useBackClose';
 import { Camera, Image as ImageIcon, Trash2, Eye, Sparkles, AlertCircle, CheckCircle2, Loader2, X } from 'lucide-react';
 import { compressReceiptImage, CompressionResult } from '../utils/imageCompressor';
 import { AttachmentImg } from './AttachmentImg';
+import { scanReceiptImage } from '../services/receiptScanAi';
+import type { ReceiptScan } from '../utils/receiptScan';
 
 interface ReceiptImageUploaderProps {
   label?: string;
@@ -12,6 +14,8 @@ interface ReceiptImageUploaderProps {
   error?: string;
   helperText?: string;
   emptyTitle?: string;
+  /** When given, the photo is read by AI after upload; the parent puts the result into its form and returns what it did. */
+  onScanResult?: (scan: ReceiptScan) => { filled: string[]; warnings: string[] } | void;
 }
 
 export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
@@ -22,6 +26,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
   error,
   helperText = 'ارسال عکس الزامی است؛ تصاویر به صورت خودکار بدون افت کیفیت کم‌حجم می‌شوند.',
   emptyTitle = 'عکس فاکتور یا رسید را الصاق کنید',
+  onScanResult,
 }) => {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
@@ -31,6 +36,26 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   useBackClose(isPreviewOpen, () => setIsPreviewOpen(false));
   const [localError, setLocalError] = useState<string | null>(null);
+  const [scanState, setScanState] = useState<{ status: 'idle' | 'scanning' | 'done' | 'error'; filled: string[]; warnings: string[]; message?: string }>({ status: 'idle', filled: [], warnings: [] });
+  const scanSeq = useRef(0);
+  const onScanRef = useRef(onScanResult);
+  onScanRef.current = onScanResult;
+
+  const runScan = (dataUrl: string) => {
+    if (!onScanRef.current) return;
+    const seq = ++scanSeq.current;
+    setScanState({ status: 'scanning', filled: [], warnings: [] });
+    scanReceiptImage(dataUrl)
+      .then((scan) => {
+        if (seq !== scanSeq.current) return;
+        const r = onScanRef.current?.(scan);
+        setScanState({ status: 'done', filled: r?.filled || [], warnings: r?.warnings || [] });
+      })
+      .catch((err: unknown) => {
+        if (seq !== scanSeq.current) return;
+        setScanState({ status: 'error', filled: [], warnings: [], message: err instanceof Error ? err.message : 'خواندن خودکار رسید ناموفق بود.' });
+      });
+  };
 
   const handleFileProcess = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -44,6 +69,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
       const res = await compressReceiptImage(file, 1280, 0.8);
       setStats(res);
       onChange(res.dataUrl);
+      runScan(res.dataUrl);
     } catch (err: any) {
       setLocalError(err?.message || 'خطا در بارگذاری تصویر');
     } finally {
@@ -55,6 +81,8 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
   };
 
   const handleRemove = () => {
+    scanSeq.current++;
+    setScanState({ status: 'idle', filled: [], warnings: [] });
     onChange('');
     setStats(null);
     setLocalError(null);
@@ -211,6 +239,35 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
           </div>
         )}
       </div>
+
+      {scanState.status === 'scanning' && (
+        <p className="text-[11px] font-bold text-purple-800 flex items-center gap-1.5 bg-purple-50 border border-purple-200 rounded-xl px-2.5 py-1.5">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          <span>در حال خواندن خودکار رسید...</span>
+        </p>
+      )}
+      {scanState.status === 'done' && scanState.filled.length > 0 && (
+        <p className="text-[11px] font-bold text-emerald-800 flex items-start gap-1.5 bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-1.5">
+          <Sparkles className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+          <span>از روی رسید پر شد: {scanState.filled.join(' · ')}. لطفاً یک بار بررسی کنید.</span>
+        </p>
+      )}
+      {scanState.status === 'done' && scanState.filled.length === 0 && scanState.warnings.length === 0 && (
+        <p className="text-[11px] font-bold text-gray-600 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5">
+          رسید خوانده شد؛ مورد تازه‌ای برای پر کردن نبود.
+        </p>
+      )}
+      {scanState.status === 'done' && scanState.warnings.map((w) => (
+        <p key={w} className="text-[11px] font-bold text-amber-900 flex items-start gap-1.5 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5">
+          <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+          <span>{w}</span>
+        </p>
+      ))}
+      {scanState.status === 'error' && (
+        <p className="text-[11px] font-bold text-gray-600 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5">
+          خواندن خودکار انجام نشد: {scanState.message} اطلاعات را دستی وارد کنید.
+        </p>
+      )}
 
       {(error || localError) && (
         <p className="text-[11px] font-bold text-rose-600 flex items-center gap-1">

@@ -39,10 +39,10 @@ function selectStudentsForAiPrompt(
   return scored.slice(0, 950).map((item) => item.st);
 }
 
-function resolveAiEndpoint(): string | null {
+export function resolveAiEndpoint(path = '/api/ai/parse-transaction'): string | null {
   const configuredBase = String(import.meta.env.VITE_AI_API_URL || '').trim().replace(/\/+$/, '');
   if (configuredBase) {
-    return `${configuredBase}/api/ai/parse-transaction`;
+    return `${configuredBase}${path}`;
   }
 
   if (typeof window !== 'undefined') {
@@ -56,7 +56,7 @@ function resolveAiEndpoint(): string | null {
     }
   }
 
-  return '/api/ai/parse-transaction';
+  return path;
 }
 
 export async function blobToBase64(blob: Blob): Promise<string> {

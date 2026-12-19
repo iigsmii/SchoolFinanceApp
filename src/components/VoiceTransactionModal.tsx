@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { duplicateReferenceMessage, findDuplicateReference } from '../utils/duplicateReference';
+import { planReceiptFill, type ReceiptScan } from '../utils/receiptScan';
+
 import { useBackClose } from '../hooks/useBackClose';
 import { postToAppsScript } from '../services/googleSheets';
 import { analyzeVoiceTransaction, blobToBase64 } from '../services/voiceTransactionAi';
@@ -1389,6 +1391,20 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
               value={formAttachment}
               onChange={setFormAttachment}
               required={true}
+              onScanResult={formKind === 'tuition' && formPaymentMethod === 'چک' ? undefined : (scan) => {
+                const isTuition = formKind === 'tuition';
+                const plan = planReceiptFill(
+                  { amount: formAmount, date: formJalaliDate, tracking: formTrackingCode, method: isTuition ? formPaymentMethod : undefined },
+                  scan,
+                  todayJalali(),
+                  { canSetMethod: isTuition },
+                );
+                if (plan.fill.amount) setFormAmount(plan.fill.amount);
+                if (plan.fill.date) setFormJalaliDate(plan.fill.date);
+                if (plan.fill.tracking) setFormTrackingCode(plan.fill.tracking);
+                if (plan.fill.method === 'کارت خوان' || plan.fill.method === 'کارت به کارت') setFormPaymentMethod(plan.fill.method);
+                return { filled: plan.filled, warnings: plan.warnings };
+              }}
             />
 
             {submitError && (
