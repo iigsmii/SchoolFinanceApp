@@ -25,6 +25,7 @@ import {
   Lock,
   Info,
   Landmark,
+  Link2,
   Unlink,
   Mic,
   HandHeart,
@@ -40,6 +41,7 @@ import { AttachmentImg } from '../AttachmentImg';
 import { AttachmentViewer } from '../AttachmentViewer';
 import { VoiceTransactionModal } from '../VoiceTransactionModal';
 import { ComplexContributionModal } from '../ComplexContributionModal';
+import { ManualBankMatchModal } from '../ManualBankMatchModal';
 
 const formatPaymentMethodLabel = (method?: string, source?: string): string => {
   const raw = String(method || source || '').trim();
@@ -59,6 +61,7 @@ export const TransactionsScreen: React.FC = () => {
     transactions,
     bankTransactions,
     unlinkBankMatch,
+    updateBankTransaction,
     unlinkAndDeleteTransaction,
     currentUser,
     deleteTransaction,
@@ -108,6 +111,8 @@ export const TransactionsScreen: React.FC = () => {
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const rejectModalIsDeleteRequest = rejectModalTx?.review_status === 'delete_pending';
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
+  const [manualMatchTx, setManualMatchTx] = useState<Transaction | null>(null);
+  useBackClose(!!manualMatchTx, () => setManualMatchTx(null));
   const [isContributionModalOpen, setIsContributionModalOpen] = useState(false);
 
   // مدیر ارشد می‌تواند همه مدارس یا یک مدرسه مشخص را ببیند؛ سایر کاربران همیشه فقط مدرسه خودشان را می‌بینند.
@@ -798,6 +803,16 @@ export const TransactionsScreen: React.FC = () => {
                                 <Clock className="w-3 h-3 text-indigo-600" />
                                 در انتظار تطبیق
                               </span>
+                              {isSenior && (
+                                <button
+                                  type="button"
+                                  onClick={() => setManualMatchTx(t)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-white text-[#62205f] border border-[#62205f]/40 hover:bg-[#62205f]/5 active:scale-95"
+                                >
+                                  <Link2 className="w-3 h-3" />
+                                  تطبیق دستی
+                                </button>
+                              )}
                               {(() => {
                                 const reason = unmatchedExplainer?.forTransaction(t);
                                 if (!reason) return null;
@@ -1213,6 +1228,30 @@ export const TransactionsScreen: React.FC = () => {
         isOpen={isVoiceModalOpen}
         onClose={() => setIsVoiceModalOpen(false)}
       />
+
+      {manualMatchTx && (
+        <ManualBankMatchModal
+          transaction={manualMatchTx}
+          bankRows={bankTransactions}
+          schoolName={(id) => schools.find((sc) => Number(sc.id) === Number(id))?.name || ''}
+          onClose={() => setManualMatchTx(null)}
+          onPick={(row) => {
+            const tx = manualMatchTx;
+            updateBankTransaction(row.id, {
+              reconciled: true,
+              matched_transaction_id: tx.id,
+              assigned_student_id: tx.student_id,
+              assigned_student_name: tx.student_name,
+              assigned_purpose: tx.student_name ? `شهریه ${tx.student_name}` : tx.expense_category_name || tx.description || 'ثبت دفتری',
+              school_id: tx.school_id,
+              school_name: tx.school_name,
+            });
+            updateTransaction(tx.id, { reconciled: true, bank_transaction_id: row.id });
+            setManualMatchTx(null);
+            setActionNotice(`پیوند دستی سند #${tx.id} با ردیف بانکی #${row.id} ثبت شد.`);
+          }}
+        />
+      )}
 
       <ComplexContributionModal
         isOpen={isContributionModalOpen}

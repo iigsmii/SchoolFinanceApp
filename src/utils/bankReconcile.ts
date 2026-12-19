@@ -442,6 +442,8 @@ export const codeEditDistance = (a: string, b: string, max = 2): number => {
 
 /** Date window and typo budget for a "mistyped receipt number" match. */
 export const TYPO_CODE_MATCH_DAYS = 3;
+/** Shortest receipt/reference number that proves a match on its own, whatever school or terminal the row is filed under. */
+export const EXACT_CODE_MIN_LEN = 6;
 export const TYPO_CODE_MIN_LEN = 10;
 
 export function autoMatchBankRows(
@@ -631,6 +633,40 @@ export function autoMatchBankRows(
       if (perBank.get(p.b.id) !== 1 || perTx.get(p.t.id) !== 1) return;
       if (done.has(p.b.id) || used.has(p.t.id)) return;
       take(p.b, p.t, 'reference', p.schoolId);
+      done.add(p.b.id);
+    });
+  }
+
+  // Tier 1e — card-reader (POS) rows: a long receipt/reference number that agrees exactly, with the same amount and
+  // date, is proof enough even when the terminal is registered to another school or the account's school list does
+  // not include the payment's school. A card reader is sometimes carried to another complex, so the terminal's
+  // registered school can be wrong; the payment's own school wins. Ordinary transfers keep their school rules.
+  // The pairing must be unique from BOTH sides, otherwise it stays for manual review.
+  {
+    const pairs: Array<{ b: BankTransaction; t: Transaction }> = [];
+    open.forEach((b) => {
+      if (done.has(b.id)) return;
+      if (b.direction !== 'pos_sale' && !normalizeTerminal(b.terminal_number)) return;
+      const bankCodes = bankRowCodes(b).filter((c) => c.length >= EXACT_CODE_MIN_LEN);
+      if (!bankCodes.length) return;
+      eligible.forEach((t) => {
+        if (used.has(t.id) || Number(t.amount) !== Number(b.amount) || !compatible(b, t)) return;
+        if (isOutgoingKind(t.kind) && t.payment_source === 'petty_cash') return;
+        if (safeDayDiff(b.date, t.date) > CODE_MATCH_DAYS) return;
+        const txCodes = extractBankCodes(t.tracking_code).filter((c) => c.length >= EXACT_CODE_MIN_LEN);
+        if (txCodes.some((tc) => bankCodes.some((bc) => sameBankCode(bc, tc)))) pairs.push({ b, t });
+      });
+    });
+    const perBank = new Map<number, number>();
+    const perTx = new Map<number, number>();
+    pairs.forEach((p) => {
+      perBank.set(p.b.id, (perBank.get(p.b.id) || 0) + 1);
+      perTx.set(p.t.id, (perTx.get(p.t.id) || 0) + 1);
+    });
+    pairs.forEach((p) => {
+      if (perBank.get(p.b.id) !== 1 || perTx.get(p.t.id) !== 1) return;
+      if (done.has(p.b.id) || used.has(p.t.id)) return;
+      take(p.b, p.t, 'reference', Number(p.t.school_id) || ownerOfRow(p.b, ctx.registry, ctx.cards, ctx.account).schoolId || 0);
       done.add(p.b.id);
     });
   }
