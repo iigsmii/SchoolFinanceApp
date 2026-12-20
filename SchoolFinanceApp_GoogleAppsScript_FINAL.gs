@@ -2562,8 +2562,8 @@ function bankMatch_(b) {
   if(linkedElsewhere)
     throw new Error('این تراکنش به ردیف بانکی دیگری متصل است.');
   if(String(tx.obj.kind)==='debt') throw new Error('بدهی دانش‌آموز قابل تطبیق با بانک نیست.');
-  const bankSid=String(!senior&&managerOwnedRow?managerOwnedRow.school_id||'':hit.obj.school_id||'').trim();
-  if(bankSid!==''&&bankSid!=='0'&&bankTxSchoolIds_(tx.obj).indexOf(bankSid)<0) throw new Error('تراکنش بانکی و تراکنش نرم‌افزار باید متعلق به یک مدرسه باشند.');
+  // School is NOT a condition for linking: a card reader or account can belong to another complex, so the payment's own
+  // school is authoritative and is written onto the bank row below. Access limits for managers were checked above.
   const bankAmount=Number(hit.obj.amount);
   const txAmount=Number(tx.obj.amount);
   if(!Number.isFinite(bankAmount)||!Number.isFinite(txAmount)||bankAmount<=0||txAmount<=0) throw new Error('مبلغ تراکنش معتبر نیست.');
@@ -2573,7 +2573,7 @@ function bankMatch_(b) {
   if(String(hit.obj.matched_transaction_id||'')!==transactionId && truthy_(hit.obj.matched) && existingBankLink!==transactionId) throw new Error('وضعیت این ردیف بانکی قبلاً تطبیق‌شده است اما شناسه سند آن مشخص نیست؛ بررسی دستی لازم است.');
   if(truthy_(tx.obj.reconciled) && truthy_(tx.obj.approved) && String(hit.obj.matched_transaction_id)!==transactionId) throw new Error('این تراکنش قبلاً تطبیق و تأیید شده است.');
   const prevLinkedTx=String(hit.obj.matched_transaction_id||'');
-  const keepSchool=(!bankSid||bankSid==='0')?tx.obj.school_id:(!senior&&managerOwnedRow&&managerOwnedRow.school_id?managerOwnedRow.school_id:hit.obj.school_id);
+  const keepSchool=(!senior&&managerOwnedRow&&managerOwnedRow.kind==='petty'&&managerOwnedRow.school_id)?managerOwnedRow.school_id:(String(tx.obj.school_id||'').trim()!==''&&String(tx.obj.school_id)!=='0'?tx.obj.school_id:hit.obj.school_id);
   updateRow_('Bank',hit.row,[
     hit.obj.id,hit.obj.date,keepSchool,hit.obj.amount,hit.obj.description,
     hit.obj.tracking_code,hit.obj.bank_account,hit.obj.created_at,transactionId,

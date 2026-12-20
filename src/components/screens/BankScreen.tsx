@@ -927,11 +927,6 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   // MANUAL LINK RESOLUTION (Link existing book tx to this bank row)
   const handleLinkExistingTx = (tx: Transaction) => {
     if (!resolveRow) return;
-    if (resolveSchoolId && Number(tx.school_id) !== Number(resolveSchoolId)) {
-      setResolveErrorTargetTxId(tx.id);
-      setResolveModalError('تراکنش بانکی و تراکنش نرم‌افزار باید متعلق به یک مدرسه باشند. برای بررسی سند مرتبط، روی این خطا بزنید.');
-      return;
-    }
     setResolveErrorTargetTxId(null);
     updateBankTransaction(resolveRow.id, {
       reconciled: true,
@@ -1155,26 +1150,19 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
       .filter((t) => {
         if (t.reconciled) return false;
         if (!isBankEligibleTransaction(t, cheques)) return false;
-        if (resolveSchoolId && t.school_id !== resolveSchoolId) return false;
         return Number(t.amount) === Number(resolveRow.amount);
       })
       .sort((a, b) => {
         const aCode = bankMatchesTxCode(resolveRow, a.tracking_code) ? 0 : 1;
         const bCode = bankMatchesTxCode(resolveRow, b.tracking_code) ? 0 : 1;
         if (aCode !== bCode) return aCode - bCode;
+        // School is not a condition; documents of the chosen school are only listed first.
+        const aSchool = !resolveSchoolId || Number(a.school_id) === Number(resolveSchoolId) ? 0 : 1;
+        const bSchool = !resolveSchoolId || Number(b.school_id) === Number(resolveSchoolId) ? 0 : 1;
+        if (aSchool !== bSchool) return aSchool - bSchool;
         return safeDayDiff(resolveRow.date, a.date) - safeDayDiff(resolveRow.date, b.date);
       })
       .slice(0, 30);
-  }, [transactions, cheques, resolveRow, resolveSchoolId]);
-
-  // Same-amount records from another school are shown as blocked, not silently hidden.
-  const crossSchoolCandidateTxs = useMemo(() => {
-    if (!resolveRow || !resolveSchoolId) return [];
-    return transactions.filter((t) => {
-      if (t.reconciled || Number(t.school_id) === Number(resolveSchoolId)) return false;
-      if (!isBankEligibleTransaction(t, cheques)) return false;
-      return Number(t.amount) === Number(resolveRow.amount);
-    }).slice(0, 10);
   }, [transactions, cheques, resolveRow, resolveSchoolId]);
 
   const openRelatedBookTransaction = (transactionId: number) => {
@@ -2617,6 +2605,9 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                           <div>
                             <div className="font-bold text-gray-800 flex flex-wrap items-center gap-1.5">
                               <span>سند #{tx.id} · {tx.kind} {tx.student_name ? `(${tx.student_name})` : ''}</span>
+                              <span className="px-1.5 py-0.5 rounded-md bg-gray-100 text-gray-600 text-[10px] font-bold">
+                                {tx.school_name || schools.find((sc) => Number(sc.id) === Number(tx.school_id))?.name || `مدرسه ${tx.school_id}`}
+                              </span>
                               {codeMatches && (
                                 <span className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-black">
                                   کد منطبق
@@ -2637,20 +2628,6 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                     {candidateBookTxs.length === 0 && (
                       <div className="text-center text-xs text-gray-400 py-4">
                         هیچ سند ثبت‌شده با این مبلغ دقیق در دفاتر یافت نشد. می‌توانید از گزینه‌های ثبت شهریه یا ثبت هزینه استفاده کنید.
-                      </div>
-                    )}
-                    {crossSchoolCandidateTxs.length > 0 && (
-                      <div className="mt-3 border-t border-rose-200 pt-2 space-y-1.5">
-                        <div className="px-1 text-[11px] font-black text-rose-700">اسناد هم‌مبلغ از مدرسه‌های دیگر (قابل پیوند نیستند):</div>
-                        {crossSchoolCandidateTxs.map((tx) => (
-                          <button key={tx.id} type="button" onClick={() => {
-                            setResolveErrorTargetTxId(tx.id);
-                            setResolveModalError('تراکنش بانکی و تراکنش نرم‌افزار باید متعلق به یک مدرسه باشند. برای مشاهده سند، روی این پیام خطا بزنید.');
-                          }} className="w-full rounded-xl border border-rose-200 bg-rose-50/70 p-2.5 text-right text-xs hover:bg-rose-100">
-                            <span className="block font-bold text-rose-800">سند #{tx.id} · {tx.school_name || schools.find((s) => Number(s.id) === Number(tx.school_id))?.name || `مدرسه ${tx.school_id}`}</span>
-                            <span className="block mt-1 text-[10px] text-rose-600">برای نمایش جزئیات و علت عدم تطبیق، انتخاب کنید</span>
-                          </button>
-                        ))}
                       </div>
                     )}
                   </div>

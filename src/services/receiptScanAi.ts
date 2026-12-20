@@ -1,6 +1,7 @@
 import { normalizeReceiptScan, type ReceiptScan } from '../utils/receiptScan';
 import { resolveAiEndpoint } from './voiceTransactionAi';
 import { todayJalali } from '../utils/jalali';
+import { postToAppsScript } from './googleSheets';
 import {
   prewarmOfflineReceiptOcr,
   resetOfflineReceiptOcr,
@@ -15,30 +16,64 @@ export interface ReceiptScanWithMeta {
   source: 'local' | 'gemini';
   rawText?: string;
   durationMs?: number;
+  /** Why the online AI read was skipped/failed before falling back to the on-device OCR. */
+  notice?: string;
 }
+
+/** Set when the server answered that no AI key is configured, so later scans do not wait for it again. */
+let aiKeyMissing = false;
 
 export type { OfflineOcrProgress };
 export { prewarmOfflineReceiptOcr, resetOfflineReceiptOcr };
 
 /**
- * Returns true only when a direct AI server endpoint (/api/ai/parse-receipt) is configured and the device is online.
- * Never routes through Google Apps Script so mobile builds never hang waiting for an unconfigured GEMINI_API_KEY.
+ * True when the device is online and the cloud AI read is worth trying: either a direct AI server
+ * (VITE_AI_API_URL) or the Apps Script action `ai_parse_receipt` (needs GEMINI_API_KEY in Script Properties).
  */
 export function isOnlineReceiptAiAvailable(): boolean {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
-  return Boolean(resolveAiEndpoint('/api/ai/parse-receipt'));
+  if (resolveAiEndpoint('/api/ai/parse-receipt')) return true;
+  return !aiKeyMissing;
+}
+
+function canvasToDataUrl(canvas: HTMLCanvasElement, maxSide = 1600): string {
+  const scale = Math.min(1, maxSide / Math.max(canvas.width, canvas.height));
+  let target = canvas;
+  if (scale < 1) {
+    target = document.createElement('canvas');
+    target.width = Math.round(canvas.width * scale);
+    target.height = Math.round(canvas.height * scale);
+    target.getContext('2d')?.drawImage(canvas, 0, 0, target.width, target.height);
+  }
+  return target.toDataURL('image/jpeg', 0.88);
 }
 
 /**
- * Offline-first receipt scanning: runs bundled on-device Persian LSTM OCR immediately
- * with zero internet dependency and zero API key requirement.
+ * Receipt scanning: the cloud AI (vision model) reads first because the small on-device Persian OCR
+ * cannot read thermal / dot-matrix bank slips reliably; if the AI is unavailable or fails,
+ * the bundled offline OCR runs as a fallback.
  */
 export async function scanReceiptImageWithMeta(
   source: HTMLCanvasElement | string,
-  opts: { alreadyEnhanced?: boolean; onProgress?: (p: OfflineOcrProgress) => void } = {}
+  opts: { alreadyEnhanced?: boolean; preferOnline?: boolean; onProgress?: (p: OfflineOcrProgress) => void } = {}
 ): Promise<ReceiptScanWithMeta> {
   if (typeof source === 'string' && !/^data:image\/(jpeg|png|webp);base64,/i.test(source)) {
     throw new ReceiptScanUnavailable('این تصویر قابل خواندن خودکار نیست.');
+  }
+
+  let notice: string | undefined;
+  if (opts.preferOnline !== false && isOnlineReceiptAiAvailable()) {
+    try {
+      opts.onProgress?.({ stage: 'recognizing', label: 'خواندن رسید با هوش مصنوعی...', progress: 30 });
+      const dataUrl = typeof source === 'string' ? source : canvasToDataUrl(source);
+      const online = await scanReceiptImageOnline(dataUrl);
+      if (online.scan.amountRial > 0 || online.scan.trackingCode) return online;
+      notice = 'هوش مصنوعی مبلغ یا کد پیگیری را پیدا نکرد؛ خواندن آفلاین هم انجام شد.';
+    } catch (err) {
+      notice = err instanceof Error ? err.message : 'خواندن آنلاین ناموفق بود.';
+    }
+  } else if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    notice = 'اینترنت متصل نیست؛ فقط خواندن آفلاین (کم‌دقت‌تر) انجام شد.';
   }
 
   const offlineResult = await scanReceiptImageOffline(source, opts);
@@ -47,6 +82,7 @@ export async function scanReceiptImageWithMeta(
     source: 'local',
     rawText: offlineResult.rawText,
     durationMs: offlineResult.durationMs,
+    notice,
   };
 }
 
@@ -61,7 +97,15 @@ export async function scanReceiptImageOnline(dataUrl: string): Promise<ReceiptSc
 
   const endpoint = resolveAiEndpoint('/api/ai/parse-receipt');
   if (!endpoint) {
-    throw new ReceiptScanUnavailable('سرویس آنلاین در این نسخه فعال نیست؛ از خواندن آفلاین استفاده کنید.');
+    const res = await postToAppsScript({ action: 'ai_parse_receipt', imageBase64: dataUrl, todayJalali: todayJalali() });
+    if (!res.success || !res.parsed) {
+      if (res.code === 'MISSING_GEMINI_API_KEY') {
+        aiKeyMissing = true;
+        throw new ReceiptScanUnavailable('کلید هوش مصنوعی (GEMINI_API_KEY) در تنظیمات اسکریپت گوگل ثبت نشده است.');
+      }
+      throw new ReceiptScanUnavailable(res.error || 'خواندن آنلاین رسید ناموفق بود.');
+    }
+    return { scan: normalizeReceiptScan(res.parsed), source: 'gemini' };
   }
 
   let token = '';

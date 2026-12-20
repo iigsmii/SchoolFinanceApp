@@ -57,6 +57,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
     source?: 'local' | 'gemini';
     lowConfidence?: boolean;
     rawText?: string;
+    notice?: string;
     progress?: OfflineOcrProgress;
   }>({ status: 'idle', filled: [], warnings: [] });
   const scanSeq = useRef(0);
@@ -98,7 +99,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
             },
           });
     job
-      .then(({ scan, source: resolvedSource, rawText }) => {
+      .then(({ scan, source: resolvedSource, rawText, notice }) => {
         if (seq !== scanSeq.current) return;
         const r = onScanRef.current?.(scan);
         setScanState({
@@ -107,6 +108,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
           warnings: r?.warnings || [],
           source: resolvedSource,
           rawText,
+          notice,
           lowConfidence: resolvedSource === 'local' && scan.confidence !== 'high',
         });
       })
@@ -418,7 +420,8 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
           <div className="flex items-start gap-1.5">
             <Sparkles className="w-3.5 h-3.5 mt-0.5 shrink-0" />
             <span>
-              از روی رسید {scanState.source === 'local' ? '(آفلاین)' : '(آنلاین)'} پر شد: {scanState.filled.join(' · ')}. لطفاً یک بار بررسی کنید.
+              از روی رسید {scanState.source === 'local' ? '(آفلاین)' : '(هوش مصنوعی)'} پر شد: {scanState.filled.join(' · ')}. لطفاً یک بار بررسی کنید.
+              {scanState.notice ? <span className="block mt-1 font-normal text-[10px] text-amber-800">{scanState.notice}</span> : null}
             </span>
           </div>
           {canRetryOnline && scanState.lowConfidence && value && (
@@ -435,7 +438,12 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
       {scanState.status === 'done' && scanState.filled.length === 0 && scanState.warnings.length === 0 && (
         <div className="text-[11px] font-bold text-gray-700 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-2 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>رسید بررسی شد؛ مورد تازه‌ای برای پر کردن پیدا نشد.</span>
+            <span>
+              {scanState.source === 'local' && !scanState.lowConfidence
+                ? 'رسید بررسی شد؛ مورد تازه‌ای برای پر کردن پیدا نشد.'
+                : 'رسید خوانده نشد (کیفیت تصویر یا نوع چاپ رسید قابل خواندن نیست). اطلاعات را دستی وارد کنید.'}
+              {scanState.notice ? <span className="block mt-1 font-normal text-[10px] text-amber-800">{scanState.notice}</span> : null}
+            </span>
             <div className="flex items-center gap-1.5">
               {lastOcrSourceRef.current && (
                 <button
