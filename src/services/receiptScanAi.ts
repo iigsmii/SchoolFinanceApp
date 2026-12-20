@@ -3,7 +3,9 @@ import { resolveAiEndpoint } from './voiceTransactionAi';
 import { todayJalali } from '../utils/jalali';
 import {
   prewarmOfflineReceiptOcr,
+  resetOfflineReceiptOcr,
   scanReceiptImageOffline,
+  type OfflineOcrProgress,
 } from './offlineReceiptOcr';
 
 export class ReceiptScanUnavailable extends Error {}
@@ -15,7 +17,8 @@ export interface ReceiptScanWithMeta {
   durationMs?: number;
 }
 
-export { prewarmOfflineReceiptOcr };
+export type { OfflineOcrProgress };
+export { prewarmOfflineReceiptOcr, resetOfflineReceiptOcr };
 
 /**
  * Returns true only when a direct AI server endpoint (/api/ai/parse-receipt) is configured and the device is online.
@@ -27,15 +30,18 @@ export function isOnlineReceiptAiAvailable(): boolean {
 }
 
 /**
- * Offline-first receipt scanning: runs bundled on-device Persian + English OCR immediately
+ * Offline-first receipt scanning: runs bundled on-device Persian LSTM OCR immediately
  * with zero internet dependency and zero API key requirement.
  */
-export async function scanReceiptImageWithMeta(dataUrl: string): Promise<ReceiptScanWithMeta> {
-  if (!/^data:image\/(jpeg|png|webp);base64,/i.test(dataUrl)) {
+export async function scanReceiptImageWithMeta(
+  source: HTMLCanvasElement | string,
+  opts: { alreadyEnhanced?: boolean; onProgress?: (p: OfflineOcrProgress) => void } = {}
+): Promise<ReceiptScanWithMeta> {
+  if (typeof source === 'string' && !/^data:image\/(jpeg|png|webp);base64,/i.test(source)) {
     throw new ReceiptScanUnavailable('این تصویر قابل خواندن خودکار نیست.');
   }
 
-  const offlineResult = await scanReceiptImageOffline(dataUrl);
+  const offlineResult = await scanReceiptImageOffline(source, opts);
   return {
     scan: offlineResult.scan,
     source: 'local',

@@ -32,8 +32,7 @@ for (const file of [
   'worker.min.js',
   'tesseract-core-simd-lstm.wasm.js',
   'tesseract-core-lstm.wasm.js',
-  'fas.traineddata.gz',
-  'eng.traineddata.gz',
+  'fas.traineddata',
 ]) {
   const fullPath = path.join(process.cwd(), 'public', 'ocr', file);
   assert.ok(fs.existsSync(fullPath), `Missing bundled offline OCR asset: ${file}`);

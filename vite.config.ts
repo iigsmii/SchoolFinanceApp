@@ -159,7 +159,7 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: /\/ocr\/.+\.(?:js|wasm|gz)$/i,
+            urlPattern: /\/ocr\/.+\.(?:js|wasm|gz|traineddata)$/i,
             handler: 'CacheFirst',
             options: {
               cacheName: 'offline-ocr-assets-cache',

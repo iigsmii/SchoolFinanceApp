@@ -23,12 +23,13 @@ import {
   type DocQuad,
   type DocumentFilter,
 } from '../utils/documentScanner';
+import { prewarmOfflineReceiptOcr } from '../services/offlineReceiptOcr';
 import { toPersianDigits } from '../utils/jalali';
 
 export interface DocumentScanConfirmPayload {
   compressed: CompressionResult;
-  /** Clean lossless PNG of the flattened, enhanced document for sharp offline OCR. */
-  ocrDataUrl: string;
+  /** Flattened enhanced document canvas handed directly to offline OCR (zero base64 roundtrip). */
+  ocrCanvas: HTMLCanvasElement | null;
   filter: DocumentFilter;
 }
 
@@ -79,6 +80,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
   // Initialize when a new image opens
   useEffect(() => {
     if (!isOpen || !sourceCanvas) return;
+    if (willReadOcr) prewarmOfflineReceiptOcr();
     setMode('preview');
     setFilter('magic');
     setWorkingCanvas(sourceCanvas);
@@ -87,7 +89,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
     const detected = detectDocumentCorners(sourceCanvas);
     setQuad(detected.quad);
     setAutoDetected(detected.confidence >= 0.45 && !isNearlyFullFrame(detected.quad));
-  }, [isOpen, sourceCanvas]);
+  }, [isOpen, sourceCanvas, willReadOcr]);
 
   const rebuildEnhanced = useCallback(
     (warped: HTMLCanvasElement, activeFilter: DocumentFilter) => {
@@ -194,11 +196,9 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
 
   const handleConfirm = () => {
     if (!previewResult || isProcessing) return;
-    const ocrCanvas = enhancedCanvasRef.current;
-    const ocrDataUrl = ocrCanvas ? ocrCanvas.toDataURL('image/png') : previewResult.dataUrl;
     onConfirm({
       compressed: previewResult,
-      ocrDataUrl,
+      ocrCanvas: enhancedCanvasRef.current,
       filter,
     });
   };
