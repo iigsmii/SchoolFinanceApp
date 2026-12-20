@@ -369,7 +369,6 @@ function doPost(e) {
       case 'summary': result=summary_(body); break;
       case 'my_claim': result=myClaim_(body); break;
       case 'app_version': result=appVersion_(body); break;
-      case 'ai_parse_receipt': result=aiParseReceipt_(body); break;
       case 'update_settings': result=updateSettings_(body); break;
       case 'health': result={success:true}; break;
       default: result={success:false,error:'Unknown action',action:action,backend_version:'2.25.13'};
@@ -4718,86 +4717,6 @@ function alertsUnregister_(b){
   return {success:true};
 }
 
-function aiParseReceipt_(b){
-  auth_(b);
-  const apiKey=String(PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY')||'').trim();
-  if(!apiKey){
-    return {
-      success:false,
-      code:'MISSING_GEMINI_API_KEY',
-      error:'کلید هوش مصنوعی (GEMINI_API_KEY) در Script Properties گوگل اپس‌اسکریپت تنظیم نشده است.'
-    };
-  }
-  const dataUrl=String(b.imageBase64||'').trim();
-  const mimeMatch=dataUrl.match(/^data:([^;]+);base64,/i);
-  const mime=String(b.imageMimeType||(mimeMatch&&mimeMatch[1])||'image/jpeg').split(';')[0].trim().toLowerCase();
-  const imageBase64=dataUrl.replace(/^data:[^;]+;base64,/i,'');
-  if(!imageBase64 || ['image/jpeg','image/png','image/webp'].indexOf(mime)<0 || imageBase64.length>8000000){
-    return {success:false,error:'تصویر نامعتبر است یا حجم آن بیش از حد مجاز است.'};
-  }
-  const todayJalali=String(b.todayJalali||'').trim().slice(0,12);
-  const systemInstruction=[
-    'You read photos or screenshots of Iranian payment receipts (bank-app transfer receipts, card-to-card, Paya/Satna, POS card-reader slips, ATM slips) and return exact structured fields.',
-    'Rules:',
-    '1. Read every digit carefully; Persian/Arabic-Indic digits must be returned as ASCII digits. Never guess a digit: if a number is unreadable set it to "" and lower the confidence.',
-    '2. Amount: return the printed number only in amount_printed and the printed unit in currency_printed. Do NOT convert units yourself.',
-    '3. Date: Jalali YYYY/MM/DD. If the receipt only shows a Gregorian date, convert it to Jalali. Time as printed.',
-    '4. tracking_code: transfers -> شماره پیگیری; POS slips -> شماره مرجع (RRN, usually 12 digits), else شماره پیگیری. Put the other one in secondary_code. Never use card numbers, account numbers, terminal numbers, IBANs or phone numbers as a tracking code.',
-    '5. If the image is not a payment receipt (selfie, document, blank) set is_receipt=false and leave the rest empty.',
-    todayJalali ? ('Today in Jalali is '+todayJalali+'; use it only to decide the year when a receipt prints a two-digit year.') : ''
-  ].filter(Boolean).join('\n');
-
-  const payload={
-    systemInstruction:{parts:[{text:systemInstruction}]},
-    contents:[{
-      role:'user',
-      parts:[
-        {inlineData:{mimeType:mime,data:imageBase64}},
-        {text:'Extract the receipt fields.'}
-      ]
-    }],
-    generationConfig:{
-      responseMimeType:'application/json',
-      responseSchema:{
-        type:'OBJECT',
-        properties:{
-          is_receipt:{type:'BOOLEAN'},
-          status:{type:'STRING'},
-          payment_kind:{type:'STRING'},
-          amount_printed:{type:'STRING'},
-          currency_printed:{type:'STRING'},
-          jalali_date:{type:'STRING'},
-          time:{type:'STRING'},
-          tracking_code:{type:'STRING'},
-          secondary_code:{type:'STRING'},
-          terminal_number:{type:'STRING'},
-          confidence:{type:'STRING'}
-        },
-        required:['is_receipt','amount_printed','currency_printed','jalali_date','tracking_code','confidence']
-      }
-    }
-  };
-  try{
-    const resp=UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent',{
-      method:'post',
-      contentType:'application/json',
-      headers:{'x-goog-api-key':apiKey},
-      payload:JSON.stringify(payload),
-      muteHttpExceptions:true
-    });
-    const code=resp.getResponseCode();
-    const raw=resp.getContentText()||'';
-    if(code<200||code>=300){
-      return {success:false,error:'سرویس هوش مصنوعی نتوانست رسید را بخواند (کد '+code+').'};
-    }
-    const json=JSON.parse(raw);
-    const text=((json.candidates&&json.candidates[0]&&json.candidates[0].content&&json.candidates[0].content.parts&&json.candidates[0].content.parts[0]&&json.candidates[0].content.parts[0].text)||'').trim();
-    if(!text) return {success:false,error:'پاسخ خالی از سرویس هوش مصنوعی دریافت شد.'};
-    return {success:true,source:'gemini',parsed:JSON.parse(text)};
-  }catch(err){
-    return {success:false,error:'خطا در ارتباط با سرویس هوش مصنوعی: '+String(err&&err.message||err)};
-  }
-}
 function alertAuth_(b){
   const t=String(b.alert_token||'');
   if(!t || t.indexOf('alt-')!==0) throw new Error('توکن اعلان معتبر نیست.');

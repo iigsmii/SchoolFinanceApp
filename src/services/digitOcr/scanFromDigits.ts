@@ -1,0 +1,48 @@
+import { parseReceiptOcrText } from '../../utils/receiptOcrParser';
+import type { ReceiptScan } from '../../utils/receiptScan';
+import type { DigitReceiptRead } from './receiptFromDigits';
+
+const TRACKING_LABEL_RE = /(پیگیری|رهگیری|ارجاع|بازیابی|\brrn\b)/i;
+const BLOCKED_LABEL_RE = /(شبا|\bIR\b|کارت|حساب|سپرده|پایانه|پذیرنده|تلفن|امداد|موبایل)/i;
+
+function validJalaliMonthDay(mm: string, dd: string): boolean {
+  const m = Number(mm);
+  const d = Number(dd);
+  return m >= 1 && m <= 12 && d >= 1 && d <= 31;
+}
+
+/**
+ * Many bank apps (Paya / Sepah / Bluebank) begin the tracking id with the transaction date:
+ * 14050609…  The generic parser treats such a code as a date, so pick it here when nothing else was chosen.
+ */
+function fallbackTracking(read: DigitReceiptRead, amountDigits: string): string {
+  const candidates: Array<{ code: string; score: number }> = [];
+  for (const line of read.lines) {
+    for (const tok of line.tokens) {
+      if (!/^\d{10,24}$/.test(tok)) continue;
+      if (tok === amountDigits) continue;
+      if (tok.length === 24 && tok.startsWith('96')) continue; // IBAN body
+      if (/^(6037|6104|6219|5022|6221|5859|6274|6362|5894|6395|6393|5054|6273|6280|5028|5057|6392|6360)/.test(tok) && tok.length === 16) continue; // card number
+      if (BLOCKED_LABEL_RE.test(line.label) && !TRACKING_LABEL_RE.test(line.label)) continue;
+      let score = 0;
+      if (TRACKING_LABEL_RE.test(line.label)) score += 10;
+      if (/^1[34]\d{2}/.test(tok) && validJalaliMonthDay(tok.slice(4, 6), tok.slice(6, 8)) && tok.length >= 16) score += 8;
+      if (score >= 8) candidates.push({ code: tok, score });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score || b.code.length - a.code.length);
+  return candidates[0]?.code || '';
+}
+
+/** Turns the digit-reader output into a receipt scan (amount, date, time, tracking code, method...). */
+export function scanFromDigitRead(read: DigitReceiptRead): ReceiptScan {
+  const scan = parseReceiptOcrText(read.text);
+  if (!scan.trackingCode) {
+    const code = fallbackTracking(read, String(scan.amountRial || ''));
+    if (code) {
+      const confidence: ReceiptScan['confidence'] = scan.amountRial && scan.jalaliDate ? 'high' : scan.amountRial ? 'medium' : 'low';
+      return { ...scan, trackingCode: code, secondaryCode: scan.secondaryCode === code ? '' : scan.secondaryCode, isReceipt: true, confidence };
+    }
+  }
+  return scan;
+}

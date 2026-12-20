@@ -6,13 +6,11 @@ import { imageToWorkingCanvas, loadImageFromFile } from '../utils/documentScanne
 import { DocumentScannerModal, type DocumentScanConfirmPayload } from './DocumentScannerModal';
 import { AttachmentImg } from './AttachmentImg';
 import {
-  isOnlineReceiptAiAvailable,
   prewarmOfflineReceiptOcr,
   resetOfflineReceiptOcr,
-  scanReceiptImageOnline,
   scanReceiptImageWithMeta,
   type OfflineOcrProgress,
-} from '../services/receiptScanAi';
+} from '../services/receiptScanner';
 import { toPersianDigits } from '../utils/jalali';
 import type { ReceiptScan } from '../utils/receiptScan';
 
@@ -36,7 +34,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
   onChange,
   required = true,
   error,
-  helperText = 'حالت اسکنر خودکار: صاف‌سازی، حذف سایه، کاهش حداکثری حجم و خواندن آفلاین اطلاعات.',
+  helperText = 'حالت اسکنر خودکار: صاف‌سازی، حذف سایه، کاهش حداکثری حجم و خواندن آفلاین مبلغ، تاریخ و کد پیگیری.',
   emptyTitle = 'عکس فاکتور یا رسید را الصاق کنید',
   onScanResult,
   documentMode = true,
@@ -54,10 +52,8 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
     filled: string[];
     warnings: string[];
     message?: string;
-    source?: 'local' | 'gemini';
     lowConfidence?: boolean;
     rawText?: string;
-    notice?: string;
     progress?: OfflineOcrProgress;
   }>({ status: 'idle', filled: [], warnings: [] });
   const scanSeq = useRef(0);
@@ -65,51 +61,37 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
   const onScanRef = useRef(onScanResult);
   onScanRef.current = onScanResult;
 
-  const canRetryOnline = isOnlineReceiptAiAvailable();
 
   const triggerPrewarm = () => {
     if (onScanRef.current) prewarmOfflineReceiptOcr();
   };
 
-  const runScan = (
-    source: HTMLCanvasElement | string,
-    mode: 'offline' | 'online' = 'offline',
-    alreadyEnhanced = false
-  ) => {
+  const runScan = (source: HTMLCanvasElement | string, alreadyEnhanced = false) => {
     if (!onScanRef.current) return;
-    if (mode === 'offline') {
-      lastOcrSourceRef.current = { source, alreadyEnhanced };
-    }
+    lastOcrSourceRef.current = { source, alreadyEnhanced };
     const seq = ++scanSeq.current;
     setScanState({
       status: 'scanning',
       filled: [],
       warnings: [],
-      source: mode === 'online' ? 'gemini' : 'local',
-      progress: mode === 'offline' ? { stage: 'loading', label: 'در حال آماده‌سازی...', progress: 5 } : undefined,
+      progress: { stage: 'loading', label: 'در حال آماده‌سازی...', progress: 5 },
     });
-    const job =
-      mode === 'online'
-        ? scanReceiptImageOnline(typeof source === 'string' ? source : value || '')
-        : scanReceiptImageWithMeta(source, {
-            alreadyEnhanced,
-            onProgress: (p) => {
-              if (seq !== scanSeq.current) return;
-              setScanState((prev) => (prev.status === 'scanning' ? { ...prev, progress: p } : prev));
-            },
-          });
-    job
-      .then(({ scan, source: resolvedSource, rawText, notice }) => {
+    scanReceiptImageWithMeta(source, {
+      alreadyEnhanced,
+      onProgress: (p) => {
+        if (seq !== scanSeq.current) return;
+        setScanState((prev) => (prev.status === 'scanning' ? { ...prev, progress: p } : prev));
+      },
+    })
+      .then(({ scan, rawText }) => {
         if (seq !== scanSeq.current) return;
         const r = onScanRef.current?.(scan);
         setScanState({
           status: 'done',
           filled: r?.filled || [],
           warnings: r?.warnings || [],
-          source: resolvedSource,
           rawText,
-          notice,
-          lowConfidence: resolvedSource === 'local' && scan.confidence !== 'high',
+          lowConfidence: scan.confidence !== 'high',
         });
       })
       .catch((err: unknown) => {
@@ -189,7 +171,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
     onChange(payload.compressed.dataUrl);
     // Only skip grayscale/contrast OCR preprocessing when the canvas is already crisp black-and-white ('bw').
     const alreadyEnhanced = payload.filter === 'bw';
-    runScan(payload.ocrCanvas || payload.compressed.dataUrl, 'offline', alreadyEnhanced);
+    runScan(payload.ocrCanvas || payload.compressed.dataUrl, alreadyEnhanced);
   };
 
   const handleReopenScanner = () => {
@@ -388,13 +370,9 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
             <div className="flex items-center gap-1.5 min-w-0">
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-purple-700" />
               <span className="truncate">
-                {scanState.source === 'gemini'
-                  ? 'در حال خواندن آنلاین رسید...'
-                  : `${scanState.progress?.label || 'در حال خواندن آفلاین رسید...'}${
-                      typeof scanState.progress?.progress === 'number'
-                        ? ` (${toPersianDigits(scanState.progress.progress)}٪)`
-                        : ''
-                    }`}
+                {`${scanState.progress?.label || 'در حال خواندن رسید...'}${
+                  typeof scanState.progress?.progress === 'number' ? ` (${toPersianDigits(scanState.progress.progress)}٪)` : ''
+                }`}
               </span>
             </div>
             <button
@@ -405,7 +383,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
               توقف
             </button>
           </div>
-          {scanState.source !== 'gemini' && (
+          {(
             <div className="h-1.5 w-full rounded-full bg-purple-200/70 overflow-hidden">
               <div
                 className="h-full rounded-full bg-purple-700 transition-all duration-200"
@@ -420,29 +398,18 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
           <div className="flex items-start gap-1.5">
             <Sparkles className="w-3.5 h-3.5 mt-0.5 shrink-0" />
             <span>
-              از روی رسید {scanState.source === 'local' ? '(آفلاین)' : '(هوش مصنوعی)'} پر شد: {scanState.filled.join(' · ')}. لطفاً یک بار بررسی کنید.
-              {scanState.notice ? <span className="block mt-1 font-normal text-[10px] text-amber-800">{scanState.notice}</span> : null}
+              از روی رسید (آفلاین) پر شد: {scanState.filled.join(' · ')}. لطفاً یک بار بررسی کنید.
             </span>
           </div>
-          {canRetryOnline && scanState.lowConfidence && value && (
-            <button
-              type="button"
-              onClick={() => runScan(value, 'online')}
-              className="px-2 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-900 hover:bg-emerald-100 text-[10px] font-bold whitespace-nowrap"
-            >
-              بررسی مجدد آنلاین
-            </button>
-          )}
         </div>
       )}
       {scanState.status === 'done' && scanState.filled.length === 0 && scanState.warnings.length === 0 && (
         <div className="text-[11px] font-bold text-gray-700 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-2 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>
-              {scanState.source === 'local' && !scanState.lowConfidence
+              {!scanState.lowConfidence
                 ? 'رسید بررسی شد؛ مورد تازه‌ای برای پر کردن پیدا نشد.'
-                : 'رسید خوانده نشد (کیفیت تصویر یا نوع چاپ رسید قابل خواندن نیست). اطلاعات را دستی وارد کنید.'}
-              {scanState.notice ? <span className="block mt-1 font-normal text-[10px] text-amber-800">{scanState.notice}</span> : null}
+                : 'ارقام این رسید با اطمینان خوانده نشد (رسید دست‌نویس یا تصویر نامناسب). اطلاعات را دستی وارد کنید.'}
             </span>
             <div className="flex items-center gap-1.5">
               {lastOcrSourceRef.current && (
@@ -450,27 +417,18 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
                   type="button"
                   onClick={() => {
                     const last = lastOcrSourceRef.current;
-                    if (last) runScan(last.source, 'offline', last.alreadyEnhanced);
+                    if (last) runScan(last.source, last.alreadyEnhanced);
                   }}
                   className="px-2 py-1 rounded-lg bg-white border border-gray-300 text-gray-800 hover:bg-gray-100 text-[10px] font-bold whitespace-nowrap"
                 >
                   خواندن مجدد
                 </button>
               )}
-              {canRetryOnline && scanState.source === 'local' && value && (
-                <button
-                  type="button"
-                  onClick={() => runScan(value, 'online')}
-                  className="px-2 py-1 rounded-lg bg-white border border-gray-300 text-purple-800 hover:bg-purple-50 text-[10px] font-bold whitespace-nowrap"
-                >
-                  تلاش آنلاین
-                </button>
-              )}
             </div>
           </div>
           {scanState.rawText && (
             <details className="text-[10px] font-normal text-gray-500">
-              <summary className="cursor-pointer font-bold text-gray-600">مشاهده متن خوانده‌شده</summary>
+              <summary className="cursor-pointer font-bold text-gray-600">مشاهده ارقام خوانده‌شده</summary>
               <pre
                 dir="auto"
                 className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-white border border-gray-200 p-2 font-mono text-[10px] text-gray-700"
@@ -489,7 +447,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
       ))}
       {scanState.status === 'done' && scanState.filled.length === 0 && scanState.warnings.length > 0 && scanState.rawText && (
         <details className="text-[10px] font-normal text-gray-500 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5">
-          <summary className="cursor-pointer font-bold text-gray-600">مشاهده متن خوانده‌شده از تصویر</summary>
+          <summary className="cursor-pointer font-bold text-gray-600">مشاهده ارقام خوانده‌شده از تصویر</summary>
           <pre
             dir="auto"
             className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-white border border-gray-200 p-2 font-mono text-[10px] text-gray-700"
@@ -512,21 +470,12 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
                   const last = lastOcrSourceRef.current;
                   if (last) {
                     resetOfflineReceiptOcr();
-                    runScan(last.source, 'offline', last.alreadyEnhanced);
+                    runScan(last.source, last.alreadyEnhanced);
                   }
                 }}
                 className="px-2 py-1 rounded-lg bg-white border border-gray-300 text-purple-800 hover:bg-purple-50 text-[10px] font-bold whitespace-nowrap"
               >
                 تلاش مجدد
-              </button>
-            )}
-            {canRetryOnline && value && (
-              <button
-                type="button"
-                onClick={() => runScan(value, 'online')}
-                className="px-2 py-1 rounded-lg bg-white border border-purple-300 text-purple-900 hover:bg-purple-50 text-[10px] font-bold whitespace-nowrap"
-              >
-                تلاش آنلاین
               </button>
             )}
           </div>

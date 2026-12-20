@@ -148,7 +148,7 @@ const requestJson = async (
   }
 };
 
-const READ_ONLY_ACTIONS = ['app_version', 'ai_parse_receipt', 'bank_rules_get', 'bank_todo', 'my_petty_cash_cards', 'claim_settlements', 'sync_stamp'];
+const READ_ONLY_ACTIONS = ['app_version', 'bank_rules_get', 'bank_todo', 'my_petty_cash_cards', 'claim_settlements', 'sync_stamp'];
 
 /**
  * Sends a mutation to the Google Apps Script Web App

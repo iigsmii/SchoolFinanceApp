@@ -1,6 +1,8 @@
 import type { Worker } from 'tesseract.js';
-import { parseReceiptOcrText } from '../utils/receiptOcrParser';
 import type { ReceiptScan } from '../utils/receiptScan';
+import { readReceiptDigits } from './digitOcr/receiptFromDigits';
+import { scanFromDigitRead } from './digitOcr/scanFromDigits';
+import type { GrayImage } from './digitOcr/glyphs';
 
 export interface OfflineOcrProgress {
   stage: 'loading' | 'initializing' | 'recognizing';
@@ -12,9 +14,9 @@ type ProgressListener = (p: OfflineOcrProgress) => void;
 
 const INIT_TIMEOUT_MS = 25_000;
 const RECOGNIZE_TIMEOUT_MS = 25_000;
-const MAX_OCR_WIDTH = 1280;
-const MAX_OCR_HEIGHT = 2200;
-const QUIET_ZONE_PX = 18;
+const LABEL_TIMEOUT_MS = 6_000;
+const WORK_WIDTH = 1200;
+const MAX_WORK_HEIGHT = 3400;
 
 /**
  * Checks whether the current browser / WebView supports WebAssembly SIMD.
@@ -139,8 +141,9 @@ async function createConfiguredWorker(
     throw err;
   }
 
+  // Tesseract only reads the words next to the digits (one text line at a time).
   await worker.setParameters({
-    tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
+    tessedit_pageseg_mode: PSM.SINGLE_LINE,
     preserve_interword_spaces: '1',
   });
 
@@ -211,280 +214,123 @@ export function prewarmOfflineReceiptOcr(): void {
   });
 }
 
-function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
+
+function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
-    if (typeof canvas.toBlob !== 'function') {
-      reject(new Error('مرورگر امکان تبدیل تصویر به بایت را ندارد.'));
-      return;
-    }
-    canvas.toBlob(
-      (blob) => {
-        if (!blob) {
-          reject(new Error('آماده‌سازی تصویر برای خواندن ناموفق بود.'));
-          return;
-        }
-        blob
-          .arrayBuffer()
-          .then((buf) => resolve(new Uint8Array(buf)))
-          .catch(() => reject(new Error('خواندن بایت‌های تصویر ناموفق بود.')));
-      },
-      'image/png'
-    );
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('خواندن تصویر رسید در حافظه ممکن نشد.'));
+    el.src = src;
   });
 }
 
-/**
- * Computes OCR working dimensions keeping portrait receipts & mobile screenshots crisp
- * (prevents crushing a 1080x2400 receipt down to 432px wide!).
- */
-function computeOcrSize(srcW: number, srcH: number): { width: number; height: number } {
-  const wScale = srcW > MAX_OCR_WIDTH ? MAX_OCR_WIDTH / srcW : 1;
-  const hScale = srcH > MAX_OCR_HEIGHT ? MAX_OCR_HEIGHT / srcH : 1;
-  const scale = Math.min(1, wScale, hScale);
-  return {
-    width: Math.max(1, Math.round(srcW * scale)),
-    height: Math.max(1, Math.round(srcH * scale)),
-  };
-}
-
-function drawWithQuietZone(
-  src: HTMLCanvasElement | HTMLImageElement,
-  srcW: number,
-  srcH: number
-): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
-  const { width, height } = computeOcrSize(srcW, srcH);
+/** Receipt photo / screenshot → 8-bit grayscale at a fixed working width. */
+async function toGrayImage(source: HTMLCanvasElement | string): Promise<GrayImage> {
+  let el: CanvasImageSource;
+  let srcW: number;
+  let srcH: number;
+  if (typeof source === 'string') {
+    const img = await loadImage(source);
+    el = img;
+    srcW = img.naturalWidth || img.width;
+    srcH = img.naturalHeight || img.height;
+  } else {
+    el = source;
+    srcW = source.width;
+    srcH = source.height;
+  }
+  if (!srcW || !srcH) throw new Error('تصویر رسید خالی است.');
+  let scale = WORK_WIDTH / srcW;
+  if (srcH * scale > MAX_WORK_HEIGHT) scale = MAX_WORK_HEIGHT / srcH;
+  const width = Math.max(64, Math.round(srcW * scale));
+  const height = Math.max(64, Math.round(srcH * scale));
   const canvas = document.createElement('canvas');
-  canvas.width = width + QUIET_ZONE_PX * 2;
-  canvas.height = height + QUIET_ZONE_PX * 2;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('ایجاد بوم گرافیکی ممکن نشد.');
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillRect(0, 0, width, height);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(src, QUIET_ZONE_PX, QUIET_ZONE_PX, width, height);
-  return { canvas, ctx };
+  ctx.drawImage(el, 0, 0, width, height);
+  const rgba = ctx.getImageData(0, 0, width, height).data;
+  const gray = new Uint8Array(width * height);
+  for (let i = 0, p = 0; i < gray.length; i++, p += 4) gray[i] = (rgba[p] * 77 + rgba[p + 1] * 150 + rgba[p + 2] * 29) >> 8;
+  return { data: gray, width, height };
 }
 
-/**
- * Fast Canvas preprocessing producing crisp black-on-white PNG bytes with a quiet zone margin.
- * Auto-inverts dark-theme banking screenshots and flattens uneven shadows on thermal paper.
- */
-export async function prepareReceiptBytesForOcr(
-  source: HTMLCanvasElement | string,
-  opts: { alreadyEnhanced?: boolean } = {}
-): Promise<Uint8Array> {
-  let canvas: HTMLCanvasElement;
-  let ctx: CanvasRenderingContext2D;
-
-  if (typeof source !== 'string') {
-    const out = drawWithQuietZone(source, source.width, source.height);
-    canvas = out.canvas;
-    ctx = out.ctx;
-  } else {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('خواندن تصویر رسید در حافظه ممکن نشد.'));
-      el.src = source;
-    });
-    const out = drawWithQuietZone(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
-    canvas = out.canvas;
-    ctx = out.ctx;
+function grayToCanvas(img: GrayImage): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = img.width;
+  canvas.height = img.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('ایجاد بوم گرافیکی ممکن نشد.');
+  const out = ctx.createImageData(img.width, img.height);
+  for (let i = 0, p = 0; i < img.data.length; i++, p += 4) {
+    out.data[p] = out.data[p + 1] = out.data[p + 2] = img.data[i];
+    out.data[p + 3] = 255;
   }
-
-  if (opts.alreadyEnhanced) {
-    return canvasToPngBytes(canvas);
-  }
-  return enhanceCanvasForOcr(canvas, ctx);
-}
-
-function enhanceCanvasForOcr(
-  canvas: HTMLCanvasElement,
-  ctx: CanvasRenderingContext2D
-): Promise<Uint8Array> {
-  const { width, height } = canvas;
-  const imageData = ctx.getImageData(0, 0, width, height);
-  const data = imageData.data;
-  const pixelCount = width * height;
-  const hist = new Uint32Array(256);
-  const gray = new Uint8Array(pixelCount);
-
-  let sum = 0;
-  for (let i = 0, p = 0; i < pixelCount; i++, p += 4) {
-    const g = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >> 8;
-    gray[i] = g;
-    hist[g]++;
-    sum += g;
-  }
-
-  const mean = sum / Math.max(1, pixelCount);
-  const invert = mean < 115;
-
-  const lowTarget = Math.floor(pixelCount * 0.015);
-  const highTarget = Math.floor(pixelCount * 0.985);
-  let acc = 0;
-  let low = 0;
-  for (let v = 0; v < 256; v++) {
-    acc += hist[v];
-    if (acc >= lowTarget) { low = v; break; }
-  }
-  acc = 0;
-  let high = 255;
-  for (let v = 255; v >= 0; v--) {
-    acc += hist[v];
-    if (pixelCount - acc <= highTarget) { high = v; break; }
-  }
-  const range = Math.max(32, high - low);
-
-  // Soft percentile contrast stretch (preserves thin Persian strokes & anti-aliased receipt digits).
-  for (let i = 0, p = 0; i < pixelCount; i++, p += 4) {
-    let norm = ((gray[i] - low) * 255) / range;
-    if (norm < 0) norm = 0;
-    else if (norm > 255) norm = 255;
-    if (invert) norm = 255 - norm;
-    // Gentle S-curve push: keep paper pure white, deepen ink without hard clipping.
-    norm = (norm - 128) * 1.25 + 140;
-    if (norm > 235) norm = 255;
-    else if (norm < 22) norm = 0;
-    const out = norm | 0;
-    data[p] = out;
-    data[p + 1] = out;
-    data[p + 2] = out;
-    data[p + 3] = 255;
-  }
-
-  ctx.putImageData(imageData, 0, 0);
-  return canvasToPngBytes(canvas);
-}
-
-function scoreParsedScan(scan: ReceiptScan): number {
-  let s = 0;
-  if (scan.isReceipt) s += 2;
-  if (scan.amountRial > 0) s += 8;
-  if (scan.jalaliDate) s += 5;
-  if (scan.trackingCode) s += 6;
-  if (scan.terminal) s += 2;
-  if (scan.time) s += 1;
-  if (scan.method) s += 2;
-  return s;
-}
-
-function mergeParsedScans(primary: ReceiptScan, fallback: ReceiptScan): ReceiptScan {
-  const amountRial = primary.amountRial || fallback.amountRial;
-  const jalaliDate = primary.jalaliDate || fallback.jalaliDate;
-  const time = primary.time || fallback.time;
-  const trackingCode = primary.trackingCode || fallback.trackingCode;
-  const secondaryCode =
-    primary.secondaryCode && primary.secondaryCode !== trackingCode
-      ? primary.secondaryCode
-      : fallback.secondaryCode && fallback.secondaryCode !== trackingCode
-      ? fallback.secondaryCode
-      : '';
-  const terminal = primary.terminal || fallback.terminal;
-  const method = primary.method || fallback.method;
-  const failed = primary.failed || fallback.failed;
-  const isReceipt =
-    primary.isReceipt ||
-    fallback.isReceipt ||
-    Boolean(amountRial && (trackingCode || jalaliDate));
-  const confidence: ReceiptScan['confidence'] =
-    isReceipt && amountRial && trackingCode && jalaliDate
-      ? 'high'
-      : isReceipt && amountRial && (trackingCode || jalaliDate)
-      ? 'medium'
-      : 'low';
-
-  return {
-    isReceipt,
-    failed,
-    amountRial,
-    jalaliDate,
-    time,
-    trackingCode,
-    secondaryCode,
-    method,
-    terminal,
-    confidence,
-  };
+  ctx.putImageData(out, 0, 0);
+  return canvas;
 }
 
 export interface OfflineReceiptOcrResult {
   scan: ReceiptScan;
+  /** Digits found (with the words next to them), one row per line. */
   rawText: string;
   durationMs: number;
 }
 
 export interface ScanReceiptOfflineOptions {
-  /** Skip grayscale/contrast pass ONLY when canvas is already crisp black-on-white (e.g. filter === 'bw'). */
+  /** Kept for callers of the old API; the digit reader does its own contrast handling. */
   alreadyEnhanced?: boolean;
   onProgress?: ProgressListener;
 }
 
 /**
- * Runs fast, 100% offline on-device OCR using bundled uncompressed Persian+English LSTM models
- * (accurate on BOTH Latin 0-9 and Persian ۰-۹ digits!) with multi-mode fallback and hard timeout protection.
+ * 100% on-device receipt reading.
+ * Digits (amount, date, time, tracking code) are read by a small bundled neural net trained on Persian and
+ * Latin number fonts; three independent readings must agree on a number before it is trusted.
+ * Tesseract is used only for the few words around the digits (مبلغ / پیگیری / ریال ...).
  */
 export async function scanReceiptImageOffline(
   source: HTMLCanvasElement | string,
   opts: ScanReceiptOfflineOptions = {}
 ): Promise<OfflineReceiptOcrResult> {
   const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  opts.onProgress?.({ stage: 'loading', label: 'در حال آماده‌سازی تصویر...', progress: 5 });
-
-  const pngBytes = await prepareReceiptBytesForOcr(source, { alreadyEnhanced: opts.alreadyEnhanced });
+  opts.onProgress?.({ stage: 'loading', label: 'در حال آماده‌سازی تصویر...', progress: 8 });
+  const gray = await toGrayImage(source);
 
   const runJob = async (): Promise<OfflineReceiptOcrResult> => {
     activeProgressListener = opts.onProgress || null;
     try {
-      const worker = await getWorker();
-      const { PSM } = await import('tesseract.js');
+      // let the UI paint before the CPU-heavy digit pass
+      await new Promise((r) => setTimeout(r, 0));
+      emitProgress('recognizing', 'در حال خواندن ارقام رسید...', 0.25);
 
-      emitProgress('recognizing', 'در حال خواندن متن رسید...', 0.1);
-      await worker.setParameters({
-        tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
-        preserve_interword_spaces: '1',
-      });
-      const firstRes = await withTimeout(
-        worker.recognize(pngBytes),
-        RECOGNIZE_TIMEOUT_MS,
-        'خواندن رسید بیش از حد طول کشید؛ لطفاً دوباره تلاش کنید یا اطلاعات را دستی وارد کنید.',
-        () => resetOfflineReceiptOcr()
-      );
-
-      let rawText = String(firstRes.data?.text || '');
-      let scan = parseReceiptOcrText(rawText);
-
-      // If any core field is missing, run a fast SPARSE_TEXT fallback (excels at mobile card/box receipts).
-      const missingCore = !scan.amountRial || !scan.trackingCode || !scan.jalaliDate;
-      if (missingCore) {
-        emitProgress('recognizing', 'در حال بررسی دقیق‌تر ارقام رسید...', 0.65);
-        await worker.setParameters({
-          tessedit_pageseg_mode: PSM.SPARSE_TEXT,
-          preserve_interword_spaces: '1',
-        });
-        const secondRes = await withTimeout(
-          worker.recognize(pngBytes),
-          RECOGNIZE_TIMEOUT_MS,
-          'بررسی دقیق‌تر رسید بیش از حد طول کشید؛ لطفاً دوباره تلاش کنید.',
-          () => resetOfflineReceiptOcr()
-        );
-        const secondText = String(secondRes.data?.text || '');
-        const secondScan = parseReceiptOcrText(secondText);
-        if (scoreParsedScan(secondScan) >= scoreParsedScan(scan)) {
-          rawText = secondText || rawText;
-        } else if (secondText.trim()) {
-          rawText = `${rawText}\n---\n${secondText}`;
+      let labelsDisabled = false;
+      let labelsDone = 0;
+      const readLabel = async (crop: GrayImage): Promise<string> => {
+        if (labelsDisabled) return '';
+        try {
+          const worker = await getWorker();
+          emitProgress('recognizing', 'در حال خواندن عنوان‌ها...', Math.min(0.9, 0.5 + labelsDone++ * 0.05));
+          const res = await withTimeout(worker.recognize(grayToCanvas(crop)), LABEL_TIMEOUT_MS, 'label timeout', () => {
+            labelsDisabled = true;
+            resetOfflineReceiptOcr();
+          });
+          return String(res.data?.text || '');
+        } catch {
+          labelsDisabled = true;
+          return '';
         }
-        scan = mergeParsedScans(scan, secondScan);
-      }
-
-      const endedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      return {
-        scan,
-        rawText: rawText.trim(),
-        durationMs: Math.max(1, Math.round(endedAt - startedAt)),
       };
+
+      const read = await readReceiptDigits(gray, readLabel);
+      const scan = scanFromDigitRead(read);
+      const endedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      return { scan, rawText: read.text.trim(), durationMs: Math.max(1, Math.round(endedAt - startedAt)) };
     } finally {
       activeProgressListener = null;
     }
@@ -494,4 +340,3 @@ export async function scanReceiptImageOffline(
   recognizeChain = next.catch(() => undefined);
   return next;
 }
-
