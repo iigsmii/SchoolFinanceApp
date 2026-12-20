@@ -416,11 +416,11 @@ export const TransactionsScreen: React.FC = () => {
 
   /** آیا این سند از این صفحه قابل ویرایش است؟ در غیر این صورت دلیلش را برمی‌گرداند. */
   const editability = (t: Transaction): { ok: boolean; reason?: string } => {
-    if (!['شهریه', 'هزینه', 'دریافت متفرقه', 'کمک به مجموعه'].includes(String(t.kind))) return { ok: false };
+    if (!['شهریه', 'تخفیف_شهریه', 'هزینه', 'دریافت متفرقه', 'کمک به مجموعه'].includes(String(t.kind))) return { ok: false };
     const mine = isSenior || String(t.registered_by ?? '') === String(currentUser?.id ?? '');
     if (!mine) return { ok: false };
     if ((t.review_status || 'approved') === 'delete_pending') return { ok: false, reason: 'درخواست حذف این سند در انتظار تصمیم مدیر ارشد است.' };
-    if (t.kind === 'شهریه' && cheques.some((c) => Number(c.tuition_id) === Number(t.id) && c.status !== 'returned' && c.status !== 'bounced'))
+    if (t.kind === 'شهریه' && !t.payment_method?.includes('تخفیف') && cheques.some((c) => Number(c.tuition_id) === Number(t.id) && c.status !== 'returned' && c.status !== 'bounced'))
       return { ok: false, reason: 'این پرداخت از روی چک ثبت شده؛ آن را از صفحه‌ی چک‌ها ویرایش کنید.' };
     return { ok: true };
   };
@@ -431,13 +431,13 @@ export const TransactionsScreen: React.FC = () => {
       setCurrentScreen('expenses');
       return;
     }
-    if (tx.kind === 'شهریه') {
-      setNavHint('tuition', `edit-payment:${tx.id}`);
+    if (tx.kind === 'تخفیف_شهریه' || tx.payment_method?.includes('تخفیف')) {
+      setNavHint('tuition', `edit-discount:${tx.id}`);
       setCurrentScreen('tuition');
       return;
     }
-    if (tx.kind === 'تخفیف_شهریه') {
-      setNavHint('tuition', `edit-discount:${tx.id}`);
+    if (tx.kind === 'شهریه') {
+      setNavHint('tuition', `edit-payment:${tx.id}`);
       setCurrentScreen('tuition');
       return;
     }

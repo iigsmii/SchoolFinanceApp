@@ -265,7 +265,8 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
       ))}
       {scanState.status === 'error' && (
         <p className="text-[11px] font-bold text-gray-600 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5">
-          خواندن خودکار انجام نشد: {scanState.message} اطلاعات را دستی وارد کنید.
+          خواندن خودکار انجام نشد: {scanState.message || 'خطا در خواندن رسید.'}
+          {!String(scanState.message || '').includes('دستی وارد کنید') ? ' اطلاعات را دستی وارد کنید.' : ''}
         </p>
       )}
 

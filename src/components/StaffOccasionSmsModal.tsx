@@ -68,6 +68,8 @@ const TEMPLATE_VARIABLES = [
 
 const CATEGORIES: Array<'همه' | StaffSmsTemplateCategory> = ['همه', 'اعیاد', 'تولد', 'تقدیر', 'اداری'];
 
+type StaffSmsItem = { person: StaffMember; phone: string; text: string };
+
 export const StaffOccasionSmsModal: React.FC<StaffOccasionSmsModalProps> = ({
   isOpen,
   onClose,
@@ -113,6 +115,7 @@ export const StaffOccasionSmsModal: React.FC<StaffOccasionSmsModalProps> = ({
   const [sendProgress, setSendProgress] = useState<{ done: number; total: number } | null>(null);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [historySearch, setHistorySearch] = useState('');
+  const [smsQueue, setSmsQueue] = useState<ReturnType<typeof groupSmsByMessage<StaffSmsItem>> | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -151,6 +154,7 @@ export const StaffOccasionSmsModal: React.FC<StaffOccasionSmsModalProps> = ({
     setSendProgress(null);
     setRecipientSearch('');
     setHistorySearch('');
+    setSmsQueue(null);
 
     const tplId =
       initialTemplateId && STAFF_SMS_TEMPLATES.some((t) => t.id === initialTemplateId)
@@ -384,9 +388,6 @@ export const StaffOccasionSmsModal: React.FC<StaffOccasionSmsModalProps> = ({
       schoolName: sc?.name || person.school_name || (person.is_all_schools ? 'کل مجموعه' : ''),
     };
   };
-
-  type StaffSmsItem = { person: (typeof selectedTargets)[number]; phone: string; text: string };
-  const [smsQueue, setSmsQueue] = useState<ReturnType<typeof groupSmsByMessage<StaffSmsItem>> | null>(null);
 
   const logStaffSms = (item: StaffSmsItem, status: 'sent' | 'failed', error?: string) => {
     const { schoolId, schoolName } = resolveStaffLogSchool(item.person);

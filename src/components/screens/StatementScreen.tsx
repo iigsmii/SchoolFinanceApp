@@ -157,13 +157,16 @@ export const StatementScreen: React.FC = () => {
   };
 
   const studentTxs = selectedStudent
-    ? transactions.filter((t) => t.student_id === selectedStudent.id)
+    ? transactions
+        .filter((t) => Number(t.student_id) === Number(selectedStudent.id) && t.review_status !== 'rejected')
+        .sort((a, b) => (new Date(a.date).getTime() || 0) - (new Date(b.date).getTime() || 0))
     : [];
 
   const balanceData = selectedStudent ? getStudentBalance(selectedStudent.id) : null;
 
   const expenseTxs = transactions.filter((t) => {
     if (t.kind !== 'هزینه') return false;
+    if (t.review_status === 'rejected') return false;
     if (!isSenior && Number(t.school_id) !== Number(currentUser?.school_id)) return false;
     return true;
   });
@@ -248,13 +251,13 @@ export const StatementScreen: React.FC = () => {
                 {expenseTxs.map((t) => (
                   <div
                     key={t.id}
-                    className="p-4 rounded-2xl border border-[#ede5ef] bg-[#fcfaff] flex items-center justify-between gap-3 text-xs"
+                    className="p-4 rounded-2xl border border-[#ede5ef] bg-[#fcfaff] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs min-w-0"
                   >
-                    <div>
-                      <div className="font-bold text-[#341648] text-sm">
+                    <div className="min-w-0">
+                      <div className="font-bold text-[#341648] text-sm break-words">
                         {t.expense_category_name || t.description}
                       </div>
-                      <div className="text-gray-500 mt-1">
+                      <div className="text-gray-500 mt-1 break-words">
                         تاریخ: {jalaliFromGregorian(t.date)} | پیگیری: {t.tracking_code || '—'} | منبع:{' '}
                         {t.payment_source === 'own' ? 'حساب شخصی مدیر (طلب)' : t.payment_source === 'own_settled' ? 'حساب شخصی مدیر (تسویه شده)' : t.payment_source === 'petty_cash' ? 'کارت تن‌خواه' : 'بانک مدرسه'}
                       </div>
@@ -369,113 +372,194 @@ export const StatementScreen: React.FC = () => {
               </div>
             </div>
 
-            {/* Transactions Ledger Table */}
-            <div className="bg-white rounded-3xl p-5 border border-[#e5dde8] shadow-sm">
-              <h3 className="text-sm font-bold text-[#341648] mb-4">گردش تفصیلی حساب</h3>
+            {/* Transactions Ledger */}
+            <div className="bg-white rounded-3xl p-4 sm:p-5 border border-[#e5dde8] shadow-sm overflow-x-hidden">
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <h3 className="text-sm font-bold text-[#341648]">گردش تفصیلی حساب</h3>
+                <span className="text-[11px] text-gray-400 tabular-nums">{studentTxs.length.toLocaleString('fa-IR')} ردیف</span>
+              </div>
 
               {studentTxs.length === 0 ? (
                 <div className="text-center py-6 text-xs text-gray-400">گردشی برای این دانش‌آموز ثبت نشده است.</div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-right text-xs">
-                    <thead>
-                      <tr className="border-b border-[#e5dde8] text-gray-400 font-bold">
-                        <th className="pb-3 text-center w-10">ردیف</th>
-                        <th className="pb-3 w-28">تاریخ</th>
-                        <th className="pb-3">شرح</th>
-                        <th className="pb-3 text-center w-20">نوع</th>
-                        <th className="pb-3 text-left w-32">بدهکار (ریال)</th>
-                        <th className="pb-3 text-left w-32">بستانکار (ریال)</th>
-                        <th className="pb-3 text-center w-28">عملیات</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#f2eaf3]">
-                      {studentTxs.map((t, idx) => {
-                        const isDebt = t.kind === 'شهریه_بدهی';
-                        return (
-                          <tr key={t.id} className="hover:bg-[#fcfaff]">
-                            <td className="py-3 text-center text-gray-400 font-mono">{idx + 1}</td>
-                            <td className="py-3 font-mono font-medium text-gray-600">
-                              {jalaliFromGregorian(t.date)}
-                            </td>
-                            <td className="py-3">
-                              <span className="font-semibold text-gray-900">{t.description || t.comment || '—'}</span>
-                              {t.tracking_code && (
-                                <span className="text-gray-400 mr-2 font-mono">({t.tracking_code})</span>
-                              )}
-
-                              {t.attachment_url && (
+                <>
+                  {/* Mobile stacked list (no horizontal scroll) */}
+                  <div className="sm:hidden divide-y divide-[#f2eaf3]">
+                    {studentTxs.map((t, idx) => {
+                      const isDebt = t.kind === 'شهریه_بدهی';
+                      const isDiscount = t.kind === 'تخفیف_شهریه' || String(t.payment_method || '').includes('تخفیف');
+                      const typeLabel = isDebt ? 'بدهی' : isDiscount ? 'تخفیف' : 'پرداخت';
+                      const typeColor = isDebt ? 'text-rose-700' : isDiscount ? 'text-amber-700' : 'text-teal-700';
+                      const permission = editability(t);
+                      const { effectivelyReconciled } = getTransactionReconcileLock(t, reconcileLookup);
+                      const lockBlockedForNonSenior = effectivelyReconciled && !isSenior;
+                      return (
+                        <div key={t.id} className="py-3.5 space-y-2 min-w-0">
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-gray-500">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                              <span className="tabular-nums text-gray-400">{(idx + 1).toLocaleString('fa-IR')}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="tabular-nums font-medium text-gray-600">{jalaliFromGregorian(t.date)}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className={`font-bold ${typeColor}`}>{typeLabel}</span>
+                            </div>
+                            <div className={`font-mono tabular-nums font-bold text-xs shrink-0 ${isDebt ? 'text-rose-800' : 'text-teal-700'}`}>
+                              {isDebt ? `${formatRial(t.amount)} بدهکار` : `${formatRial(t.amount)} بستانکار`}
+                            </div>
+                          </div>
+                          <div className="text-xs font-semibold text-gray-900 break-words">
+                            {t.description || t.comment || '—'}
+                            {t.tracking_code && (
+                              <span className="text-gray-400 mr-2 font-mono text-[11px] break-all">({t.tracking_code})</span>
+                            )}
+                          </div>
+                          {t.attachment_url && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedAttachment({ url: t.attachment_url!, title: `پیوست گردش حساب شماره ${t.id}` })}
+                              className="flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50/70 p-1.5 text-indigo-800"
+                            >
+                              <AttachmentImg src={t.attachment_url} alt="پیش‌نمایش پیوست گردش حساب" loading="lazy" className="w-10 h-10 rounded-md object-cover border border-gray-200 bg-white" onError={(event) => { event.currentTarget.style.display = 'none'; }} />
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold"><ImageIcon className="w-3.5 h-3.5" /> مشاهده پیوست</span>
+                            </button>
+                          )}
+                          {(permission.ok || permission.reason || t.review_status !== 'delete_pending') && (
+                            <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                              {permission.ok ? (
+                                <button type="button" onClick={() => handleEditTx(t)} className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[11px] font-bold text-indigo-800 inline-flex items-center gap-1">
+                                  <Pencil className="w-3 h-3" /> ویرایش
+                                </button>
+                              ) : permission.reason ? (
+                                <button type="button" onClick={() => setActionNotice(permission.reason!)} title={permission.reason} className="p-1.5 text-gray-400"><Lock className="w-3.5 h-3.5" /></button>
+                              ) : null}
+                              {t.review_status !== 'delete_pending' && (
                                 <button
                                   type="button"
-                                  onClick={() => setSelectedAttachment({ url: t.attachment_url!, title: `پیوست گردش حساب شماره ${t.id}` })}
-                                  className="mt-2 flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50/70 p-1.5 text-indigo-800"
+                                  onClick={() => handleDeleteTx(t)}
+                                  className={`rounded-lg p-1.5 transition-colors ${
+                                    lockBlockedForNonSenior
+                                      ? 'text-gray-300 hover:bg-gray-100 cursor-not-allowed'
+                                      : 'text-gray-400 hover:bg-rose-50 hover:text-rose-600'
+                                  }`}
+                                  title={
+                                    lockBlockedForNonSenior
+                                      ? 'با بانک تطبیق شده؛ برای حذف ابتدا تطبیق باید لغو شود'
+                                      : effectivelyReconciled && isSenior
+                                      ? 'لغو تطبیق بانکی و حذف سند'
+                                      : t.review_status === 'approved' && !isSenior
+                                      ? 'درخواست حذف'
+                                      : 'حذف تراکنش'
+                                  }
                                 >
-                                  <AttachmentImg src={t.attachment_url} alt="پیش‌نمایش پیوست گردش حساب" loading="lazy" className="w-12 h-12 rounded-md object-cover border border-gray-200 bg-white" onError={(event) => { event.currentTarget.style.display = 'none'; }} />
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold"><ImageIcon className="w-3.5 h-3.5" /> مشاهده پیوست</span>
+                                  <Trash2 className="w-3.5 h-3.5" />
                                 </button>
                               )}
-                            </td>
-                            <td className="py-3 text-center">
-                              <span
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                                  isDebt ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
-                                }`}
-                              >
-                                {isDebt ? 'بدهی' : 'پرداخت'}
-                              </span>
-                            </td>
-                            <td className="py-3 text-left font-mono font-bold text-gray-900">
-                              {isDebt ? formatRial(t.amount) : '—'}
-                            </td>
-                            <td className="py-3 text-left font-mono font-bold text-teal-700">
-                              {!isDebt ? formatRial(t.amount) : '—'}
-                            </td>
-                            <td className="py-3">
-                              <div className="flex items-center justify-center gap-1.5">
-                                {(() => {
-                                  const permission = editability(t);
-                                  return permission.ok ? (
-                                    <button type="button" onClick={() => handleEditTx(t)} className="rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1.5 text-[10px] font-bold text-indigo-800 inline-flex items-center gap-1">
-                                      <Pencil className="w-3 h-3" /> ویرایش
-                                    </button>
-                                  ) : permission.reason ? (
-                                    <button type="button" onClick={() => setActionNotice(permission.reason!)} title={permission.reason} className="p-1.5 text-gray-400"><Lock className="w-3.5 h-3.5" /></button>
-                                  ) : null;
-                                })()}
-                                {t.review_status !== 'delete_pending' && (() => {
-                                  const { effectivelyReconciled } = getTransactionReconcileLock(t, reconcileLookup);
-                                  const lockBlockedForNonSenior = effectivelyReconciled && !isSenior;
-                                  return (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteTx(t)}
-                                      className={`rounded-lg p-1.5 transition-colors ${
-                                        lockBlockedForNonSenior
-                                          ? 'text-gray-300 hover:bg-gray-100 cursor-not-allowed'
-                                          : 'text-gray-400 hover:bg-rose-50 hover:text-rose-600'
-                                      }`}
-                                      title={
-                                        lockBlockedForNonSenior
-                                          ? 'با بانک تطبیق شده؛ برای حذف ابتدا تطبیق باید لغو شود'
-                                          : effectivelyReconciled && isSenior
-                                          ? 'لغو تطبیق بانکی و حذف سند'
-                                          : t.review_status === 'approved' && !isSenior
-                                          ? 'درخواست حذف'
-                                          : 'حذف تراکنش'
-                                      }
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  );
-                                })()}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop table (fixed layout, no horizontal scroll) */}
+                  <div className="hidden sm:block">
+                    <table className="w-full table-fixed text-right text-xs">
+                      <thead>
+                        <tr className="border-b border-[#e5dde8] text-gray-400 font-bold">
+                          <th className="pb-3 text-center w-10">ردیف</th>
+                          <th className="pb-3 w-24">تاریخ</th>
+                          <th className="pb-3">شرح</th>
+                          <th className="pb-3 text-center w-16">نوع</th>
+                          <th className="pb-3 text-left w-28">بدهکار (ریال)</th>
+                          <th className="pb-3 text-left w-28">بستانکار (ریال)</th>
+                          <th className="pb-3 text-center w-24">عملیات</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#f2eaf3]">
+                        {studentTxs.map((t, idx) => {
+                          const isDebt = t.kind === 'شهریه_بدهی';
+                          const isDiscount = t.kind === 'تخفیف_شهریه' || String(t.payment_method || '').includes('تخفیف');
+                          const typeLabel = isDebt ? 'بدهی' : isDiscount ? 'تخفیف' : 'پرداخت';
+                          const typeColor = isDebt ? 'text-rose-700' : isDiscount ? 'text-amber-700' : 'text-teal-700';
+                          return (
+                            <tr key={t.id} className="hover:bg-[#fcfaff]">
+                              <td className="py-3 text-center text-gray-400 font-mono tabular-nums">{idx + 1}</td>
+                              <td className="py-3 font-mono tabular-nums font-medium text-gray-600">
+                                {jalaliFromGregorian(t.date)}
+                              </td>
+                              <td className="py-3 break-words min-w-0 pl-2">
+                                <span className="font-semibold text-gray-900">{t.description || t.comment || '—'}</span>
+                                {t.tracking_code && (
+                                  <span className="text-gray-400 mr-2 font-mono text-[11px] break-all">({t.tracking_code})</span>
+                                )}
+
+                                {t.attachment_url && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedAttachment({ url: t.attachment_url!, title: `پیوست گردش حساب شماره ${t.id}` })}
+                                    className="mt-2 flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50/70 p-1.5 text-indigo-800"
+                                  >
+                                    <AttachmentImg src={t.attachment_url} alt="پیش‌نمایش پیوست گردش حساب" loading="lazy" className="w-12 h-12 rounded-md object-cover border border-gray-200 bg-white" onError={(event) => { event.currentTarget.style.display = 'none'; }} />
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold"><ImageIcon className="w-3.5 h-3.5" /> مشاهده پیوست</span>
+                                  </button>
+                                )}
+                              </td>
+                              <td className={`py-3 text-center font-bold text-[11px] ${typeColor}`}>
+                                {typeLabel}
+                              </td>
+                              <td className="py-3 text-left font-mono tabular-nums font-bold text-gray-900">
+                                {isDebt ? formatRial(t.amount) : '—'}
+                              </td>
+                              <td className="py-3 text-left font-mono tabular-nums font-bold text-teal-700">
+                                {!isDebt ? formatRial(t.amount) : '—'}
+                              </td>
+                              <td className="py-3">
+                                <div className="flex items-center justify-center gap-1">
+                                  {(() => {
+                                    const permission = editability(t);
+                                    return permission.ok ? (
+                                      <button type="button" onClick={() => handleEditTx(t)} className="rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1.5 text-[10px] font-bold text-indigo-800 inline-flex items-center gap-1 whitespace-nowrap">
+                                        <Pencil className="w-3 h-3" /> ویرایش
+                                      </button>
+                                    ) : permission.reason ? (
+                                      <button type="button" onClick={() => setActionNotice(permission.reason!)} title={permission.reason} className="p-1.5 text-gray-400"><Lock className="w-3.5 h-3.5" /></button>
+                                    ) : null;
+                                  })()}
+                                  {t.review_status !== 'delete_pending' && (() => {
+                                    const { effectivelyReconciled } = getTransactionReconcileLock(t, reconcileLookup);
+                                    const lockBlockedForNonSenior = effectivelyReconciled && !isSenior;
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteTx(t)}
+                                        className={`rounded-lg p-1.5 transition-colors ${
+                                          lockBlockedForNonSenior
+                                            ? 'text-gray-300 hover:bg-gray-100 cursor-not-allowed'
+                                            : 'text-gray-400 hover:bg-rose-50 hover:text-rose-600'
+                                        }`}
+                                        title={
+                                          lockBlockedForNonSenior
+                                            ? 'با بانک تطبیق شده؛ برای حذف ابتدا تطبیق باید لغو شود'
+                                            : effectivelyReconciled && isSenior
+                                            ? 'لغو تطبیق بانکی و حذف سند'
+                                            : t.review_status === 'approved' && !isSenior
+                                            ? 'درخواست حذف'
+                                            : 'حذف تراکنش'
+                                        }
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    );
+                                  })()}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
           </div>

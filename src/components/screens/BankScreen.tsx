@@ -35,6 +35,8 @@ import {
   ShieldCheck,
   Zap,
   Trash2,
+  SlidersHorizontal,
+  ChevronLeft,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { postToAppsScript } from '../../services/googleSheets';
@@ -111,6 +113,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     addExpense,
     addTuitionPayment,
     categories,
+    accentColor,
     setCurrentScreen,
     refreshBankData,
   } = useApp();
@@ -144,6 +147,10 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
   // Notices & Alerts
   const [bannerNotice, setBannerNotice] = useState<{ text: string; type: 'success' | 'info' | 'error' } | null>(null);
+
+  // Collapsible secondary drawers to keep the reconciliation workspace calm
+  const [showToolsMenu, setShowToolsMenu] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
 
   // Pagination for heavy lists
   const [visibleCount, setVisibleCount] = useState(60);
@@ -1320,36 +1327,85 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     }
   };
 
+  const showFilterToolbar = activeTab !== 'todo' && activeTab !== 'terminals_cards';
+  const tabs: Array<{ id: typeof activeTab; label: string; count?: number; tone?: string }> = [
+    { id: 'todo', label: 'اقدام لازم', count: accountReport.unregisteredCount || undefined, tone: 'text-amber-700' },
+    { id: 'unmatched', label: 'صف انتظار', count: stats.unmatchedCount || undefined, tone: 'text-amber-700' },
+    { id: 'daily', label: 'گردش روزانه', count: dailyGroups.length || undefined },
+    { id: 'fees', label: 'کارمزدها', count: feeRows.length || undefined },
+    { id: 'matched', label: 'تطبیق‌یافته', count: stats.matchedCount || undefined, tone: 'text-teal-700' },
+    { id: 'statement', label: 'صورت مغایرت' },
+    ...(isSenior ? [{ id: 'terminals_cards' as const, label: 'کارت و پوز' }] : []),
+  ];
+
   return (
-    <div className="min-h-screen bg-[#fcfafd] pb-24 text-gray-800">
+    <div className="min-h-screen bg-[#f4f6f9] pb-24 text-slate-800 overflow-x-hidden">
       <Header title={`تطبیق حساب: ${account.name}`} onBack={onBack} />
 
-      <main className="max-w-6xl mx-auto px-3 sm:px-5 py-6 space-y-6">
+      <main className="max-w-5xl mx-auto px-3 sm:px-5 py-5 space-y-4 min-w-0">
 
-        {/* TOP HERO BANNER & STATS */}
-        <section className="bg-gradient-to-l from-[#4e164e] via-[#62205f] to-[#782874] rounded-3xl p-5 sm:p-7 text-white shadow-xl relative overflow-hidden">
-          <div className="absolute top-0 right-0 -mt-10 -mr-10 w-48 h-48 bg-white/5 rounded-full blur-2xl pointer-events-none" />
-
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
-            <div className="space-y-2 max-w-2xl">
-              <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-amber-300 text-xs font-bold transition-all">
+        {/* ACCOUNT SUMMARY & PRIMARY ACTIONS */}
+        <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="min-w-0 space-y-1">
+              <button
+                type="button"
+                onClick={onBack}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-900 transition-colors"
+              >
                 <ChevronDown className="w-3.5 h-3.5 rotate-90" />
-                <span>همه‌ی حساب‌های بانکی</span>
+                <span>همه حساب‌های بانکی</span>
               </button>
-              <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight flex items-center gap-2">
-                <Landmark className="w-6 h-6 text-amber-300" />
-                {account.name}
-              </h1>
-              <p className="text-xs sm:text-sm text-purple-100 leading-relaxed">
-                {account.bank_name} · حساب {account.account_number}. اکسل پوز و اکسل صورتحساب را جداگانه وارد کنید؛ تطبیق خودکار انجام می‌شود و باقی‌مانده به مدیر مربوط اطلاع داده می‌شود.
-              </p>
+              <h1 className="text-lg sm:text-xl font-bold text-slate-900 truncate">{account.name}</h1>
+              <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                <span>{account.bank_name}</span>
+                <span aria-hidden="true">·</span>
+                <span dir="ltr">{account.account_number}</span>
+              </div>
             </div>
 
-            {/* Quick Action Buttons Group */}
-            <div className="flex flex-wrap items-center gap-2.5">
-              {isSenior && (
-                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-2xl bg-white/10 border border-white/20 text-white text-xs font-bold" title="ردیف‌های قدیمی‌تر از این تاریخ هنگام ورود رد می‌شوند">
-                  <span>ورود از تاریخ</span>
+            {isSenior && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <label
+                  className={`cursor-pointer min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 rounded-xl text-white font-bold text-xs hover:opacity-90 active:scale-95 transition-all whitespace-nowrap ${importBusy ? 'opacity-60 pointer-events-none' : ''}`}
+                  style={{ backgroundColor: accentColor }}
+                >
+                  <Upload className="w-4 h-4 shrink-0" />
+                  <span>{importBusy === 'pos' ? 'در حال خواندن…' : 'ورود پوز'}</span>
+                  <input type="file" accept=".xlsx,.xls" onChange={importFile('pos')} className="hidden" />
+                </label>
+
+                <label
+                  className={`cursor-pointer min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs active:scale-95 transition-all whitespace-nowrap ${importBusy ? 'opacity-60 pointer-events-none' : ''}`}
+                >
+                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                  <span>{importBusy === 'statement' ? 'در حال خواندن…' : 'ورود صورتحساب'}</span>
+                  <input type="file" accept=".xlsx,.xls" onChange={importFile('statement')} className="hidden" />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => setShowToolsMenu((v) => !v)}
+                  className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
+                    showToolsMenu
+                      ? 'bg-slate-100 border-slate-300 text-slate-900'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                  aria-expanded={showToolsMenu}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  <span>ابزارها</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Collapsible Data & Maintenance Tools */}
+          {isSenior && showToolsMenu && (
+            <div className="border-t border-slate-100 bg-slate-50/80 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
+                  <span>شروع ورود اکسل از تاریخ:</span>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -1357,26 +1413,58 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                     value={importFromJalali}
                     onChange={(e) => changeImportFrom(e.target.value)}
                     placeholder="1405/08/01"
-                    className="w-24 rounded-lg bg-white text-gray-800 px-2 py-1 text-xs text-center font-bold outline-none"
+                    className="w-28 min-h-[36px] rounded-xl bg-white border border-slate-200 text-slate-900 px-2.5 text-xs text-center font-semibold tabular-nums outline-none focus:border-slate-400"
                   />
                 </label>
-              )}
-              {isSenior && (
-                <label className={`cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white text-[#62205f] font-black text-xs shadow-md hover:bg-purple-50 active:scale-95 transition-all ${importBusy ? 'opacity-60 pointer-events-none' : ''}`}>
-                  <Upload className="w-4 h-4 text-purple-700" />
-                  <span>{importBusy === 'pos' ? 'در حال خواندن…' : 'ورود اکسل پوز'}</span>
-                  <input type="file" accept=".xlsx,.xls" onChange={importFile('pos')} className="hidden" />
-                </label>
-              )}
-              {isSenior && (
-                <label className={`cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white text-[#62205f] font-black text-xs shadow-md hover:bg-purple-50 active:scale-95 transition-all ${importBusy ? 'opacity-60 pointer-events-none' : ''}`}>
-                  <FileSpreadsheet className="w-4 h-4 text-purple-700" />
-                  <span>{importBusy === 'statement' ? 'در حال خواندن…' : 'ورود اکسل صورتحساب'}</span>
-                  <input type="file" accept=".xlsx,.xls" onChange={importFile('statement')} className="hidden" />
-                </label>
-              )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSmartReconcile}
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-800 font-semibold text-xs transition-colors"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
+                    <span>تطبیق خودکار مجدد</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => autoRegisterAllBankFees()}
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-800 font-semibold text-xs transition-colors"
+                  >
+                    <Zap className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                    <span>ثبت خودکار کارمزدها</span>
+                  </button>
+                </div>
+              </div>
 
-              {isSenior && (
+              <div className="pt-2.5 border-t border-slate-200/70 flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-medium text-slate-500 ml-1">نگهداری و پاک‌سازی:</span>
+                <button
+                  type="button"
+                  onClick={dedupeAccountRows}
+                  disabled={todoBusy}
+                  className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-white border border-slate-200 hover:border-amber-300 hover:bg-amber-50 text-slate-700 hover:text-amber-900 text-[11px] font-semibold disabled:opacity-50 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>حذف تکراری‌ها</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={dedupeFeeRowsByIdentifier}
+                  disabled={todoBusy}
+                  className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 text-slate-700 hover:text-indigo-900 text-[11px] font-semibold disabled:opacity-50 transition-colors"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>یکسان‌سازی کارمزدها</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={purgeAccountRows}
+                  disabled={todoBusy}
+                  className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-white border border-slate-200 hover:border-rose-300 hover:bg-rose-50 text-rose-700 text-[11px] font-semibold disabled:opacity-50 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>پاک‌سازی تطبیق‌نشده‌ها</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -1384,342 +1472,191 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                     clearImportedBankTransactions();
                     setBannerNotice({ text: 'اطلاعات واردشده از اکسل بانک و پوز از این دستگاه پاک شد. اسناد حسابداری و اطلاعات مشترک دست‌نخورده ماندند.', type: 'success' });
                   }}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-rose-100 hover:bg-rose-200 border border-rose-200 text-rose-800 font-black text-xs shadow-sm active:scale-95 transition-all"
-                  title="پاک‌سازی ردیف‌های واردشده از اکسل در همین دستگاه"
+                  className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-white border border-slate-200 hover:border-rose-300 hover:bg-rose-50 text-rose-700 text-[11px] font-semibold transition-colors"
                 >
-                  <Trash2 className="w-4 h-4" />
-                  <span>صفر کردن اطلاعات اکسل</span>
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>صفر کردن کش اکسل</span>
                 </button>
-              )}
-
-              {isSenior && (
-                <button
-                  type="button"
-                  onClick={dedupeAccountRows}
-                  disabled={todoBusy}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-amber-100 hover:bg-amber-200 border border-amber-200 text-amber-900 font-black text-xs shadow-sm active:scale-95 transition-all disabled:opacity-60"
-                  title="حذف ردیف‌های تکراریِ همین حساب (مثلاً وقتی یک فایل دو بار وارد شده)"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span>حذف ردیف‌های تکراری</span>
-                </button>
-              )}
-
-              {isSenior && (
-                <button
-                  type="button"
-                  onClick={dedupeFeeRowsByIdentifier}
-                  disabled={todoBusy}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-indigo-100 hover:bg-indigo-200 border border-indigo-200 text-indigo-900 font-black text-xs shadow-sm active:scale-95 transition-all disabled:opacity-60"
-                  title="حفظ یک ردیف از کارمزدهای دارای شناسه بانکی یکسان و حذف نسخه‌های تکراریِ بدون پیوند"
-                >
-                  <Layers className="w-4 h-4" />
-                  <span>یکسان‌سازی کلی کارمزدها</span>
-                </button>
-              )}
-
-              {isSenior && (
-                <button
-                  type="button"
-                  onClick={purgeAccountRows}
-                  disabled={todoBusy}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-rose-100 hover:bg-rose-200 border border-rose-200 text-rose-800 font-black text-xs shadow-sm active:scale-95 transition-all disabled:opacity-60"
-                  title="پاک‌کردن ردیف‌های تطبیق‌نشده‌ی این حساب از Google Sheets برای ورود دوباره"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span>پاک‌سازی ردیف‌های تطبیق‌نشده</span>
-                </button>
-              )}
-
-              {isSenior && (
-                <button
-                  type="button"
-                  onClick={handleSmartReconcile}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-purple-900/60 hover:bg-purple-900 border border-purple-300/30 text-white font-bold text-xs shadow-sm active:scale-95 transition-all backdrop-blur-md"
-                >
-                  <Sparkles className="w-4 h-4 text-amber-300" />
-                  <span>اجرای دوباره‌ی تطبیق خودکار</span>
-                </button>
-              )}
-
-              {isSenior && (
-                <button
-                  type="button"
-                  onClick={() => autoRegisterAllBankFees()}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-600 text-amber-950 font-black text-xs shadow-md active:scale-95 transition-all"
-                  title="شناسایی کارمزدهای پایا، ساتنا، آبونمان و ثبت فوری در هزینه‌ها"
-                >
-                  <Zap className="w-4 h-4" />
-                  <span>ثبت خودکار کارمزدها در هزینه‌ها</span>
-                </button>
-              )}
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* KPI Stat Cards Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-6 mt-6 border-t border-white/10">
-            <div
+          {/* Clean 4-Column KPI Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 border-t border-slate-100 divide-y sm:divide-y-0 divide-x divide-x-reverse divide-slate-100">
+            <button
+              type="button"
               onClick={() => setActiveTab('unmatched')}
-              className={`p-3 rounded-2xl cursor-pointer transition-all ${
-                activeTab === 'unmatched' ? 'bg-white/20 ring-2 ring-amber-400' : 'bg-white/10 hover:bg-white/15'
-              }`}
+              className={`px-4 py-3 text-right transition-colors ${activeTab === 'unmatched' ? 'bg-slate-50' : 'hover:bg-slate-50/70'}`}
             >
-              <div className="flex items-center justify-between text-xs text-purple-200">
-                <span>در انتظار اقدام مدیر</span>
-                <AlertCircle className="w-4 h-4 text-amber-400" />
+              <div className="text-[11px] text-slate-500">در انتظار اقدام</div>
+              <div className="text-base sm:text-lg font-bold text-amber-700 mt-0.5 tabular-nums">
+                {stats.unmatchedCount.toLocaleString('fa-IR')} <span className="text-[11px] font-normal text-slate-500">ردیف</span>
               </div>
-              <div className="text-lg sm:text-2xl font-black mt-1 text-white">
-                {stats.unmatchedCount.toLocaleString('fa-IR')} <span className="text-xs font-normal">ردیف</span>
-              </div>
-            </div>
+            </button>
 
-            <div
+            <button
+              type="button"
               onClick={() => setActiveTab('daily')}
-              className={`p-3 rounded-2xl cursor-pointer transition-all ${
-                activeTab === 'daily' ? 'bg-white/20 ring-2 ring-emerald-400' : 'bg-white/10 hover:bg-white/15'
-              }`}
+              className={`px-4 py-3 text-right transition-colors ${activeTab === 'daily' ? 'bg-slate-50' : 'hover:bg-slate-50/70'}`}
             >
-              <div className="flex items-center justify-between text-xs text-purple-200">
-                <span>واریزی و ورودی پوز</span>
-                <ArrowDownLeft className="w-4 h-4 text-emerald-400" />
+              <div className="text-[11px] text-slate-500">واریزی و پوز</div>
+              <div className="text-sm sm:text-base font-bold text-teal-700 mt-0.5 tabular-nums truncate">
+                {formatRial(stats.totalIn)} <span className="text-[11px] font-normal text-slate-500">ریال</span>
               </div>
-              <div className="text-base sm:text-xl font-black mt-1 text-emerald-300">
-                {formatRial(stats.totalIn)} <span className="text-xs font-normal">ریال</span>
-              </div>
-            </div>
+            </button>
 
-            <div
+            <button
+              type="button"
               onClick={() => setActiveTab('daily')}
-              className={`p-3 rounded-2xl cursor-pointer transition-all ${
-                activeTab === 'daily' ? 'bg-white/20 ring-2 ring-rose-400' : 'bg-white/10 hover:bg-white/15'
-              }`}
+              className="px-4 py-3 text-right hover:bg-slate-50/70 transition-colors"
             >
-              <div className="flex items-center justify-between text-xs text-purple-200">
-                <span>برداشت و تن‌خواه</span>
-                <ArrowUpRight className="w-4 h-4 text-rose-400" />
+              <div className="text-[11px] text-slate-500">برداشت و تن‌خواه</div>
+              <div className="text-sm sm:text-base font-bold text-rose-700 mt-0.5 tabular-nums truncate">
+                {formatRial(stats.totalOut)} <span className="text-[11px] font-normal text-slate-500">ریال</span>
               </div>
-              <div className="text-base sm:text-xl font-black mt-1 text-rose-300">
-                {formatRial(stats.totalOut)} <span className="text-xs font-normal">ریال</span>
-              </div>
-            </div>
+            </button>
 
-            <div
+            <button
+              type="button"
               onClick={() => setActiveTab('fees')}
-              className={`p-3 rounded-2xl cursor-pointer transition-all ${
-                activeTab === 'fees' ? 'bg-white/20 ring-2 ring-blue-400' : 'bg-white/10 hover:bg-white/15'
-              }`}
+              className={`px-4 py-3 text-right transition-colors ${activeTab === 'fees' ? 'bg-slate-50' : 'hover:bg-slate-50/70'}`}
             >
-              <div className="flex items-center justify-between text-xs text-purple-200">
-                <span>کارمزدهای بانکی</span>
-                <Building className="w-4 h-4 text-blue-300" />
+              <div className="text-[11px] text-slate-500">کارمزدهای بانکی</div>
+              <div className="text-sm sm:text-base font-bold text-slate-800 mt-0.5 tabular-nums truncate">
+                {formatRial(stats.totalFees)} <span className="text-[11px] font-normal text-slate-500">ریال</span>
               </div>
-              <div className="text-base sm:text-xl font-black mt-1 text-blue-200">
-                {formatRial(stats.totalFees)} <span className="text-xs font-normal">ریال</span>
-              </div>
-            </div>
+            </button>
           </div>
         </section>
 
-        {/* USER NOTICE BANNER */}
+        {/* NOTICE BANNER */}
         {bannerNotice && (
           <div
-            className={`p-4 rounded-2xl flex items-center justify-between gap-3 text-xs sm:text-sm font-bold shadow-sm transition-all ${
+            className={`px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-xs sm:text-sm font-medium border ${
               bannerNotice.type === 'success'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
+                ? 'bg-teal-50 text-teal-900 border-teal-200'
                 : bannerNotice.type === 'error'
-                ? 'bg-rose-50 text-rose-900 border border-rose-200'
-                : 'bg-blue-50 text-blue-900 border border-blue-200'
+                ? 'bg-rose-50 text-rose-900 border-rose-200'
+                : 'bg-sky-50 text-sky-900 border-sky-200'
             }`}
           >
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-5 h-5 shrink-0" />
-              <span>{bannerNotice.text}</span>
+            <div className="flex items-start gap-2 min-w-0">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="break-words min-w-0">{bannerNotice.text}</span>
             </div>
             <button
               type="button"
               onClick={() => setBannerNotice(null)}
-              className="p-1 rounded-lg hover:bg-black/5 active:scale-90"
+              className="p-1 rounded-lg hover:bg-black/5 shrink-0"
+              aria-label="بستن اعلان"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
 
-        {/* WORKFLOW NAVIGATION TABS */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 pb-3">
-          <button
-            type="button"
-            onClick={() => setActiveTab('todo')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-xs sm:text-sm transition-all shadow-xs ${
-              activeTab === 'todo'
-                ? 'bg-[#62205f] text-white shadow-md'
-                : 'bg-white text-gray-600 hover:bg-purple-50 border border-gray-200'
-            }`}
-          >
-            <Sparkles className="w-4 h-4 text-amber-400" />
-            <span>اقدام لازم (ثبت‌نشده‌ها)</span>
-            {accountReport.unregisteredCount > 0 && (
-              <span className="px-2 py-0.5 rounded-full text-xs font-mono font-black bg-amber-400 text-amber-950">
-                {accountReport.unregisteredCount}
-              </span>
-            )}
-          </button>
+        {/* CLEAN SINGLE-LINE TAB BAR */}
+        <nav className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 -mx-1 px-1" aria-label="بخش‌های تطبیق بانک">
+          {tabs.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`relative shrink-0 whitespace-nowrap px-3.5 py-2.5 text-xs sm:text-sm font-semibold border-b-2 transition-colors ${
+                  active
+                    ? 'text-slate-900 font-bold'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+                style={active ? { borderBottomColor: accentColor, color: accentColor } : undefined}
+              >
+                <span>{tab.label}</span>
+                {tab.count !== undefined && (
+                  <span className={`mr-1.5 text-[11px] tabular-nums ${active ? 'opacity-80' : tab.tone || 'text-slate-400'}`}>
+                    {tab.count.toLocaleString('fa-IR')}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('unmatched')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-xs sm:text-sm transition-all shadow-xs ${
-              activeTab === 'unmatched'
-                ? 'bg-[#62205f] text-white shadow-md'
-                : 'bg-white text-gray-600 hover:bg-purple-50 border border-gray-200'
-            }`}
-          >
-            <AlertCircle className="w-4 h-4 text-amber-400" />
-            <span>در انتظار اقدام مدیر</span>
-            {stats.unmatchedCount > 0 && (
-              <span className="px-2 py-0.5 rounded-full text-xs font-mono font-black bg-amber-400 text-amber-950">
-                {stats.unmatchedCount}
-              </span>
-            )}
-          </button>
+        {/* COMPACT SEARCH & FILTER TOOLBAR (only on list/report tabs) */}
+        {showFilterToolbar && (
+          <div className="bg-white rounded-2xl p-3 border border-slate-200 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <PersianSearchInput
+                value={searchQuery}
+                onChange={setSearchQuery}
+                placeholder="جستجو با پیگیری، شماره کارت، نام یا مبلغ..."
+                className="flex-1 min-w-0"
+                buttonLabel="جستجو"
+              />
+              <button
+                type="button"
+                onClick={() => setShowFilters((v) => !v)}
+                className={`md:hidden min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 ${
+                  showFilters || selectedSchoolId !== 0 || streamFilter !== 'all' || dateFilter !== 'all'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-200'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>فیلتر</span>
+              </button>
+              <button
+                type="button"
+                onClick={exportStatementToExcel}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold border border-slate-200 shrink-0 whitespace-nowrap"
+                title="خروجی اکسل مغایرت"
+              >
+                <Download className="w-3.5 h-3.5 text-teal-700" />
+                <span className="hidden sm:inline">اکسل مغایرت</span>
+              </button>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('daily')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-xs sm:text-sm transition-all shadow-xs ${
-              activeTab === 'daily'
-                ? 'bg-[#62205f] text-white shadow-md'
-                : 'bg-white text-gray-600 hover:bg-purple-50 border border-gray-200'
-            }`}
-          >
-            <CalendarDays className="w-4 h-4 text-purple-300" />
-            <span>گردش روز به روز صورتحساب</span>
-            <span className="px-2 py-0.5 rounded-full text-xs font-mono bg-purple-100 text-purple-900">
-              {dailyGroups.length} روز
-            </span>
-          </button>
+            <div className={`${showFilters ? 'grid' : 'hidden'} md:flex grid-cols-1 sm:grid-cols-3 md:flex-wrap items-center gap-2`}>
+              {isSenior && (
+                <SchoolSelect
+                  schools={schools}
+                  value={selectedSchoolId}
+                  onChange={(value) => setSelectedSchoolId(Number(value))}
+                  className="text-xs min-h-[38px] py-1.5 px-3 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:border-slate-400 font-medium"
+                  includeAll
+                  allValue={0}
+                  allLabel="همه مدارس"
+                />
+              )}
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('fees')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-xs sm:text-sm transition-all shadow-xs ${
-              activeTab === 'fees'
-                ? 'bg-[#62205f] text-white shadow-md'
-                : 'bg-white text-gray-600 hover:bg-purple-50 border border-gray-200'
-            }`}
-          >
-            <Zap className="w-4 h-4 text-amber-500" />
-            <span>کارمزدهای بانکی خودکار</span>
-            <span className="px-2 py-0.5 rounded-full text-xs font-mono bg-amber-100 text-amber-900">
-              {feeRows.length}
-            </span>
-          </button>
+              <select
+                value={streamFilter}
+                onChange={(e) => setStreamFilter(e.target.value as any)}
+                className="text-xs min-h-[38px] py-1.5 px-3 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:border-slate-400 font-medium"
+              >
+                <option value="all">همه جریان‌ها</option>
+                <option value="pos">پایانه‌های پوز</option>
+                <option value="petty">کارت‌های تن‌خواه</option>
+                <option value="fees">کارمزدهای بانکی</option>
+                <option value="other">سایر انتقال‌ها</option>
+              </select>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('matched')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-xs sm:text-sm transition-all shadow-xs ${
-              activeTab === 'matched'
-                ? 'bg-[#62205f] text-white shadow-md'
-                : 'bg-white text-gray-600 hover:bg-purple-50 border border-gray-200'
-            }`}
-          >
-            <CheckCheck className="w-4 h-4 text-emerald-500" />
-            <span>تطبیق‌یافته و ثبت‌شده</span>
-            <span className="px-2 py-0.5 rounded-full text-xs font-mono bg-emerald-100 text-emerald-900">
-              {stats.matchedCount}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('statement')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-xs sm:text-sm transition-all shadow-xs ${
-              activeTab === 'statement'
-                ? 'bg-[#62205f] text-white shadow-md'
-                : 'bg-white text-gray-600 hover:bg-purple-50 border border-gray-200'
-            }`}
-          >
-            <Calculator className="w-4 h-4 text-blue-500" />
-            <span>صورت مغایرت و تراز</span>
-          </button>
-
-          {isSenior && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('terminals_cards')}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-xs sm:text-sm transition-all shadow-xs ${
-                activeTab === 'terminals_cards'
-                  ? 'bg-[#62205f] text-white shadow-md'
-                  : 'bg-white text-gray-600 hover:bg-purple-50 border border-gray-200'
-              }`}
-            >
-              <CreditCard className="w-4 h-4 text-indigo-500" />
-              <span>پایانه‌ها و کارت‌های تن‌خواه</span>
-            </button>
-          )}
-        </div>
-
-        {/* TOOLBAR: FILTERS, SEARCH, SCHOOL SELECTOR */}
-        <div className="bg-white rounded-3xl p-4 border border-gray-100 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5 flex-1">
-            {/* Search Input */}
-            <PersianSearchInput
-              value={searchQuery}
-              onChange={setSearchQuery}
-              placeholder="جستجو با کد پیگیری، شماره کارت، مبلغ..."
-              className="min-w-[220px] flex-1 max-w-md"
-              buttonLabel="جستجو"
-            />
-
-            {/* School Selector (for Senior) */}
-            {isSenior && (
-              <SchoolSelect schools={schools} value={selectedSchoolId} onChange={(value) => setSelectedSchoolId(Number(value))} className="text-xs py-2 px-3 rounded-xl bg-gray-50 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-purple-400 font-bold" includeAll allValue={0} allLabel={`🏢 تمام مدارس و مراکز (همه)`} />
-            )}
-
-            {/* Stream Selector */}
-            <select
-              value={streamFilter}
-              onChange={(e) => setStreamFilter(e.target.value as any)}
-              className="text-xs py-2 px-3 rounded-xl bg-gray-50 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-purple-400"
-            >
-              <option value="all">دسته تراکنش: همه جریان‌ها</option>
-              <option value="pos">🏷️ فقط پایانه‌های پوز مدارس</option>
-              <option value="petty">💳 فقط کارت‌های تن‌خواه مدیران</option>
-              <option value="fees">🏦 فقط کارمزدهای بانکی</option>
-              <option value="other">🔁 واریزی‌ها و سایر انتقال‌ها</option>
-            </select>
-
-            {/* Date Quick Filter */}
-            <select
-              value={dateFilter}
-              onChange={(e) => setDateFilter(e.target.value as any)}
-              className="text-xs py-2 px-3 rounded-xl bg-gray-50 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-purple-400"
-            >
-              <option value="all">تاریخ: کل دوره</option>
-              <option value="today">امروز</option>
-              <option value="yesterday">دیروز</option>
-              <option value="week">۷ روز اخیر</option>
-              <option value="month">ماه جاری</option>
-            </select>
+              <select
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value as any)}
+                className="text-xs min-h-[38px] py-1.5 px-3 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:border-slate-400 font-medium"
+              >
+                <option value="all">کل دوره</option>
+                <option value="today">امروز</option>
+                <option value="yesterday">دیروز</option>
+                <option value="week">۷ روز اخیر</option>
+                <option value="month">ماه جاری</option>
+              </select>
+            </div>
           </div>
+        )}
 
-          {/* Right helper buttons */}
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={exportStatementToExcel}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold border border-emerald-200 transition-all"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-              <span>خروجی اکسل مغایرت</span>
-            </button>
-          </div>
-        </div>
-
-        {/* ========================================================================= */}
-        {/* TAB 1: UNMATCHED INBOX (صندوق در انتظار اقدام مدیر)                       */}
-        {/* ========================================================================= */}
+        {/* TAB 1: TODO PANEL */}
         {activeTab === 'todo' && (
           <BankTodoPanel
             report={accountReport}
@@ -1736,6 +1673,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
             schools={schools}
             busy={todoBusy}
             isSenior={isSenior}
+            accentColor={accentColor}
             onResolve={openResolveModal}
             onNotify={notifyManagers}
             onRegisterTerminal={registerTerminalForSchool}
@@ -1744,26 +1682,16 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         )}
 
         {activeTab === 'unmatched' && (
-          <section className="space-y-4">
-            <div className="bg-amber-50/70 border border-amber-200 rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                <div>
-                  <h3 className="font-extrabold text-amber-950 text-sm sm:text-base">
-                    صندوق تراکنش‌های در انتظار اقدام مدیر ({unmatchedRows.length} ردیف)
-                  </h3>
-                  <p className="text-xs text-amber-800 leading-relaxed mt-0.5">
-                    این وقایع در صورتحساب یا گزارش پوز ثبت شده‌اند اما هنوز در دفاتر نرم‌افزار به نام دانش‌آموز یا سرفصل هزینه ثبت نشده‌اند.
-                    با کلیک بر روی «تعیین تکلیف»، در چند ثانیه آن را در دفاتر ثبت نمایید.
-                  </p>
-                </div>
+          <section className="space-y-3">
+            <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs sm:text-sm font-bold text-slate-900 tabular-nums">
+                صف انتظار تطبیق · {unmatchedRows.length.toLocaleString('fa-IR')} ردیف
               </div>
-
               {isSenior && unmatchedRows.length > 0 && (
                 <button
                   type="button"
                   onClick={handleSmartReconcile}
-                  className="shrink-0 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs"
+                  className="min-h-[36px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs transition-colors"
                 >
                   تطبیق خودکار مجدد
                 </button>
@@ -1771,142 +1699,112 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
             </div>
 
             {unmatchedRows.length === 0 ? (
-              <div className="bg-white rounded-3xl p-12 text-center border border-gray-100 space-y-3">
-                <div className="w-16 h-16 rounded-3xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
-                  <CheckCheck className="w-8 h-8" />
-                </div>
-                <h3 className="text-base font-black text-gray-800">وضعیت فوق‌العاده! هیچ تراکنش بلاتکلیفی وجود ندارد</h3>
-                <p className="text-xs text-gray-500 max-w-md mx-auto leading-relaxed">
-                  تمامی تراکنش‌های بارگذاری‌شده بانکی، مبالغ پوز و تن‌خواه‌ها در دفاتر حسابداری ثبت و متناظر شده‌اند.
-                </p>
+              <div className="bg-white rounded-2xl p-10 text-center border border-slate-200 space-y-2">
+                <CheckCheck className="w-8 h-8 text-teal-600 mx-auto" />
+                <h3 className="text-sm font-bold text-slate-900">هیچ تراکنش بلاتکلیفی وجود ندارد</h3>
+                <p className="text-xs text-slate-500">همه ردیف‌های این حساب در دفاتر ثبت و تطبیق شده‌اند.</p>
               </div>
             ) : (
-              <div className="space-y-3">
-                {unmatchedRows.slice(0, visibleCount).map((row) => (
-                  <div
-                    key={row.id}
-                    className="bg-white rounded-3xl p-4 sm:p-5 border border-amber-200/80 shadow-xs hover:shadow-md transition-all flex flex-col md:flex-row md:items-center justify-between gap-4"
-                  >
-                    {/* Left Meta & Identification */}
-                    <div className="space-y-2 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {/* Stream Badge */}
-                        {row.stream === 'pos' && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-purple-100 text-purple-900 text-xs font-bold">
-                            <Tag className="w-3.5 h-3.5" />
-                            <span>پایانه پوز شهریه</span>
-                          </span>
-                        )}
-                        {row.stream === 'petty' && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-blue-100 text-blue-900 text-xs font-bold">
-                            <CreditCard className="w-3.5 h-3.5" />
-                            <span>کارت تن‌خواه مدیر</span>
-                          </span>
-                        )}
-                        {row.stream === 'fees' && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-rose-100 text-rose-900 text-xs font-bold">
-                            <Zap className="w-3.5 h-3.5" />
-                            <span>کارمزد بانکی</span>
-                          </span>
-                        )}
-                        {row.stream === 'other' && !isShaparakAggregateRow(row) && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-gray-100 text-gray-800 text-xs font-bold">
-                            <ArrowRightLeft className="w-3.5 h-3.5" />
-                            <span>انتقال بانکی</span>
-                          </span>
-                        )}
-                        {isShaparakAggregateRow(row) && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-100 text-amber-900 text-xs font-bold">
-                            <Tag className="w-3.5 h-3.5" />
-                            <span>تجمیعی شاپرک · ریز تراکنش‌ها وارد نشده</span>
-                          </span>
-                        )}
-                        {row.shaparak === 'detail_covered' && (
-                          <span className="px-2.5 py-1 rounded-xl bg-gray-100 text-gray-700 text-xs font-bold">جزو یک واریز تجمیعی</span>
-                        )}
+              <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden divide-y divide-slate-100">
+                {unmatchedRows.slice(0, visibleCount).map((row) => {
+                  const streamLabel = isShaparakAggregateRow(row)
+                    ? 'تجمیعی شاپرک'
+                    : row.shaparak === 'detail_covered'
+                    ? 'جزو تجمیعی'
+                    : row.stream === 'pos'
+                    ? 'پایانه پوز'
+                    : row.stream === 'petty'
+                    ? 'کارت تن‌خواه'
+                    : row.stream === 'fees'
+                    ? 'کارمزد بانکی'
+                    : 'انتقال بانکی';
+                  const reason = isShaparakAggregateRow(row) ? null : unmatchedExplainer.forBankRow(row);
+                  const isOut = row.direction === 'withdrawal';
+                  return (
+                    <div
+                      key={row.id}
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/60 transition-colors min-w-0"
+                    >
+                      <div className="space-y-1 flex-1 min-w-0">
+                        <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                          <span className="font-semibold text-slate-700">{streamLabel}</span>
+                          {row.matchedSchoolName && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-slate-700">{row.matchedSchoolName}</span>
+                            </>
+                          )}
+                          {row.matchedManagerName && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{row.matchedManagerName}</span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span>{jalaliFromGregorian(row.date)}</span>
+                          {row.transaction_time && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{row.transaction_time}</span>
+                            </>
+                          )}
+                        </div>
 
-                        {/* School Badge */}
-                        <span className="px-2.5 py-1 rounded-xl bg-amber-100/70 text-amber-950 text-xs font-bold">
-                          {row.matchedSchoolName}
-                        </span>
+                        <div className="text-xs sm:text-sm text-slate-900 font-semibold break-words leading-5">
+                          {row.description || 'تراکنش بانکی'}
+                        </div>
 
-                        {/* Manager Badge if petty cash */}
-                        {row.matchedManagerName && (
-                          <span className="px-2.5 py-1 rounded-xl bg-blue-50 text-blue-800 text-xs">
-                            مدیر تن‌خواه: {row.matchedManagerName}
-                          </span>
-                        )}
-                      </div>
+                        <div className="text-[11px] text-slate-400 tabular-nums flex flex-wrap gap-x-2.5 gap-y-0.5">
+                          {row.tracking_code && <span>پیگیری: {row.tracking_code}</span>}
+                          {row.reference_number && <span>ارجاع: {row.reference_number}</span>}
+                          {row.pos_reference_code && <span>حواله: {row.pos_reference_code}</span>}
+                          {row.terminal_number && <span>پایانه: {row.terminal_number}</span>}
+                          {row.card_number && <span>کارت: {row.card_number}</span>}
+                        </div>
 
-                      {/* Description & Tracking */}
-                      <div className="text-xs sm:text-sm text-gray-800 font-semibold leading-relaxed">
-                        {row.description || 'تراکنش بانکی'}
-                      </div>
-
-                      {/* Technical Details */}
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-gray-500 font-mono">
-                        <span className="font-sans">📅 {jalaliFromGregorian(row.date)}</span>
-                        {row.transaction_time && <span>⏰ {row.transaction_time}</span>}
-                        {row.tracking_code && <span>پیگیری: {row.tracking_code}</span>}
-                        {row.reference_number && <span>ارجاع / مرجع: {row.reference_number}</span>}
-                        {row.pos_reference_code && <span>فیش / حواله: {row.pos_reference_code}</span>}
-                        {row.terminal_number && <span>پایانه: {row.terminal_number}</span>}
-                        {row.card_number && <span>کارت: {row.card_number}</span>}
-                      </div>
-
-                      {(() => {
-                        const reason = isShaparakAggregateRow(row) ? null : unmatchedExplainer.forBankRow(row);
-                        if (!reason) return null;
-                        return (
-                          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-5 text-amber-900">
-                            <div className="font-bold">چرا تطبیق نخورده؟ {reason.text}</div>
-                            <div className="text-amber-800/90">{reason.hint}</div>
+                        {reason && (
+                          <div className="text-[11px] text-amber-800 pt-0.5 leading-5 break-words">
+                            <span className="font-semibold">علت: {reason.text}</span>
+                            {reason.hint ? <span className="text-amber-700/90"> · {reason.hint}</span> : null}
                           </div>
-                        );
-                      })()}
-                    </div>
-
-                    {/* Right Amount & 1-Click Action */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-3 pt-3 md:pt-0 border-t md:border-t-0 border-gray-100 shrink-0">
-                      <div className="text-right">
-                        <div
-                          className={`text-base sm:text-lg font-black font-mono ${
-                            row.direction === 'withdrawal' ? 'text-rose-600' : 'text-emerald-600'
-                          }`}
-                        >
-                          {row.direction === 'withdrawal' ? '-' : '+'}
-                          {formatRial(row.amount)} <span className="text-xs font-sans font-bold">ریال</span>
-                        </div>
-                        <div className="text-[11px] text-gray-400">
-                          {row.direction === 'withdrawal' ? 'برداشت از حساب' : 'واریز به حساب'}
-                        </div>
+                        )}
                       </div>
 
-                      {isShaparakAggregateRow(row) ? (
-                        <div className="max-w-[16rem] text-[11px] leading-relaxed text-amber-900 bg-amber-50 border border-amber-200 rounded-2xl px-3 py-2">
-                          این واریز جمع چند تراکنش کارتخوان است و جداگانه ثبت نمی‌شود. گزارش پوز (ریز تراکنش‌ها) روزهای قبل از این تاریخ را وارد کنید.
+                      <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 shrink-0">
+                        <div className="text-right">
+                          <div className={`text-sm sm:text-base font-bold tabular-nums whitespace-nowrap ${isOut ? 'text-rose-700' : 'text-teal-700'}`}>
+                            {isOut ? '-' : '+'}
+                            {formatRial(row.amount)} <span className="text-[11px] font-normal text-slate-500">ریال</span>
+                          </div>
+                          <div className="text-[11px] text-slate-400">{isOut ? 'برداشت' : 'واریز'}</div>
                         </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => openResolveModal(row)}
-                          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#62205f] hover:bg-[#782874] text-white font-black text-xs shadow-md active:scale-95 transition-all"
-                        >
-                          <Zap className="w-3.5 h-3.5 text-amber-300" />
-                          <span>تعیین تکلیف و ثبت در دفاتر</span>
-                        </button>
-                      )}
+
+                        {isShaparakAggregateRow(row) ? (
+                          <span className="text-[11px] font-medium text-amber-800 whitespace-nowrap">
+                            ریز پوز وارد نشده
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openResolveModal(row)}
+                            className="min-h-[38px] px-3.5 rounded-xl text-white font-bold text-xs hover:opacity-90 active:scale-95 transition-all whitespace-nowrap"
+                            style={{ backgroundColor: accentColor }}
+                          >
+                            تعیین تکلیف
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
 
                 {unmatchedRows.length > visibleCount && (
                   <button
                     type="button"
                     onClick={() => setVisibleCount((p) => p + 50)}
-                    className="w-full py-3 rounded-2xl bg-white border border-gray-200 text-gray-600 font-bold text-xs hover:bg-gray-50"
+                    className="w-full py-3 bg-slate-50 text-slate-600 font-semibold text-xs hover:bg-slate-100"
                   >
-                    نمایش ۵۰ مورد بیشتر...
+                    نمایش ۵۰ مورد بیشتر
                   </button>
                 )}
               </div>
@@ -1918,24 +1816,23 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         {/* TAB 2: DAILY FEED (روز به روز)                                            */}
         {/* ========================================================================= */}
         {activeTab === 'daily' && (
-          <section className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-3xl border border-gray-100 shadow-xs">
-              <div className="text-xs text-gray-600 font-bold flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-purple-600" />
-                <span>نمایش تراکنش‌ها تفکیک‌شده روز به روز (تعداد {dailyGroups.length} روز دارای گردش)</span>
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-4 py-3 rounded-2xl border border-slate-200">
+              <div className="text-xs sm:text-sm text-slate-700 font-bold tabular-nums">
+                گردش روزانه · {dailyGroups.length.toLocaleString('fa-IR')} روز
               </div>
               <div className="flex items-center gap-2 text-xs">
                 <button
                   type="button"
                   onClick={expandAllDays}
-                  className="px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-900 font-bold"
+                  className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold"
                 >
-                  باز کردن همه روزها
+                  باز کردن همه
                 </button>
                 <button
                   type="button"
                   onClick={collapseAllDays}
-                  className="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold"
+                  className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 font-semibold"
                 >
                   بستن همه
                 </button>
@@ -1943,166 +1840,134 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
             </div>
 
             {dailyGroups.length === 0 ? (
-              <div className="bg-white rounded-3xl p-12 text-center border border-gray-100 text-gray-500 text-xs">
+              <div className="bg-white rounded-2xl p-10 text-center border border-slate-200 text-slate-500 text-xs">
                 هیچ صورتحسابی در این بازه تاریخی یافت نشد.
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 {dailyGroups.map((group) => {
-                  const isExpanded = expandedDates[group.jalaliDate] !== false; // default open
+                  const isExpanded = expandedDates[group.jalaliDate] !== false;
                   return (
                     <div
                       key={group.jalaliDate}
-                      className="bg-white rounded-3xl border border-gray-200/80 shadow-xs overflow-hidden transition-all"
+                      className="bg-white rounded-2xl border border-slate-200 overflow-hidden"
                     >
-                      {/* Accordion Header */}
-                      <div
+                      <button
+                        type="button"
                         onClick={() => toggleDateAccordion(group.jalaliDate)}
-                        className="p-4 sm:p-5 bg-gradient-to-l from-gray-50/70 to-white hover:bg-purple-50/30 cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100"
+                        className="w-full px-4 py-3.5 hover:bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-right transition-colors"
                       >
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-2xl bg-purple-100 text-purple-900 font-black text-xs flex flex-col items-center justify-center font-mono">
-                            <span>{group.jalaliDate.split('/')[2]}</span>
-                            <span className="text-[9px] font-sans font-normal">{group.jalaliDate.split('/')[1]}</span>
-                          </div>
-                          <div>
-                            <div className="font-black text-sm text-gray-900">
-                              تاریخ: {group.jalaliDate}
-                            </div>
-                            <div className="text-xs text-gray-500 mt-0.5">
-                              {group.rows.length} تراکنش بانکی ثبت‌شده
-                            </div>
-                          </div>
+                        <div className="flex items-center gap-2 text-sm min-w-0">
+                          <span className="font-bold text-slate-900 tabular-nums">{group.jalaliDate}</span>
+                          <span aria-hidden="true" className="text-slate-300">·</span>
+                          <span className="text-xs text-slate-500 tabular-nums">{group.rows.length.toLocaleString('fa-IR')} ردیف</span>
+                          <span aria-hidden="true" className="text-slate-300">·</span>
+                          <span className={`text-xs font-semibold tabular-nums ${group.unmatchedCount > 0 ? 'text-amber-700' : 'text-teal-700'}`}>
+                            {group.unmatchedCount > 0 ? `${group.unmatchedCount.toLocaleString('fa-IR')} باز` : 'تطبیق کامل'}
+                          </span>
                         </div>
 
-                        {/* Middle totals */}
-                        <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-xs font-mono">
-                          <div className="text-emerald-700 font-bold bg-emerald-50 px-2.5 py-1 rounded-xl">
-                            واریز: +{formatRial(group.totalDeposit)}
-                          </div>
-                          <div className="text-rose-700 font-bold bg-rose-50 px-2.5 py-1 rounded-xl">
-                            برداشت: -{formatRial(group.totalWithdrawal)}
-                          </div>
-                          {group.unmatchedCount > 0 ? (
-                            <span className="px-2.5 py-1 rounded-xl bg-amber-100 text-amber-900 font-sans font-black">
-                              ⚠️ {group.unmatchedCount} ردیف باز
-                            </span>
-                          ) : (
-                            <span className="px-2.5 py-1 rounded-xl bg-emerald-100 text-emerald-900 font-sans font-bold flex items-center gap-1">
-                              <Check className="w-3.5 h-3.5" />
-                              تطبیق کامل
-                            </span>
-                          )}
-
-                          <div className="text-gray-400">
-                            {isExpanded ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
-                          </div>
+                        <div className="flex items-center justify-between sm:justify-end gap-3 text-xs tabular-nums shrink-0">
+                          <span className="text-teal-700 font-semibold">+{formatRial(group.totalDeposit)}</span>
+                          <span className="text-rose-700 font-semibold">-{formatRial(group.totalWithdrawal)}</span>
+                          {isExpanded ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
                         </div>
-                      </div>
+                      </button>
 
-                      {/* Day's Transactions List */}
                       {isExpanded && (
-                        <div className="divide-y divide-gray-100">
-                          {group.rows.map((row) => (
-                            <div
-                              key={row.id}
-                              className={`p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs transition-all ${
-                                row.reconciled ? 'bg-white hover:bg-gray-50/50' : 'bg-amber-50/30 hover:bg-amber-50/60'
-                              }`}
-                            >
-                              <div className="space-y-1.5 flex-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  {row.reconciled ? (
-                                    <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 font-bold text-[11px] inline-flex items-center gap-1">
-                                      <CheckCircle2 className="w-3 h-3" />
-                                      تطبیق یافته
+                        <div className="border-t border-slate-100 divide-y divide-slate-100">
+                          {group.rows.map((row) => {
+                            const isOut = row.direction === 'withdrawal';
+                            return (
+                              <div
+                                key={row.id}
+                                className={`px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
+                                  row.reconciled ? 'bg-white' : 'bg-amber-50/35'
+                                }`}
+                              >
+                                <div className="space-y-0.5 flex-1 min-w-0">
+                                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500">
+                                    <span className={`font-semibold ${row.reconciled ? 'text-teal-700' : 'text-amber-700'}`}>
+                                      {row.reconciled ? 'تطبیق‌شده' : 'باز'}
                                     </span>
-                                  ) : (
-                                    <span className="px-2 py-0.5 rounded-lg bg-amber-200 text-amber-950 font-black text-[11px] inline-flex items-center gap-1">
-                                      <AlertCircle className="w-3 h-3" />
-                                      در انتظار اقدام
-                                    </span>
-                                  )}
+                                    {row.matchedSchoolName && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span>{row.matchedSchoolName}</span>
+                                      </>
+                                    )}
+                                    {row.stream === 'pos' && row.terminal_number && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="tabular-nums">پوز {row.terminal_number}</span>
+                                      </>
+                                    )}
+                                    {row.stream === 'petty' && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span>تن‌خواه {row.matchedManagerName || row.card_number}</span>
+                                      </>
+                                    )}
+                                    {row.stream === 'fees' && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span>کارمزد</span>
+                                      </>
+                                    )}
+                                  </div>
 
-                                  <span className="px-2 py-0.5 rounded-lg bg-gray-100 text-gray-800 font-bold text-[11px]">
-                                    {row.matchedSchoolName}
-                                  </span>
+                                  <div className="font-semibold text-slate-900 break-words">
+                                    {row.description || 'گردش حساب'}
+                                  </div>
 
-                                  {row.stream === 'pos' && (
-                                    <span className="px-2 py-0.5 rounded-lg bg-purple-100 text-purple-900 font-bold text-[11px]">
-                                      پوز: {row.terminal_number}
-                                    </span>
-                                  )}
-                                  {row.stream === 'petty' && (
-                                    <span className="px-2 py-0.5 rounded-lg bg-blue-100 text-blue-900 font-bold text-[11px]">
-                                      تن‌خواه: {row.matchedManagerName || row.card_number}
-                                    </span>
-                                  )}
-                                  {row.stream === 'fees' && (
-                                    <span className="px-2 py-0.5 rounded-lg bg-rose-100 text-rose-900 font-bold text-[11px]">
-                                      کارمزد بانک
-                                    </span>
-                                  )}
-                                </div>
-
-                                <div className="font-semibold text-gray-900">
-                                  {row.description || 'گردش حساب'}
-                                </div>
-
-                                <div className="text-gray-400 font-mono text-[11px] flex flex-wrap gap-2">
-                                  {row.transaction_time && <span>زمان: {row.transaction_time}</span>}
-                                  {row.tracking_code && <span>پیگیری: {row.tracking_code}</span>}
-                                  {row.reference_number && <span>ارجاع: {row.reference_number}</span>}
-                                  {row.pos_reference_code && <span>حواله: {row.pos_reference_code}</span>}
-                                  {row.resolvedPurpose && (
-                                    <span className="font-sans text-purple-700 font-bold">
-                                      بابت: {row.resolvedPurpose}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-
-                              <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                                <div className="text-left font-mono">
-                                  <div
-                                    className={`font-black text-sm ${
-                                      row.direction === 'withdrawal' ? 'text-rose-600' : 'text-emerald-600'
-                                    }`}
-                                  >
-                                    {row.direction === 'withdrawal' ? '-' : '+'}
-                                    {formatRial(row.amount)} <span className="text-[10px] font-sans font-bold">ریال</span>
+                                  <div className="text-slate-400 text-[11px] tabular-nums flex flex-wrap gap-x-2 gap-y-0.5">
+                                    {row.transaction_time && <span>{row.transaction_time}</span>}
+                                    {row.tracking_code && <span>پیگیری: {row.tracking_code}</span>}
+                                    {row.reference_number && <span>ارجاع: {row.reference_number}</span>}
+                                    {row.pos_reference_code && <span>حواله: {row.pos_reference_code}</span>}
+                                    {row.resolvedPurpose && (
+                                      <span className="text-slate-700 font-medium">بابت: {row.resolvedPurpose}</span>
+                                    )}
                                   </div>
                                 </div>
 
-                                {isShaparakAggregateRow(row) ? (
-                                  row.shaparak === 'aggregate_settled' ? (
-                                    <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 font-bold text-[11px]">
-                                      تسویه شد · {(shaparak.matches.get(row.id)?.detailIds.length || 0).toLocaleString('fa-IR')} تراکنش
-                                    </span>
+                                <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                                  <div className={`font-bold text-sm tabular-nums whitespace-nowrap ${isOut ? 'text-rose-700' : 'text-teal-700'}`}>
+                                    {isOut ? '-' : '+'}
+                                    {formatRial(row.amount)} <span className="text-[11px] font-normal text-slate-500">ریال</span>
+                                  </div>
+
+                                  {isShaparakAggregateRow(row) ? (
+                                    row.shaparak === 'aggregate_settled' ? (
+                                      <span className="text-[11px] font-medium text-teal-700 whitespace-nowrap">
+                                        تسویه ({(shaparak.matches.get(row.id)?.detailIds.length || 0).toLocaleString('fa-IR')})
+                                      </span>
+                                    ) : (
+                                      <span className="text-[11px] font-medium text-amber-800 whitespace-nowrap">بدون ریز</span>
+                                    )
+                                  ) : !row.reconciled ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openResolveModal(row)}
+                                      className="min-h-[34px] px-3 rounded-lg text-white font-bold text-[11px] hover:opacity-90 active:scale-95"
+                                      style={{ backgroundColor: accentColor }}
+                                    >
+                                      تعیین تکلیف
+                                    </button>
                                   ) : (
-                                    <span className="px-2.5 py-1 rounded-xl bg-amber-50 text-amber-800 font-bold text-[11px]">ریز وارد نشده</span>
-                                  )
-                                ) : !row.reconciled ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => openResolveModal(row)}
-                                    className="px-3 py-1.5 rounded-xl bg-[#62205f] hover:bg-[#782874] text-white font-bold text-[11px] shadow-xs active:scale-95"
-                                  >
-                                    تعیین تکلیف
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUnlink(row)}
-                                    className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50"
-                                    title="لغو تطبیق"
-                                  >
-                                    <Unlink className="w-4 h-4" />
-                                  </button>
-                                )}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleUnlink(row)}
+                                      className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                                      title="لغو تطبیق"
+                                    >
+                                      <Unlink className="w-4 h-4" />
+                                    </button>
+                                  )}
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -2117,86 +1982,81 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         {/* TAB 3: BANK FEES (کارمزدهای بانکی خودکار)                                 */}
         {/* ========================================================================= */}
         {activeTab === 'fees' && (
-          <section className="space-y-4">
-            <div className="bg-gradient-to-l from-blue-900 to-indigo-900 rounded-3xl p-5 sm:p-6 text-white shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="space-y-1 max-w-xl">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-amber-300 text-xs font-bold">
-                  <Zap className="w-3.5 h-3.5" />
-                  <span>سیستم تشخیص هوشمند کارمزد و خدمات بانکی</span>
-                </div>
-                <h3 className="text-lg font-black text-white">ثبت مستقیم کارمزدها در سرفصل هزینه‌های بانکی</h3>
-                <p className="text-xs text-blue-100 leading-relaxed">
-                  کارمزدهای واقعی تا سقف {formatRial(MAX_BANK_FEE_AMOUNT)} ریال (پایا، ساتنا، انتقال وجه، آبونمان و پیامک) به‌صورت خودکار تشخیص داده و در سرفصل «کارمزد بانک» تطبیق و ثبت می‌شوند. حواله‌های ACH و مبالغ بیشتر از این سقف وارد کارمزد نمی‌شوند.
+          <section className="space-y-3">
+            <div className="bg-white rounded-2xl p-4 border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                  کارمزدهای بانکی ({feeRows.length.toLocaleString('fa-IR')})
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5 leading-5">
+                  کارمزدهای تا سقف {formatRial(MAX_BANK_FEE_AMOUNT)} ریال خودکار در سرفصل «کارمزد بانک» ثبت می‌شوند.
                 </p>
               </div>
 
               {isSenior && (
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   {inferredAccountSchoolId === 0 && activeSchools.length > 1 && (
                     <SchoolSelect
                       schools={activeSchools}
                       value={feeTargetSchoolId}
                       onChange={(value) => setFeeTargetSchoolId(Number(value))}
-                      className="text-xs py-2.5 px-3 rounded-2xl bg-white text-gray-800 font-bold border border-white/30"
+                      className="text-xs min-h-[38px] px-3 rounded-xl bg-slate-50 text-slate-800 font-semibold border border-slate-200"
                     />
                   )}
                   <button
                     type="button"
                     onClick={() => autoRegisterAllBankFees()}
-                    className="shrink-0 px-4 py-3 rounded-2xl bg-amber-400 hover:bg-amber-500 text-amber-950 font-black text-xs shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2"
+                    className="min-h-[38px] shrink-0 px-4 rounded-xl text-white font-bold text-xs hover:opacity-90 active:scale-95 transition-all"
+                    style={{ backgroundColor: accentColor }}
                   >
-                    <Zap className="w-4 h-4" />
-                    <span>ثبت خودکار همه کارمزدها در هزینه‌ها</span>
+                    ثبت خودکار همه کارمزدها
                   </button>
                 </div>
               )}
             </div>
 
             {feeRows.length === 0 ? (
-              <div className="bg-white rounded-3xl p-12 text-center border border-gray-100 text-gray-500 text-xs">
+              <div className="bg-white rounded-2xl p-10 text-center border border-slate-200 text-slate-500 text-xs">
                 هیچ ردیف کارمزد بانکی شناسایی نشد.
               </div>
             ) : (
-              <div className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden divide-y divide-gray-100">
+              <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden divide-y divide-slate-100">
                 {feeRows.map((row) => (
-                  <div key={row.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        {row.reconciled ? (
-                          <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 font-bold text-[11px] flex items-center gap-1">
-                            <Check className="w-3 h-3" />
-                            ثبت‌شده در هزینه‌ها
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded-lg bg-rose-100 text-rose-900 font-black text-[11px]">
-                            در انتظار ثبت در هزینه
-                          </span>
+                  <div key={row.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 tabular-nums">
+                        <span className={`font-semibold ${row.reconciled ? 'text-teal-700' : 'text-rose-700'}`}>
+                          {row.reconciled ? 'ثبت‌شده در هزینه' : 'ثبت‌نشده'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{jalaliFromGregorian(row.date)}</span>
+                        {row.tracking_code && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>پیگیری {row.tracking_code}</span>
+                          </>
                         )}
-                        <span className="text-gray-400 font-mono">📅 {jalaliFromGregorian(row.date)}</span>
-                        {row.tracking_code && <span className="text-gray-400 font-mono">پیگیری: {row.tracking_code}</span>}
-                        {row.reference_number && <span className="text-gray-400 font-mono">ارجاع: {row.reference_number}</span>}
                       </div>
-                      <div className="font-bold text-gray-800">{row.description}</div>
-                      {row.resolvedPurpose && (
-                        <div className="text-purple-700 font-medium">{row.resolvedPurpose}</div>
-                      )}
+                      <div className="font-semibold text-slate-900 break-words">{row.description}</div>
+                      {row.resolvedPurpose && <div className="text-slate-600">{row.resolvedPurpose}</div>}
                     </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
-                      <div className="text-right font-mono font-black text-sm text-rose-700">
-                        {formatRial(row.fee_amount || row.amount)} <span className="text-xs font-sans font-bold">ریال</span>
+                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                      <div className="font-bold text-sm text-rose-700 tabular-nums whitespace-nowrap">
+                        {formatRial(row.fee_amount || row.amount)} <span className="text-[11px] font-normal text-slate-500">ریال</span>
                       </div>
 
                       {!row.reconciled ? (
                         <button
                           type="button"
                           onClick={() => openResolveModal(row)}
-                          className="px-3 py-1.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs"
+                          className="min-h-[34px] px-3 rounded-lg text-white font-bold text-[11px]"
+                          style={{ backgroundColor: accentColor }}
                         >
-                          ثبت سند هزینه
+                          ثبت سند
                         </button>
                       ) : (
-                        <span className="text-emerald-600 font-bold text-xs">سند متناظر شد</span>
+                        <span className="text-teal-700 font-semibold text-[11px] whitespace-nowrap">تطبیق‌شده</span>
                       )}
                     </div>
                   </div>
@@ -2210,84 +2070,81 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         {/* TAB 4: MATCHED & RECONCILED (تطبیق‌یافته و متناظر)                        */}
         {/* ========================================================================= */}
         {activeTab === 'matched' && (
-          <section className="space-y-4">
-            <div className="flex items-center justify-between text-xs text-gray-500 font-bold px-1">
-              <span>تعداد {matchedRows.length} تراکنش متناظر با اسناد دفتری</span>
+          <section className="space-y-3">
+            <div className="text-xs font-semibold text-slate-500 px-1 tabular-nums">
+              {matchedRows.length.toLocaleString('fa-IR')} تراکنش متناظر با اسناد دفتری
             </div>
 
             {matchedRows.length === 0 ? (
-              <div className="bg-white rounded-3xl p-12 text-center border border-gray-100 text-gray-500 text-xs">
+              <div className="bg-white rounded-2xl p-10 text-center border border-slate-200 text-slate-500 text-xs">
                 هنوز تراکنشی با دفاتر تطبیق نیافته است.
               </div>
             ) : (
-              <div className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden divide-y divide-gray-100">
-                {matchedRows.slice(0, visibleCount).map((row) => (
-                  <div key={row.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 font-black text-[11px] flex items-center gap-1">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                          متناظر با دفاتر
-                        </span>
-                        {row.matchedSchoolName && <span className="font-bold text-gray-700">{row.matchedSchoolName}</span>}
-                        <span className="text-gray-400 font-mono">📅 {jalaliFromGregorian(row.date)}</span>
-                      </div>
-                      <div className="font-bold text-gray-900">{row.description || 'تراکنش بانکی'}</div>
-                      {row.resolvedPurpose ? (
-                        <div className="text-purple-700 font-bold">
-                          بابت: {row.resolvedPurpose}
-                          {row.matchedTx?.student_grade ? ` (${row.matchedTx.student_grade})` : ''}
+              <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden divide-y divide-slate-100">
+                {matchedRows.slice(0, visibleCount).map((row) => {
+                  const isOut = row.direction === 'withdrawal';
+                  return (
+                    <div key={row.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs hover:bg-slate-50/50">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 tabular-nums">
+                          <span className="font-semibold text-teal-700">تطبیق‌یافته</span>
+                          {row.matchedSchoolName && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-slate-700">{row.matchedSchoolName}</span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span>{jalaliFromGregorian(row.date)}</span>
                         </div>
-                      ) : (
-                        <div className="text-amber-700 font-semibold text-[11px]">
-                          متناظر در سرور ثبت شده است؛ برای نمایش نام دانش‌آموز/شرح، یک بار همگام‌سازی را اجرا کنید.
-                        </div>
-                      )}
-                      <div className="text-gray-400 font-mono text-[11px] flex flex-wrap gap-x-3 gap-y-1">
-                        {row.tracking_code && <span>پیگیری بانک: {row.tracking_code}</span>}
-                        {row.reference_number && <span>ارجاع: {row.reference_number}</span>}
-                        {row.pos_reference_code && <span>حواله: {row.pos_reference_code}</span>}
-                        {row.matchedTx && (
-                          <button
-                            type="button"
-                            onClick={() => openRelatedBookTransaction(row.matchedTx!.id)}
-                            className="font-sans text-purple-600 hover:text-purple-800 underline decoration-dotted font-bold"
-                          >
-                            مشاهده سند دفتری ({row.matchedTx.kind}{row.matchedTx.tracking_code ? ` · پیگیری ${row.matchedTx.tracking_code}` : ''})
-                          </button>
+                        <div className="font-semibold text-slate-900 break-words">{row.description || 'تراکنش بانکی'}</div>
+                        {row.resolvedPurpose && (
+                          <div className="text-slate-700 font-medium break-words">
+                            بابت: {row.resolvedPurpose}
+                            {row.matchedTx?.student_grade ? ` (${row.matchedTx.student_grade})` : ''}
+                          </div>
                         )}
+                        <div className="text-slate-400 text-[11px] tabular-nums flex flex-wrap gap-x-2.5 gap-y-0.5">
+                          {row.tracking_code && <span>پیگیری: {row.tracking_code}</span>}
+                          {row.reference_number && <span>ارجاع: {row.reference_number}</span>}
+                          {row.pos_reference_code && <span>حواله: {row.pos_reference_code}</span>}
+                          {row.matchedTx && (
+                            <button
+                              type="button"
+                              onClick={() => openRelatedBookTransaction(row.matchedTx!.id)}
+                              className="text-slate-700 hover:text-slate-950 underline decoration-dotted font-semibold"
+                            >
+                              مشاهده سند ({row.matchedTx.kind})
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                        <div className={`font-bold text-sm tabular-nums whitespace-nowrap ${isOut ? 'text-rose-700' : 'text-teal-700'}`}>
+                          {isOut ? '-' : '+'}
+                          {formatRial(row.amount)} <span className="text-[11px] font-normal text-slate-500">ریال</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleUnlink(row)}
+                          className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                          title="لغو تطبیق با دفاتر"
+                        >
+                          <Unlink className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
-
-                    <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 font-mono">
-                      <div
-                        className={`font-black text-sm ${
-                          row.direction === 'withdrawal' ? 'text-rose-600' : 'text-emerald-600'
-                        }`}
-                      >
-                        {row.direction === 'withdrawal' ? '-' : '+'}
-                        {formatRial(row.amount)} <span className="text-xs font-sans font-bold">ریال</span>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => handleUnlink(row)}
-                        className="p-2 rounded-xl text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-all"
-                        title="لغو تطبیق با دفاتر"
-                      >
-                        <Unlink className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
 
                 {matchedRows.length > visibleCount && (
                   <button
                     type="button"
                     onClick={() => setVisibleCount((p) => p + 50)}
-                    className="w-full py-3 bg-gray-50 hover:bg-gray-100 text-gray-600 font-bold text-xs"
+                    className="w-full py-3 bg-slate-50 hover:bg-slate-100 text-slate-600 font-semibold text-xs"
                   >
-                    نمایش ۵۰ مورد بیشتر...
+                    نمایش ۵۰ مورد بیشتر
                   </button>
                 )}
               </div>
@@ -2299,101 +2156,88 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         {/* TAB 5: STATEMENT & 4-PART BALANCE (صورت مغایرت و تراز)                    */}
         {/* ========================================================================= */}
         {activeTab === 'statement' && (
-          <section className="space-y-4">
-            <div className="bg-white rounded-3xl p-6 border border-gray-100 shadow-sm space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
-                <div>
-                  <h3 className="text-lg font-black text-gray-900">صورت مغایرت ۴بخشی رسمی بانکی</h3>
-                  <p className="text-xs text-gray-500 mt-1">
-                    انطباق دفاتر مالی با گردش صورتحساب بانک صادرات و محاسبه تراز تعدیل‌شده
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={exportStatementToExcel}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>دانلود فایل اکسل صورت مغایرت</span>
-                </button>
+          <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">صورت مغایرت ۴بخشی بانکی</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  تطبیق گردش دفاتر مالی با صورتحساب بانک
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={exportStatementToExcel}
+                className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-4 rounded-xl text-white font-bold text-xs hover:opacity-90"
+                style={{ backgroundColor: accentColor }}
+              >
+                <Download className="w-4 h-4" />
+                <span>دانلود اکسل</span>
+              </button>
+            </div>
 
-              {/* 4-Part Reconciliation Accounting Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {/* Section A: Books Adjustment */}
-                <div className="rounded-3xl border border-purple-200 bg-purple-50/40 p-5 space-y-4">
-                  <div className="font-extrabold text-[#62205f] text-sm flex items-center gap-2">
-                    <FileText className="w-4 h-4" />
-                    <span>بخش اول: تعدیل مانده دفاتر حسابداری</span>
+            <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x md:divide-x-reverse divide-slate-100">
+              <div className="p-5 space-y-3">
+                <div className="font-bold text-slate-900 text-sm">۱. تعدیل مانده دفاتر حسابداری</div>
+                <div className="space-y-2 text-xs tabular-nums">
+                  <div className="flex justify-between gap-2 text-slate-700">
+                    <span>مانده دوره طبق دفاتر</span>
+                    <span className="font-bold">{formatRial(stats.totalIn - stats.totalOut)} ریال</span>
                   </div>
-
-                  <div className="space-y-2.5 text-xs">
-                    <div className="flex justify-between items-center text-gray-700">
-                      <span>۱. مانده دوره طبق دفاتر مالی:</span>
-                      <span className="font-mono font-black">{formatRial(stats.totalIn - stats.totalOut)} ریال</span>
-                    </div>
-                    <div className="flex justify-between items-center text-emerald-700">
-                      <span>۲. (+) واریزی‌های باز بانک (ثبت‌نشده در دفاتر):</span>
-                      <span className="font-mono font-bold">
-                        +{formatRial(unmatchedRows.filter((r) => r.direction === 'deposit' || r.direction === 'pos_sale').reduce((s, r) => s + Number(r.amount || 0), 0))} ریال
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-center text-rose-700">
-                      <span>۳. (-) برداشت‌ها و کارمزدهای ثبت‌نشده در دفاتر:</span>
-                      <span className="font-mono font-bold">
-                        -{formatRial(unmatchedRows.filter((r) => r.direction === 'withdrawal').reduce((s, r) => s + Number(r.amount || 0), 0))} ریال
-                      </span>
-                    </div>
-                    <div className="pt-2 border-t border-purple-200 flex justify-between items-center font-extrabold text-sm text-[#62205f]">
-                      <span>مانده تعدیل‌شده دفاتر:</span>
-                      <span className="font-mono">{formatRial(stats.totalIn - stats.totalOut)} ریال</span>
-                    </div>
+                  <div className="flex justify-between gap-2 text-teal-700">
+                    <span>(+) واریزی‌های ثبت‌نشده</span>
+                    <span className="font-semibold">
+                      +{formatRial(unmatchedRows.filter((r) => r.direction === 'deposit' || r.direction === 'pos_sale').reduce((s, r) => s + Number(r.amount || 0), 0))} ریال
+                    </span>
                   </div>
-                </div>
-
-                {/* Section B: Bank Statement Adjustment */}
-                <div className="rounded-3xl border border-blue-200 bg-blue-50/40 p-5 space-y-4">
-                  <div className="font-extrabold text-blue-900 text-sm flex items-center gap-2">
-                    <Landmark className="w-4 h-4" />
-                    <span>بخش دوم: تعدیل مانده صورتحساب بانک</span>
+                  <div className="flex justify-between gap-2 text-rose-700">
+                    <span>(-) برداشت‌های ثبت‌نشده</span>
+                    <span className="font-semibold">
+                      -{formatRial(unmatchedRows.filter((r) => r.direction === 'withdrawal').reduce((s, r) => s + Number(r.amount || 0), 0))} ریال
+                    </span>
                   </div>
-
-                  <div className="space-y-2.5 text-xs">
-                    <div className="flex justify-between items-center text-gray-700">
-                      <span>۴. مانده طبق صورتحساب بانک:</span>
-                      <span className="font-mono font-black">{formatRial(stats.totalIn - stats.totalOut)} ریال</span>
-                    </div>
-                    <div className="flex justify-between items-center text-emerald-700">
-                      <span>۵. (+) سپرده‌های در راه (ثبت دفتری بدون نشست بانکی):</span>
-                      <span className="font-mono font-bold">۰ ریال</span>
-                    </div>
-                    <div className="flex justify-between items-center text-rose-700">
-                      <span>۶. (-) چک‌ها و پرداخت‌های معوق:</span>
-                      <span className="font-mono font-bold">۰ ریال</span>
-                    </div>
-                    <div className="pt-2 border-t border-blue-200 flex justify-between items-center font-extrabold text-sm text-blue-950">
-                      <span>مانده تعدیل‌شده بانک:</span>
-                      <span className="font-mono">{formatRial(stats.totalIn - stats.totalOut)} ریال</span>
-                    </div>
+                  <div className="pt-2.5 border-t border-slate-200 flex justify-between gap-2 font-bold text-sm text-slate-900">
+                    <span>مانده تعدیل‌شده دفاتر</span>
+                    <span>{formatRial(stats.totalIn - stats.totalOut)} ریال</span>
                   </div>
                 </div>
               </div>
 
-              {/* Discrepancy Status */}
-              <div className="p-4 rounded-2xl bg-gray-50 border border-gray-200 flex items-center justify-between text-xs sm:text-sm font-bold">
-                <span className="text-gray-700">وضعیت مغایرت و تراز نهایی دوره:</span>
-                {unmatchedRows.length === 0 ? (
-                  <span className="text-emerald-700 flex items-center gap-1.5 font-black">
-                    <ShieldCheck className="w-4 h-4" />
-                    تراز کامل بدون مغایرت (تأیید رسمی)
-                  </span>
-                ) : (
-                  <span className="text-amber-700 flex items-center gap-1.5 font-black">
-                    <AlertCircle className="w-4 h-4" />
-                    تعداد {unmatchedRows.length} ردیف در انتظار اقدام باقی مانده است
-                  </span>
-                )}
+              <div className="p-5 space-y-3">
+                <div className="font-bold text-slate-900 text-sm">۲. تعدیل مانده صورتحساب بانک</div>
+                <div className="space-y-2 text-xs tabular-nums">
+                  <div className="flex justify-between gap-2 text-slate-700">
+                    <span>مانده طبق صورتحساب بانک</span>
+                    <span className="font-bold">{formatRial(stats.totalIn - stats.totalOut)} ریال</span>
+                  </div>
+                  <div className="flex justify-between gap-2 text-teal-700">
+                    <span>(+) سپرده‌های در راه</span>
+                    <span className="font-semibold">۰ ریال</span>
+                  </div>
+                  <div className="flex justify-between gap-2 text-rose-700">
+                    <span>(-) چک‌ها و پرداخت‌های معوق</span>
+                    <span className="font-semibold">۰ ریال</span>
+                  </div>
+                  <div className="pt-2.5 border-t border-slate-200 flex justify-between gap-2 font-bold text-sm text-slate-900">
+                    <span>مانده تعدیل‌شده بانک</span>
+                    <span>{formatRial(stats.totalIn - stats.totalOut)} ریال</span>
+                  </div>
+                </div>
               </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+              <span className="text-slate-600">وضعیت نهایی دوره</span>
+              {unmatchedRows.length === 0 ? (
+                <span className="text-teal-700 inline-flex items-center gap-1.5 font-bold">
+                  <ShieldCheck className="w-4 h-4" />
+                  تراز کامل بدون مغایرت
+                </span>
+              ) : (
+                <span className="text-amber-700 inline-flex items-center gap-1.5 font-bold tabular-nums">
+                  <AlertCircle className="w-4 h-4" />
+                  {unmatchedRows.length.toLocaleString('fa-IR')} ردیف باز باقی مانده است
+                </span>
+              )}
             </div>
           </section>
         )}
@@ -2560,67 +2404,72 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
       {/* UNIFIED RESOLUTION MODAL (تعیین تکلیف و ثبت در دفاتر)                     */}
       {/* ========================================================================= */}
       {resolveRow && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl w-full max-w-xl border border-gray-100 shadow-2xl overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-xl max-h-[90dvh] border border-slate-200 shadow-2xl overflow-hidden flex flex-col">
             {/* Modal Header */}
-            <div className="p-5 bg-gradient-to-l from-[#4e164e] to-[#62205f] text-white flex items-center justify-between">
-              <div>
-                <div className="text-xs text-purple-200">تعیین تکلیف و ثبت مستقیم در دفاتر</div>
-                <div className="text-lg font-black font-mono mt-0.5">
-                  {resolveRow.direction === 'withdrawal' ? 'برداشت / هزینه: ' : 'واریز / شهریه: '}
+            <div className="shrink-0 px-5 py-4 text-white flex items-center justify-between gap-3" style={{ backgroundColor: accentColor }}>
+              <div className="min-w-0">
+                <div className="text-[11px] opacity-85">تعیین تکلیف تراکنش بانکی</div>
+                <div className="text-base sm:text-lg font-bold tabular-nums mt-0.5 truncate">
+                  {resolveRow.direction === 'withdrawal' ? 'برداشت: ' : 'واریز: '}
                   {formatRial(resolveRow.amount)} ریال
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setResolveRow(null)}
-                className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl bg-white/15 hover:bg-white/25 text-white shrink-0"
+                aria-label="بستن"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Modal Body */}
-            <div className="p-5 space-y-4">
-              {/* Row Context */}
-              <div className="p-3 rounded-2xl bg-purple-50 text-xs text-purple-950 space-y-1">
-                <div>📅 تاریخ: <span className="font-mono font-bold">{jalaliFromGregorian(resolveRow.date)}</span></div>
-                <div className="flex flex-wrap gap-x-4 gap-y-1">
-                  <span>پیگیری: <span className="font-mono font-bold">{resolveRow.tracking_code || '—'}</span></span>
-                  {resolveRow.reference_number && <span>ارجاع / مرجع: <span className="font-mono font-bold">{resolveRow.reference_number}</span></span>}
-                  {resolveRow.pos_reference_code && <span>فیش / حواله: <span className="font-mono font-bold">{resolveRow.pos_reference_code}</span></span>}
+            <div className="flex-1 overflow-y-auto p-5 space-y-4 min-w-0">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-700 space-y-1">
+                <div className="flex flex-wrap gap-x-2 gap-y-0.5 tabular-nums">
+                  <span>تاریخ: <strong className="text-slate-900">{jalaliFromGregorian(resolveRow.date)}</strong></span>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span>پیگیری: <strong className="text-slate-900">{resolveRow.tracking_code || '—'}</strong></span>
+                  {resolveRow.reference_number && (
+                    <>
+                      <span aria-hidden="true" className="text-slate-300">·</span>
+                      <span>ارجاع: <strong className="text-slate-900">{resolveRow.reference_number}</strong></span>
+                    </>
+                  )}
                 </div>
-                <div>شرح صورتحساب: <span>{resolveRow.description || '—'}</span></div>
+                <div className="text-slate-600 break-words">{resolveRow.description || '—'}</div>
               </div>
 
               {/* Mode Switcher */}
-              <div className="grid grid-cols-3 gap-2 p-1 rounded-2xl bg-gray-100 text-xs font-bold text-center">
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 text-xs font-semibold text-center">
                 <button
                   type="button"
                   onClick={() => setResolveMode('tuition')}
-                  className={`py-2 rounded-xl transition-all ${
-                    resolveMode === 'tuition' ? 'bg-white text-purple-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+                  className={`min-h-[38px] rounded-lg transition-all ${
+                    resolveMode === 'tuition' ? 'bg-white text-slate-900 shadow-xs font-bold' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  🎓 دریافت شهریه
+                  دریافت شهریه
                 </button>
                 <button
                   type="button"
                   onClick={() => setResolveMode('expense')}
-                  className={`py-2 rounded-xl transition-all ${
-                    resolveMode === 'expense' ? 'bg-white text-purple-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+                  className={`min-h-[38px] rounded-lg transition-all ${
+                    resolveMode === 'expense' ? 'bg-white text-slate-900 shadow-xs font-bold' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  🧾 هزینه / تن‌خواه
+                  هزینه / تن‌خواه
                 </button>
                 <button
                   type="button"
                   onClick={() => setResolveMode('link')}
-                  className={`py-2 rounded-xl transition-all ${
-                    resolveMode === 'link' ? 'bg-white text-purple-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+                  className={`min-h-[38px] rounded-lg transition-all ${
+                    resolveMode === 'link' ? 'bg-white text-slate-900 shadow-xs font-bold' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  🔗 پیوند با سند موجود
+                  پیوند با سند
                 </button>
               </div>
 
@@ -2811,20 +2660,21 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
             {/* Modal Actions */}
             {resolveMode !== 'link' && (
-              <div className="p-4 bg-gray-50 border-t border-gray-100 flex items-center justify-end gap-2">
+              <div className="shrink-0 p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setResolveRow(null)}
-                  className="px-4 py-2 rounded-xl text-gray-600 hover:bg-gray-200 text-xs font-bold"
+                  className="min-h-[40px] px-4 rounded-xl text-slate-600 hover:bg-slate-200 text-xs font-semibold"
                 >
                   انصراف
                 </button>
                 <button
                   type="button"
                   onClick={handleResolveSubmit}
-                  className="px-5 py-2.5 rounded-xl bg-[#62205f] hover:bg-[#782874] text-white font-black text-xs shadow-md active:scale-95"
+                  className="min-h-[40px] px-5 rounded-xl text-white font-bold text-xs hover:opacity-90 active:scale-95"
+                  style={{ backgroundColor: accentColor }}
                 >
-                  ثبت در دفاتر و تطبیق فوری
+                  ثبت و تطبیق
                 </button>
               </div>
             )}
@@ -2840,7 +2690,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
  * (separate POS / statement imports, automatic matching, unregistered rows, notifications).
  */
 export const BankScreen: React.FC = () => {
-  const { bankAccounts, bankTransactions, currentUser, setCurrentScreen, refreshBankData } = useApp();
+  const { bankAccounts, bankTransactions, currentUser, accentColor, setCurrentScreen, refreshBankData } = useApp();
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
   const [accountId, setAccountId] = useState<number | null>(null);
   const [managerTodoRows, setManagerTodoRows] = useState<any[]>([]);
@@ -2901,14 +2751,15 @@ export const BankScreen: React.FC = () => {
   const accountHasManagerTodo = (a: BankAccount) => managerTodoRows.some((r) => String(r.bank_account || '') === String(a.account_number || '') || String(r.bank_account || '') === String(a.name || ''));
   const active = bankAccounts.filter((a) => a.is_active !== false && (isSenior || accountHasManagerTodo(a)));
   return (
-    <div className="min-h-screen bg-[#fcfafd] pb-24 text-gray-800">
-      <Header title="تطبیق بانکی — انتخاب حساب" />
-      <main className="max-w-3xl mx-auto px-3 sm:px-5 py-6 space-y-4">
-        <p className="text-sm text-gray-600 leading-relaxed">
-          هر حساب بانکی تطبیق مستقل خودش را دارد. حساب را انتخاب کنید تا اکسل پوز و اکسل صورتحساب‌اش را وارد کنید و ثبت‌نشده‌ها را ببینید.
+    <div className="min-h-screen bg-[#f4f6f9] pb-24 text-slate-800 overflow-x-hidden">
+      <Header title="تطبیق بانکی" />
+      <main className="max-w-3xl mx-auto px-3 sm:px-5 py-5 space-y-4">
+        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed px-1">
+          یک حساب بانکی را انتخاب کنید تا گردش، کارمزدها و ردیف‌های تطبیق‌نشده آن نمایش داده شود.
         </p>
+
         {managerTodoError && !isSenior && (
-          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 leading-6">
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 leading-6">
             دریافت اطلاعات بانکی انجام نشد: {managerTodoError}
             <button type="button" onClick={() => {
               setManagerTodoError('');
@@ -2935,43 +2786,63 @@ export const BankScreen: React.FC = () => {
             }} className="mr-2 underline font-bold">تلاش دوباره</button>
           </div>
         )}
-        {active.length === 0 && (
-          <div className="bg-white rounded-3xl border border-dashed border-gray-300 p-8 text-center space-y-3">
-            <Landmark className="w-10 h-10 text-gray-300 mx-auto" />
-            <p className="text-sm text-gray-600">هنوز حساب بانکی تعریف نشده است.</p>
-            <button type="button" onClick={() => setCurrentScreen('bank_accounts')} className="px-4 py-2 rounded-xl bg-purple-700 text-white text-xs font-bold">تعریف حساب بانکی</button>
+
+        {active.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center space-y-3">
+            <Landmark className="w-10 h-10 text-slate-300 mx-auto" />
+            <p className="text-sm text-slate-600">هنوز حساب بانکی تعریف نشده است.</p>
+            <button
+              type="button"
+              onClick={() => setCurrentScreen('bank_accounts')}
+              className="min-h-[40px] px-4 rounded-xl text-white text-xs font-bold"
+              style={{ backgroundColor: accentColor }}
+            >
+              تعریف حساب بانکی
+            </button>
+          </div>
+        ) : (
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden divide-y divide-slate-100">
+            {active.map((a) => {
+              const rows = bankTransactions.filter((b) => rowBelongsToAccount(b, a));
+              const open = isSenior ? rows.filter((b) => !b.reconciled).length : managerTodoRows.filter((r) => String(r.bank_account || '') === String(a.account_number || '') || String(r.bank_account || '') === String(a.name || '')).length;
+              const last = rows.reduce((m, b) => (b.date > m ? b.date : m), '');
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => setAccountId(Number(a.id))}
+                  className="w-full text-right hover:bg-slate-50 active:bg-slate-100 transition-colors p-4 flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                      <Landmark className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-bold text-slate-900 text-sm truncate">{a.name}</div>
+                      <div className="text-xs text-slate-500 truncate">
+                        {a.bank_name}{a.branch_name ? ` · ${a.branch_name}` : ''}
+                      </div>
+                      <div className="text-[11px] text-slate-400 tabular-nums truncate" dir="ltr">
+                        {a.account_number}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="text-left space-y-0.5">
+                      <div className={`text-xs font-bold tabular-nums ${open ? 'text-amber-700' : rows.length ? 'text-teal-700' : 'text-slate-400'}`}>
+                        {open ? `${open.toLocaleString('fa-IR')} ردیف باز` : rows.length ? 'تطبیق کامل' : 'بدون ردیف'}
+                      </div>
+                      <div className="text-[11px] text-slate-400 tabular-nums">
+                        {last ? jalaliFromGregorian(last) : 'بدون اکسل'}
+                      </div>
+                    </div>
+                    <ChevronLeft className="w-4 h-4 text-slate-400" />
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
-        {active.map((a) => {
-          const rows = bankTransactions.filter((b) => rowBelongsToAccount(b, a));
-          const open = isSenior ? rows.filter((b) => !b.reconciled).length : managerTodoRows.filter((r) => String(r.bank_account || '') === String(a.account_number || '') || String(r.bank_account || '') === String(a.name || '')).length;
-          const last = rows.reduce((m, b) => (b.date > m ? b.date : m), '');
-          return (
-            <button
-              key={a.id}
-              type="button"
-              onClick={() => setAccountId(Number(a.id))}
-              className="w-full text-right bg-white rounded-3xl border border-gray-100 shadow-sm hover:shadow-md hover:border-purple-200 active:scale-[0.99] transition-all p-5 flex items-center justify-between gap-4"
-            >
-              <div className="flex items-center gap-4 min-w-0">
-                <div className="w-12 h-12 rounded-2xl bg-purple-100 text-purple-700 flex items-center justify-center shrink-0">
-                  <Landmark className="w-6 h-6" />
-                </div>
-                <div className="min-w-0">
-                  <div className="font-black text-gray-900 truncate">{a.name}</div>
-                  <div className="text-xs text-gray-500 truncate">{a.bank_name}{a.branch_name ? ` · ${a.branch_name}` : ''}</div>
-                  <div className="text-[11px] text-gray-400 font-mono mt-0.5" dir="ltr">{a.account_number}</div>
-                </div>
-              </div>
-              <div className="text-left shrink-0 space-y-1">
-                <div className={`text-xs font-black px-2.5 py-1 rounded-full ${open ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-800'}`}>
-                  {open ? `${open.toLocaleString('fa-IR')} ردیف باز` : rows.length ? 'همه تطبیق‌یافته' : 'بدون ردیف'}
-                </div>
-                <div className="text-[11px] text-gray-400">{last ? `آخرین ردیف: ${jalaliFromGregorian(last)}` : 'اکسلی وارد نشده'}</div>
-              </div>
-            </button>
-          );
-        })}
       </main>
     </div>
   );

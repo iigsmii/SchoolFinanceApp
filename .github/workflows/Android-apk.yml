@@ -48,6 +48,8 @@ jobs:
         run: python scripts/android-build.py release-config
 
       - name: Build app bundle
+        env:
+          VITE_AI_API_URL: ${{ vars.VITE_AI_API_URL || secrets.VITE_AI_API_URL || '' }}
         run: npm run build
 
       - name: Install Capacitor Android tooling
