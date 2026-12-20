@@ -25,7 +25,9 @@ export const ManualBankMatchModal: React.FC<Props> = ({ transaction, bankRows, s
   // transaction date is rendered separately from row.date in the Jalali calendar.
   const displayBankTime = (value?: string) => {
     const raw = String(value || '').trim();
-    const match = raw.match(/(?:T|\\s)(\\d{1,2}:\\d{2}(?::\\d{2})?)/) || raw.match(/^(\\d{1,2}:\\d{2}(?::\\d{2})?)$/);
+    // Older imported rows may store transaction_time as a full Excel datetime,
+    // e.g. 1899-12-30 08:29:29. The transaction date is rendered separately from row.date.
+    const match = raw.match(/(\d{1,2}:\d{2}(?::\d{2})?)/);
     return match ? match[1] : raw;
   };
 
