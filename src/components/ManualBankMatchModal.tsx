@@ -20,6 +20,15 @@ export const ManualBankMatchModal: React.FC<Props> = ({ transaction, bankRows, s
   const all = useMemo(() => manualMatchCandidates(bankRows, transaction, day), [bankRows, transaction, day]);
   const shown = onlySameAmount ? all.filter((c) => c.sameAmount) : all;
 
+  // Bank APIs / older imports may serialize an Excel time cell as
+  // "1899-12-30T08:29:29...". Show only its clock portion; the actual
+  // transaction date is rendered separately from row.date in the Jalali calendar.
+  const displayBankTime = (value?: string) => {
+    const raw = String(value || '').trim();
+    const match = raw.match(/(?:T|\\s)(\\d{1,2}:\\d{2}(?::\\d{2})?)/) || raw.match(/^(\\d{1,2}:\\d{2}(?::\\d{2})?)$/);
+    return match ? match[1] : raw;
+  };
+
   const choose = (row: BankTransaction, sameAmount: boolean) => {
     if (!sameAmount) {
       const ok = window.confirm(
@@ -99,7 +108,8 @@ export const ManualBankMatchModal: React.FC<Props> = ({ transaction, bankRows, s
                         </span>
                         {sameAmount && <span className="rounded-lg bg-emerald-100 px-2 py-0.5 font-bold text-emerald-800">هم‌مبلغ</span>}
                         {codeMatches && <span className="rounded-lg bg-teal-100 px-2 py-0.5 font-bold text-teal-800">کد یکی است</span>}
-                        {row.transaction_time && <span className="text-gray-500">⏰ {row.transaction_time}</span>}
+                        {row.date && <span className="text-gray-500">📅 {jalaliFromGregorian(row.date)}</span>}
+                        {row.transaction_time && <span className="text-gray-500">⏰ {displayBankTime(row.transaction_time)}</span>}
                         {row.terminal_number && <span className="text-gray-500">پایانه {row.terminal_number}</span>}
                         {Number(row.school_id) > 0 && <span className="text-gray-500">{schoolName(Number(row.school_id)) || `مدرسه ${row.school_id}`}</span>}
                       </div>
