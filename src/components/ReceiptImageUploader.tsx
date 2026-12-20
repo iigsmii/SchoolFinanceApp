@@ -56,6 +56,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
     message?: string;
     source?: 'local' | 'gemini';
     lowConfidence?: boolean;
+    rawText?: string;
     progress?: OfflineOcrProgress;
   }>({ status: 'idle', filled: [], warnings: [] });
   const scanSeq = useRef(0);
@@ -97,7 +98,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
             },
           });
     job
-      .then(({ scan, source: resolvedSource }) => {
+      .then(({ scan, source: resolvedSource, rawText }) => {
         if (seq !== scanSeq.current) return;
         const r = onScanRef.current?.(scan);
         setScanState({
@@ -105,6 +106,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
           filled: r?.filled || [],
           warnings: r?.warnings || [],
           source: resolvedSource,
+          rawText,
           lowConfidence: resolvedSource === 'local' && scan.confidence !== 'high',
         });
       })
@@ -183,8 +185,8 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
     setIsScannerOpen(false);
     setStats(payload.compressed);
     onChange(payload.compressed.dataUrl);
-    // Feed the flattened enhanced canvas directly to offline OCR (no base64 roundtrip or redundant preprocessing).
-    const alreadyEnhanced = payload.filter !== 'original';
+    // Only skip grayscale/contrast OCR preprocessing when the canvas is already crisp black-and-white ('bw').
+    const alreadyEnhanced = payload.filter === 'bw';
     runScan(payload.ocrCanvas || payload.compressed.dataUrl, 'offline', alreadyEnhanced);
   };
 
@@ -431,31 +433,44 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
         </div>
       )}
       {scanState.status === 'done' && scanState.filled.length === 0 && scanState.warnings.length === 0 && (
-        <div className="text-[11px] font-bold text-gray-600 flex flex-wrap items-center justify-between gap-2 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5">
-          <span>رسید بررسی شد؛ مورد تازه‌ای برای پر کردن پیدا نشد.</span>
-          <div className="flex items-center gap-1.5">
-            {lastOcrSourceRef.current && (
-              <button
-                type="button"
-                onClick={() => {
-                  const last = lastOcrSourceRef.current;
-                  if (last) runScan(last.source, 'offline', last.alreadyEnhanced);
-                }}
-                className="px-2 py-1 rounded-lg bg-white border border-gray-300 text-gray-800 hover:bg-gray-100 text-[10px] font-bold whitespace-nowrap"
-              >
-                خواندن مجدد
-              </button>
-            )}
-            {canRetryOnline && scanState.source === 'local' && value && (
-              <button
-                type="button"
-                onClick={() => runScan(value, 'online')}
-                className="px-2 py-1 rounded-lg bg-white border border-gray-300 text-purple-800 hover:bg-purple-50 text-[10px] font-bold whitespace-nowrap"
-              >
-                تلاش آنلاین
-              </button>
-            )}
+        <div className="text-[11px] font-bold text-gray-700 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-2 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>رسید بررسی شد؛ مورد تازه‌ای برای پر کردن پیدا نشد.</span>
+            <div className="flex items-center gap-1.5">
+              {lastOcrSourceRef.current && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const last = lastOcrSourceRef.current;
+                    if (last) runScan(last.source, 'offline', last.alreadyEnhanced);
+                  }}
+                  className="px-2 py-1 rounded-lg bg-white border border-gray-300 text-gray-800 hover:bg-gray-100 text-[10px] font-bold whitespace-nowrap"
+                >
+                  خواندن مجدد
+                </button>
+              )}
+              {canRetryOnline && scanState.source === 'local' && value && (
+                <button
+                  type="button"
+                  onClick={() => runScan(value, 'online')}
+                  className="px-2 py-1 rounded-lg bg-white border border-gray-300 text-purple-800 hover:bg-purple-50 text-[10px] font-bold whitespace-nowrap"
+                >
+                  تلاش آنلاین
+                </button>
+              )}
+            </div>
           </div>
+          {scanState.rawText && (
+            <details className="text-[10px] font-normal text-gray-500">
+              <summary className="cursor-pointer font-bold text-gray-600">مشاهده متن خوانده‌شده</summary>
+              <pre
+                dir="auto"
+                className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-white border border-gray-200 p-2 font-mono text-[10px] text-gray-700"
+              >
+                {scanState.rawText}
+              </pre>
+            </details>
+          )}
         </div>
       )}
       {scanState.status === 'done' && scanState.warnings.map((w) => (
@@ -464,6 +479,17 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
           <span>{w}</span>
         </p>
       ))}
+      {scanState.status === 'done' && scanState.filled.length === 0 && scanState.warnings.length > 0 && scanState.rawText && (
+        <details className="text-[10px] font-normal text-gray-500 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5">
+          <summary className="cursor-pointer font-bold text-gray-600">مشاهده متن خوانده‌شده از تصویر</summary>
+          <pre
+            dir="auto"
+            className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-white border border-gray-200 p-2 font-mono text-[10px] text-gray-700"
+          >
+            {scanState.rawText}
+          </pre>
+        </details>
+      )}
       {scanState.status === 'error' && (
         <div className="text-[11px] font-bold text-gray-700 flex flex-wrap items-center justify-between gap-2 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5">
           <span>

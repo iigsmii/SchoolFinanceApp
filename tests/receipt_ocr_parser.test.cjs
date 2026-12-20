@@ -33,6 +33,7 @@ for (const file of [
   'tesseract-core-simd-lstm.wasm.js',
   'tesseract-core-lstm.wasm.js',
   'fas.traineddata',
+  'eng.traineddata',
 ]) {
   const fullPath = path.join(process.cwd(), 'public', 'ocr', file);
   assert.ok(fs.existsSync(fullPath), `Missing bundled offline OCR asset: ${file}`);
@@ -115,11 +116,39 @@ assert.equal(r.amountRial, 2500000);
 assert.equal(r.jalaliDate, '1405/08/12');
 assert.equal(r.trackingCode, '112233445566');
 
-// 6) Non-receipt image text
+// 6) Noisy real-world OCR output where Persian labels were garbled (fas+eng recovered digits)
+const garbledLabels = `
+شاپرک
+12, 500, 000
+05/08/14
+866209780711
+`;
+r = parseReceiptOcrText(garbledLabels);
+assert.equal(r.isReceipt, true);
+assert.equal(r.amountRial, 12500000);
+assert.equal(r.jalaliDate, '1405/08/14');
+assert.equal(r.trackingCode, '866209780711');
+
+// 7) Plain round-money fallback with garbled label
+const plainAmount = `
+رسید خرید
+2500000
+1405/09/01
+`;
+r = parseReceiptOcrText(plainAmount);
+assert.equal(r.isReceipt, true);
+assert.equal(r.amountRial, 2500000);
+assert.equal(r.jalaliDate, '1405/09/01');
+
+// 8) Non-receipt image text & empty garbled scan
 const nonReceipt = `سلام چطوری خوبی؟ فردا ساعت ۱۰ جلسه داریم.`;
 r = parseReceiptOcrText(nonReceipt);
 assert.equal(r.isReceipt, false);
 
-// 7) Cleanup
+const emptyKeywordsOnly = `رسید بانک`;
+r = parseReceiptOcrText(emptyKeywordsOnly);
+assert.equal(r.isReceipt, false);
+
+// 9) Cleanup
 fs.rmSync(outDir, { recursive: true, force: true });
 console.log('receipt_ocr_parser: ok');

@@ -45,7 +45,7 @@ const WEAK_AMOUNT_CONTEXT_RE =
 
 const AMOUNT_LABEL_RE = /(مبلغ|مقدار|قابل\s*پرداخت|جمع\s*کل|جمع|\bamount\b|\btotal\b)/i;
 
-const TERMINAL_LABEL_RE = /(کد\s*پایانه|شماره\s*پایانه|پایانه|شماره\s*ترمینال|ترمینال|\bterminal\b|\bterm\b|\bpos\s*id\b)/i;
+const TERMINAL_LABEL_RE = /(کد\s*پایانه|شماره\s*پایانه|پایانه|شماره\s*ترمینال|ترمینال|\bterminal\b|\bterm\b|\bpos(?:\s*id)?\b)/i;
 
 const MERCHANT_LABEL_RE = /(کد\s*پذیرنده|شماره\s*پذیرنده|پذیرنده|\bmerchant\b)/i;
 
@@ -57,9 +57,9 @@ const TRACKING_SECONDARY_RE =
 
 const DATE_LABEL_RE = /(تاریخ|زمان|\bdate\b|\btime\b)/i;
 
-const UNIT_TOMAN_RE = /(تومان|تومن|\btoman\b|\btmn\b)/i;
-const UNIT_HEZAR_TOMAN_RE = /(هزار\s*(?:تومان|تومن))/i;
-const UNIT_RIAL_RE = /(ریال|\brial\b|\birr\b|\brl\b)/i;
+const UNIT_TOMAN_RE = /(تومان|تومن|تومار|\btoman\b|\btmn\b)/i;
+const UNIT_HEZAR_TOMAN_RE = /(هزار\s*(?:تومان|تومن|تومار))/i;
+const UNIT_RIAL_RE = /(ریال|رال|\brial\b|\birr\b|\brl\b)/i;
 
 /** Fixes common single-letter OCR confusions inside mostly-numeric tokens. */
 function fixNumericToken(token: string): string {
@@ -118,10 +118,10 @@ function extractJalaliDate(lines: string[], fullText: string): { date: string; l
   });
   if (best.date) return { date: best.date, lineIndex: best.lineIndex };
 
-  // 3) 2-digit Jalali year (e.g. 05/08/03 or 04/12/29) when on a date/time line
+  // 3) 2-digit Jalali year (e.g. 05/08/03 or 04/12/29). Prefer labeled lines; allow clean slash/dash dates anywhere as fallback.
   const shortRe = /(?:^|[^\d])(0[0-9]|9\d)\s*[/\-]\s*(\d{1,2})\s*[/\-]\s*(\d{1,2})(?=$|[^\d])/g;
   lines.forEach((line, idx) => {
-    if (!DATE_LABEL_RE.test(line) && !/\d{1,2}:\d{2}/.test(line)) return;
+    const labeled = DATE_LABEL_RE.test(line) || /\d{1,2}:\d{2}/.test(line);
     shortRe.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = shortRe.exec(line)) !== null) {
@@ -130,7 +130,9 @@ function extractJalaliDate(lines: string[], fullText: string): { date: string; l
       const mo = Number(m[2]);
       const d = Number(m[3]);
       if (!isValidJalali(y, mo, d)) continue;
-      return void (best = { date: formatDate(y, mo, d), lineIndex: idx, score: 3 });
+      if (!labeled && (mo < 1 || mo > 12 || d < 1 || d > 31)) continue;
+      const score = labeled ? 3 : 1;
+      if (score > best.score) best = { date: formatDate(y, mo, d), lineIndex: idx, score };
     }
   });
   if (best.date) return { date: best.date, lineIndex: best.lineIndex };
@@ -247,8 +249,8 @@ function extractAmount(
       .replace(/1[34]\d{2}\s*[/\-.]\s*\d{1,2}\s*[/\-.]\s*\d{1,2}/g, ' ')
       .replace(/\d{1,2}\s*:\s*\d{2}(?:\s*:\s*\d{2})?/g, ' ');
 
-    // 1) Formatted numbers with comma/dot/space thousand separators: e.g. 15,000,000 or 15 000 000
-    const sepRe = /(?:^|[^\d])(\d{1,3}(?:[,.\s]\d{3}){1,4})(?=$|[^\d])/g;
+    // 1) Formatted numbers with comma/dot/space thousand separators: e.g. 15,000,000 or 15, 000, 000 or 15 000 000
+    const sepRe = /(?:^|[^\d])(\d{1,3}(?:\s*[,.\s]\s*\d{3}){1,4})(?=$|[^\d])/g;
     let m: RegExpExecArray | null;
     while ((m = sepRe.exec(cleaned)) !== null) {
       const rawDigits = m[1].replace(/\D/g, '');
@@ -289,8 +291,9 @@ function extractAmount(
     for (const c of candidates) {
       if (isLikelyCardOrPhoneOrDate(c.rawDigits, dateDigits, timeDigits)) continue;
       if (terminal && c.rawDigits === terminal) continue;
-      // Plain unseparated numbers on non-labeled, non-unit lines are far more likely to be tracking/ID codes
-      if (!c.hasSep && !lineHasAmountLabel && !prevHasAmountLabel && !lineHasRial && !lineHasToman) continue;
+      // Plain unseparated numbers on non-labeled lines are only safe as a fallback when they look like round money (ending in 000).
+      const looksLikeRoundMoney = !lineIsExcluded && !lineHasWeakCtx && c.value >= 10_000 && c.value % 1000 === 0 && c.rawDigits.length >= 5 && c.rawDigits.length <= 10;
+      if (!c.hasSep && !lineHasAmountLabel && !prevHasAmountLabel && !lineHasRial && !lineHasToman && !looksLikeRoundMoney) continue;
 
       let value = c.value;
       let unit: 'rial' | 'toman' = globalUnit;
@@ -326,7 +329,7 @@ function extractAmount(
     }
   }
 
-  if (best.value > 0 && best.score >= 3) {
+  if (best.value > 0 && (best.score >= 3 || (best.score >= 2 && best.value >= 10_000 && best.value % 1000 === 0))) {
     return { amountPrinted: String(best.value), currencyPrinted: best.unit };
   }
   return { amountPrinted: '', currencyPrinted: globalUnit };
@@ -380,9 +383,15 @@ function extractTrackingCodes(
         push(n, s);
       });
     } else if (!isMerchant && !TERMINAL_LABEL_RE.test(line) && !AMOUNT_LABEL_RE.test(line) && !EXCLUDE_AMOUNT_LINE_RE.test(line)) {
-      // Unlabeled fallback candidates (only realistic reference lengths 6..14)
+      // Unlabeled fallback candidates: promote standard 12-digit Shaparak RRNs even when Persian label is garbled.
       const tokens = line.match(/\b\d{6,14}\b/g) || [];
-      tokens.forEach((n) => push(n, 1));
+      tokens.forEach((n) => {
+        if (n.length === 12 && !/00000$/.test(n)) {
+          push(n, 5);
+        } else {
+          push(n, 1);
+        }
+      });
     }
   }
 
@@ -412,17 +421,6 @@ export function parseReceiptOcrText(rawText: string): ReceiptScan {
   const failed = FAIL_RE.test(text);
   const hasTransfer = TRANSFER_RE.test(text);
   const hasPos = POS_RE.test(text);
-  const paymentKind: 'pos' | 'transfer' | 'other' =
-    hasTransfer && !hasPos
-      ? 'transfer'
-      : hasPos && !hasTransfer
-      ? 'pos'
-      : hasTransfer && /کارت\s*به\s*کارت|انتقال\s*وجه/.test(text)
-      ? 'transfer'
-      : hasPos
-      ? 'pos'
-      : 'other';
-
   const { date: jalaliDate } = extractJalaliDate(lines, text);
   const dateDigits = jalaliDate.replace(/\D/g, '');
   const time = extractTime(lines);
@@ -437,12 +435,29 @@ export function parseReceiptOcrText(rawText: string): ReceiptScan {
     terminal
   );
 
+  // Infer payment kind even if Persian label words were partially garbled by OCR
+  const hasIban = /IR\s*\d{20,26}/i.test(text);
+  const paymentKind: 'pos' | 'transfer' | 'other' =
+    hasTransfer && !hasPos
+      ? 'transfer'
+      : hasPos && !hasTransfer
+      ? 'pos'
+      : hasTransfer && /کارت\s*به\s*کارت|انتقال\s*وجه/.test(text)
+      ? 'transfer'
+      : hasIban && !terminal
+      ? 'transfer'
+      : hasPos || terminal
+      ? 'pos'
+      : 'other';
+
   const strongFields = (amountPrinted ? 1 : 0) + (trackingCode ? 1 : 0) + (jalaliDate ? 1 : 0);
+  const anyField = strongFields + (terminal ? 1 : 0);
   const isReceipt =
-    keywordHits >= 2 ||
     strongFields >= 2 ||
-    (Boolean(amountPrinted) && keywordHits >= 1) ||
-    (trackingCode.length >= 6 && keywordHits >= 1);
+    (anyField >= 1 && keywordHits >= 1) ||
+    Boolean(amountPrinted) ||
+    trackingCode.length === 12 ||
+    keywordHits >= 3;
 
   const confidence: 'high' | 'medium' | 'low' =
     isReceipt && amountPrinted && trackingCode && jalaliDate
