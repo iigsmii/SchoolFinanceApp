@@ -326,7 +326,12 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
 
   const applyParsedToForm = (parsed: ParsedVoiceTransaction) => {
     setFormKind(parsed.kind);
-    if (parsed.school_id && accessibleSchools.some((s) => Number(s.id) === Number(parsed.school_id))) {
+    const matchedStudent = parsed.student_id
+      ? scopedStudents.find((s) => Number(s.id) === Number(parsed.student_id))
+      : undefined;
+    if (matchedStudent && accessibleSchools.some((s) => Number(s.id) === Number(matchedStudent.school_id))) {
+      setFormSchoolId(Number(matchedStudent.school_id));
+    } else if (parsed.school_id && accessibleSchools.some((s) => Number(s.id) === Number(parsed.school_id))) {
       setFormSchoolId(Number(parsed.school_id));
     }
     if (parsed.category_id) {
@@ -875,7 +880,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
                 ثبت صوتی هوشمند تراکنش
               </h2>
               <p className="text-[11px] text-purple-100/90 truncate mt-0.5">
-                بگویید یا ادامه گفتار بزنید ← همه فیلدها پر می‌شود ← عکس فیش را الصاق و ثبت کنید
+                اول عکس فیش را ارسال کنید یا صوتی بگویید ← فیلدها خودکار پر می‌شود
               </p>
             </div>
           </div>
@@ -898,6 +903,35 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
               <span>{successToast}</span>
             </div>
           )}
+
+          {/* FIRST Option: Receipt Photo Upload & AI Analysis */}
+          <section className="bg-white rounded-3xl border border-[#e5dde8] p-4 shadow-2xs space-y-2">
+            <ReceiptImageUploader
+              label={formKind === 'tuition' ? 'تصویر فیش واریزی / رسید شهریه' : 'تصویر فاکتور / رسید پرداخت'}
+              value={formAttachment}
+              onChange={setFormAttachment}
+              required={true}
+              helperText="ابتدا عکس رسید را ارسال کنید تا مبلغ، تاریخ، کد پیگیری و روش پرداخت به‌صورت خودکار پر شوند."
+              onScanResult={formKind === 'tuition' && formPaymentMethod === 'چک' ? undefined : (scan) => {
+                const isTuition = formKind === 'tuition';
+                const plan = planReceiptFill(
+                  { amount: formAmount, date: formJalaliDate, tracking: formTrackingCode, method: isTuition ? formPaymentMethod : undefined },
+                  scan,
+                  todayJalali(),
+                  { canSetMethod: isTuition },
+                );
+                if (plan.fill.amount) setFormAmount(plan.fill.amount);
+                if (plan.fill.date) {
+                  setFormJalaliDate(plan.fill.date);
+                  setDateWasExplicit(true);
+                }
+                if (plan.fill.tracking) setFormTrackingCode(plan.fill.tracking);
+                if (plan.fill.method === 'کارت خوان' || plan.fill.method === 'کارت به کارت') setFormPaymentMethod(plan.fill.method);
+                if (plan.filled.length > 0) setHasAnalyzedResult(true);
+                return { filled: plan.filled, warnings: plan.warnings };
+              }}
+            />
+          </section>
 
           {/* Voice Capture & Transcript Card */}
           <section className="bg-white rounded-3xl border border-[#e5dde8] p-4 shadow-2xs space-y-3">
@@ -1384,28 +1418,6 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
                 />
               </div>
             </div>
-
-            {/* Required Receipt Upload */}
-            <ReceiptImageUploader
-              label={formKind === 'tuition' ? 'تصویر فیش واریزی / رسید شهریه' : 'تصویر فاکتور / رسید پرداخت'}
-              value={formAttachment}
-              onChange={setFormAttachment}
-              required={true}
-              onScanResult={formKind === 'tuition' && formPaymentMethod === 'چک' ? undefined : (scan) => {
-                const isTuition = formKind === 'tuition';
-                const plan = planReceiptFill(
-                  { amount: formAmount, date: formJalaliDate, tracking: formTrackingCode, method: isTuition ? formPaymentMethod : undefined },
-                  scan,
-                  todayJalali(),
-                  { canSetMethod: isTuition },
-                );
-                if (plan.fill.amount) setFormAmount(plan.fill.amount);
-                if (plan.fill.date) setFormJalaliDate(plan.fill.date);
-                if (plan.fill.tracking) setFormTrackingCode(plan.fill.tracking);
-                if (plan.fill.method === 'کارت خوان' || plan.fill.method === 'کارت به کارت') setFormPaymentMethod(plan.fill.method);
-                return { filled: plan.filled, warnings: plan.warnings };
-              }}
-            />
 
             {submitError && (
               <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-2">

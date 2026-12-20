@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Lock, User, Eye, EyeOff, ShieldCheck, Loader2, CheckCircle2, WifiOff, Fingerprint } from 'lucide-react';
 import { toPersianDigits } from '../../utils/jalali';
@@ -31,6 +31,8 @@ export const LoginScreen: React.FC = () => {
 
   const [biometricSupport, setBiometricSupport] = useState<BiometricSupport>({ supported: false, mode: 'none', label: '' });
   const [enrolledProfiles, setEnrolledProfiles] = useState<BiometricProfile[]>([]);
+  const [biometricChecked, setBiometricChecked] = useState(false);
+  const autoBiometricTriggeredRef = useRef(false);
 
   useEffect(() => {
     try {
@@ -46,7 +48,10 @@ export const LoginScreen: React.FC = () => {
 
     let cancelled = false;
     void detectBiometricSupport().then((support) => {
-      if (!cancelled) setBiometricSupport(support);
+      if (!cancelled) {
+        setBiometricSupport(support);
+        setBiometricChecked(true);
+      }
     });
     return () => { cancelled = true; };
   }, []);
@@ -131,22 +136,26 @@ export const LoginScreen: React.FC = () => {
     return enrolledProfiles[0] || null;
   }, [username, enrolledProfiles]);
 
-  const handleBiometricLogin = async (forcedUsername?: string) => {
+  const handleBiometricLogin = async (forcedUsername?: string, options?: { silentOnCancel?: boolean }) => {
     if (isLoggingIn || isBiometricBusy) return;
     const targetUsername = (forcedUsername || targetBiometricProfile?.username || username).trim();
     if (!targetUsername) {
-      setError('ابتدا نام کاربری خود را انتخاب یا وارد کنید.');
+      if (!options?.silentOnCancel) setError('ابتدا نام کاربری خود را انتخاب یا وارد کنید.');
       return;
     }
 
-    setError('');
-    setIsConnectionError(false);
+    if (!options?.silentOnCancel) {
+      setError('');
+      setIsConnectionError(false);
+    }
     setIsBiometricBusy(true);
 
     try {
       const res = await loginWithBiometric(targetUsername);
       if (!res.ok) {
-        setError(res.error || 'تأیید اثر انگشت انجام نشد.');
+        if (!options?.silentOnCancel) {
+          setError(res.error || 'تأیید اثر انگشت یا الگو انجام نشد.');
+        }
         return;
       }
       setIsSuccess(true);
@@ -162,10 +171,28 @@ export const LoginScreen: React.FC = () => {
       setTimeout(() => {
         setIsExiting(true);
       }, 350);
+    } catch {
+      if (!options?.silentOnCancel) {
+        setError('تأیید اثر انگشت یا الگو انجام نشد.');
+      }
     } finally {
       setIsBiometricBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (autoBiometricTriggeredRef.current) return;
+    if (!biometricChecked || !biometricEnabled || !biometricSupport.supported) return;
+    if (!targetBiometricProfile || isLoggingIn || isBiometricBusy || isSuccess) return;
+    if (password.length > 0) return;
+
+    autoBiometricTriggeredRef.current = true;
+    const timer = window.setTimeout(() => {
+      void handleBiometricLogin(targetBiometricProfile.username, { silentOnCancel: true });
+    }, 250);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [biometricChecked, biometricEnabled, biometricSupport.supported, targetBiometricProfile]);
 
   return (
     <div

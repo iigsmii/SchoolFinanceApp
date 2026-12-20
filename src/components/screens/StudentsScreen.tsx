@@ -16,11 +16,14 @@ import {
   Upload,
   PhoneCall,
   RefreshCw,
+  Cake,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { playClickSound, playSuccessSound } from '../../utils/soundEffects';
 import { detectSidaFormat, parseCsvMatrix, parseSidaStudents, type ImportedStudentDraft } from '../../utils/sidaImport';
 import { getThemePalette } from '../../utils/themeColors';
+import { StudentBirthdaySmsModal } from '../StudentBirthdaySmsModal';
+import { formatBirthdayCountdownLabel, getUpcomingStudentBirthdays } from '../../utils/studentBirthdays';
 
 const GRADES = ['پیش یک', 'پیش دو', 'اول', 'دوم', 'سوم', 'چهارم', 'پنجم', 'ششم'];
 
@@ -45,6 +48,8 @@ export const StudentsScreen: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const deferredQuery = useDeferredValue(searchQuery);
   const [filterNeedsFix, setFilterNeedsFix] = useState(false);
+  const [filterBirthdays, setFilterBirthdays] = useState(false);
+  const [studentBirthdayModal, setStudentBirthdayModal] = useState<{ open: boolean; studentIds?: number[] }>({ open: false });
   const [studentPage, setStudentPage] = useState(0);
   const STUDENT_PAGE_SIZE = 50;
   const [selectedSchoolFilter, setSelectedSchoolFilter] = useState<number>(
@@ -386,18 +391,29 @@ export const StudentsScreen: React.FC = () => {
     }
   };
 
+  const upcomingBirthdays = useMemo(
+    () => getUpcomingStudentBirthdays(students, currentUser, schools, 7),
+    [students, currentUser, schools]
+  );
+  const upcomingBirthdayMap = useMemo(() => {
+    const map = new Map<number, (typeof upcomingBirthdays)[number]>();
+    upcomingBirthdays.forEach((b) => map.set(b.student.id, b));
+    return map;
+  }, [upcomingBirthdays]);
+
   // Filter list with deferred query to keep Persian virtual keyboard responsive
   const filteredStudents = useMemo(() => {
     return students.filter((s) => {
       if (s.active === false) return false;
       if (selectedSchoolFilter !== 0 && Number(s.school_id) !== Number(selectedSchoolFilter)) return false;
       if (filterNeedsFix && !s.needs_fix) return false;
+      if (filterBirthdays && !upcomingBirthdayMap.has(s.id)) return false;
       if (!matchesStudentSearch(s, deferredQuery)) return false;
       return true;
     });
-  }, [students, selectedSchoolFilter, filterNeedsFix, deferredQuery]);
+  }, [students, selectedSchoolFilter, filterNeedsFix, filterBirthdays, upcomingBirthdayMap, deferredQuery]);
 
-  useEffect(() => { setStudentPage(0); }, [selectedSchoolFilter, filterNeedsFix, deferredQuery]);
+  useEffect(() => { setStudentPage(0); }, [selectedSchoolFilter, filterNeedsFix, filterBirthdays, deferredQuery]);
   const studentPageCount = Math.max(1, Math.ceil(filteredStudents.length / STUDENT_PAGE_SIZE));
   const visibleStudents = useMemo(() => filteredStudents.slice(studentPage * STUDENT_PAGE_SIZE, (studentPage + 1) * STUDENT_PAGE_SIZE), [filteredStudents, studentPage]);
   const needsFixCount = students.filter((s) => s.needs_fix).length;
@@ -449,6 +465,22 @@ export const StudentsScreen: React.FC = () => {
                 <span>{syncingNoor2 ? 'در حال بروزرسانی نور ۲...' : 'بروزرسانی نور ۲ (۱۱۷ نفر)'}</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setStudentBirthdayModal({ open: true });
+              }}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-xs sm:text-sm active:scale-95 transition-all"
+            >
+              <Cake className="w-4 h-4 text-amber-700" />
+              <span>تولدها و پیامک تبریک</span>
+              {upcomingBirthdays.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-amber-600 text-white text-[10px] font-black tabular-nums">
+                  {upcomingBirthdays.length.toLocaleString('fa-IR')}
+                </span>
+              )}
+            </button>
           </div>
 
           {/* School filter for Senior */}
@@ -487,19 +519,36 @@ export const StudentsScreen: React.FC = () => {
               تعداد دانش‌آموزان: <span className="font-bold text-[#341648] font-mono">{filteredStudents.length}</span> نفر
             </div>
 
-            {needsFixCount > 0 && (
-              <button
-                onClick={() => setFilterNeedsFix(!filterNeedsFix)}
-                className={`flex items-center gap-1.5 px-3 py-1 rounded-xl border text-xs font-bold transition-all ${
-                  filterNeedsFix
-                    ? 'bg-rose-600 text-white border-rose-600'
-                    : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
-                }`}
-              >
-                <AlertTriangle className="w-3.5 h-3.5" />
-                <span>نیازمند اصلاح ({needsFixCount})</span>
-              </button>
-            )}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {upcomingBirthdays.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFilterBirthdays(!filterBirthdays)}
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-xl border text-xs font-bold transition-all ${
+                    filterBirthdays
+                      ? 'bg-amber-600 text-white border-amber-600'
+                      : 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
+                  }`}
+                >
+                  <Cake className="w-3.5 h-3.5" />
+                  <span>تولد نزدیک ({upcomingBirthdays.length.toLocaleString('fa-IR')})</span>
+                </button>
+              )}
+
+              {needsFixCount > 0 && (
+                <button
+                  onClick={() => setFilterNeedsFix(!filterNeedsFix)}
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-xl border text-xs font-bold transition-all ${
+                    filterNeedsFix
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                  }`}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>نیازمند اصلاح ({needsFixCount})</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -539,6 +588,20 @@ export const StudentsScreen: React.FC = () => {
                       <span className="text-[10px] px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 font-bold">
                         نیازمند اصلاح
                       </span>
+                    )}
+                    {upcomingBirthdayMap.has(s.id) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setStudentBirthdayModal({ open: true, studentIds: [s.id] });
+                        }}
+                        className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold border border-amber-300"
+                        title="ارسال پیامک تبریک تولد"
+                      >
+                        <Cake className="w-3 h-3 text-amber-700" />
+                        <span>تولد {formatBirthdayCountdownLabel(upcomingBirthdayMap.get(s.id)!.daysUntil)}</span>
+                      </button>
                     )}
                   </div>
 
@@ -906,6 +969,13 @@ export const StudentsScreen: React.FC = () => {
           </div>
         </div>
       )}
+
+      <StudentBirthdaySmsModal
+        isOpen={studentBirthdayModal.open}
+        onClose={() => setStudentBirthdayModal({ open: false })}
+        initialSelectedStudentIds={studentBirthdayModal.studentIds}
+        initialSchoolId={selectedSchoolFilter}
+      />
     </div>
   );
 };

@@ -79,7 +79,7 @@ export const buildSmsHref = (phones: string[], message: string, ios = false): st
 export async function composeSms(phones: string[], message: string): Promise<void> {
   const list = Array.from(new Set(phones.map(normalizeSmsPhone).filter((p) => /^09\d{9}$/.test(p))));
   if (list.length === 0) throw new Error('شماره موبایل معتبری برای ارسال وجود ندارد.');
-  const text = message.trim();
+  const text = String(message ?? '').trim();
   if (!text) throw new Error('متن پیام خالی است.');
   if (isNativeSmsAvailable()) {
     const result = await NativeSms.compose({ phones: list, message: text });
@@ -87,5 +87,20 @@ export async function composeSms(phones: string[], message: string): Promise<voi
     return;
   }
   const ios = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent);
-  window.location.href = buildSmsHref(list, text, ios);
+  const href = buildSmsHref(list, text, ios);
+  try {
+    const link = document.createElement('a');
+    link.href = href;
+    link.rel = 'noopener noreferrer';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    window.setTimeout(() => {
+      try {
+        link.remove();
+      } catch {}
+    }, 300);
+  } catch {
+    throw new Error('برنامه پیامک روی این دستگاه در دسترس نیست؛ می‌توانید شماره و متن را کپی کنید.');
+  }
 }

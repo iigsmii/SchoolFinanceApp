@@ -29,6 +29,7 @@ import {
   Info,
   Landmark,
   Mic,
+  Pencil,
 } from 'lucide-react';
 import { ReceiptImageUploader } from '../ReceiptImageUploader';
 import { InvoicePrintModal } from '../InvoicePrintModal';
@@ -121,6 +122,7 @@ export const TuitionScreen: React.FC = () => {
   const deferredQuery = useDeferredValue(searchQuery);
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
   const [editingPayment, setEditingPayment] = useState<Transaction | null>(null);
+  const [editingDiscount, setEditingDiscount] = useState<Transaction | null>(null);
 
   // Modals state
   const [modalType, setModalType] = useState<'debt' | 'payment' | 'bulk_debt' | 'discount' | null>(null);
@@ -222,9 +224,31 @@ export const TuitionScreen: React.FC = () => {
       }
       return;
     }
+    if (hint.startsWith('edit-discount:')) {
+      const id = Number(hint.slice('edit-discount:'.length));
+      const tx = transactions.find((item) => Number(item.id) === id && (item.kind === 'تخفیف_شهریه' || item.payment_method?.includes('تخفیف')));
+      if (!tx) return;
+      const student = students.find((item) => Number(item.id) === Number(tx.student_id));
+      if (!student) return;
+      setSelectedStudent(student);
+      if ((tx.review_status || 'approved') === 'delete_pending') {
+        setActionNotice('درخواست حذف این تخفیف در انتظار تصمیم مدیر ارشد است.');
+        return;
+      }
+      setEditingPayment(null);
+      setEditingDiscount(tx);
+      setFormAmount(Number(tx.amount || 0).toLocaleString('en-US'));
+      setFormJalaliDate(tx.date ? jalaliFromGregorian(String(tx.date).slice(0, 10)) : todayJalali());
+      setDiscountReason(String(tx.discount_reason || 'نامه از آقای گلزاری'));
+      setFormDesc(String(tx.description || tx.comment || ''));
+      setFormAttachment(String(tx.attachment_url || ''));
+      setFormError('');
+      setModalType('discount');
+      return;
+    }
     if (!hint.startsWith('edit-payment:')) return;
     const id = Number(hint.slice('edit-payment:'.length));
-    const tx = transactions.find((item) => Number(item.id) === id && item.kind === 'شهریه');
+    const tx = transactions.find((item) => Number(item.id) === id && (item.kind === 'شهریه' || item.kind === 'تخفیف_شهریه'));
     if (!tx) return;
     const student = students.find((item) => Number(item.id) === Number(tx.student_id));
     if (!student) return;
@@ -233,6 +257,19 @@ export const TuitionScreen: React.FC = () => {
       setActionNotice('درخواست حذف این پرداخت در انتظار تصمیم مدیر ارشد است.');
       return;
     }
+    if (tx.kind === 'تخفیف_شهریه' || tx.payment_method?.includes('تخفیف')) {
+      setEditingPayment(null);
+      setEditingDiscount(tx);
+      setFormAmount(Number(tx.amount || 0).toLocaleString('en-US'));
+      setFormJalaliDate(tx.date ? jalaliFromGregorian(String(tx.date).slice(0, 10)) : todayJalali());
+      setDiscountReason(String(tx.discount_reason || 'نامه از آقای گلزاری'));
+      setFormDesc(String(tx.description || tx.comment || ''));
+      setFormAttachment(String(tx.attachment_url || ''));
+      setFormError('');
+      setModalType('discount');
+      return;
+    }
+    setEditingDiscount(null);
     setEditingPayment(tx);
     setFormAmount(Number(tx.amount || 0).toLocaleString('en-US'));
     setFormJalaliDate(tx.date ? jalaliFromGregorian(String(tx.date).slice(0, 10)) : todayJalali());
@@ -270,6 +307,7 @@ export const TuitionScreen: React.FC = () => {
 
   const handleOpenDiscount = () => {
     setEditingPayment(null);
+    setEditingDiscount(null);
     if (!selectedStudent) {
       alert('ابتدا یک دانش‌آموز را انتخاب کنید.');
       return;
@@ -279,6 +317,19 @@ export const TuitionScreen: React.FC = () => {
     setDiscountReason('نامه از آقای گلزاری');
     setFormDesc('تخفیف طبق نامه از آقای گلزاری');
     setFormAttachment('');
+    setFormError('');
+    setModalType('discount');
+  };
+
+  const handleOpenEditDiscount = (tx: Transaction) => {
+    if (!selectedStudent) return;
+    setEditingPayment(null);
+    setEditingDiscount(tx);
+    setFormAmount(Number(tx.amount || 0).toLocaleString('en-US'));
+    setFormJalaliDate(tx.date ? jalaliFromGregorian(String(tx.date).slice(0, 10)) : todayJalali());
+    setDiscountReason(String(tx.discount_reason || 'نامه از آقای گلزاری'));
+    setFormDesc(String(tx.description || tx.comment || ''));
+    setFormAttachment(String(tx.attachment_url || ''));
     setFormError('');
     setModalType('discount');
   };
@@ -386,21 +437,40 @@ export const TuitionScreen: React.FC = () => {
       setFormError('مبلغ تخفیف را به ریال وارد کنید.');
       return;
     }
-    if (!formAttachment || !formAttachment.trim()) {
+    if (!editingDiscount && (!formAttachment || !formAttachment.trim())) {
       setFormError('بارگذاری تصویر نامه یا مستند تخفیف الزامی است.');
       return;
     }
     try {
       const isoDate = jalaliToIso(formJalaliDate);
-      addTuitionDiscount({
-        student_id: selectedStudent!.id,
-        amount: amt,
-        date: isoDate,
-        description: formDesc.trim() || `تخفیف شهریه (${discountReason})`,
-        discount_reason: discountReason,
-        school_id: selectedStudent!.school_id,
-        attachment_url: formAttachment,
-      });
+      const nextDesc = formDesc.trim() || `تخفیف شهریه (${discountReason})`;
+      if (editingDiscount) {
+        updateTransaction(editingDiscount.id, {
+          student_id: selectedStudent!.id,
+          student_name: selectedStudent!.name,
+          amount: amt,
+          debit: 0,
+          credit: amt,
+          date: isoDate,
+          description: nextDesc,
+          comment: nextDesc,
+          discount_reason: discountReason,
+          school_id: selectedStudent!.school_id,
+          ...(formAttachment ? { attachment_url: formAttachment } : {}),
+        });
+        setEditingDiscount(null);
+        setActionNotice('تخفیف با موفقیت ویرایش شد و برای بررسی به صف تأیید بازگشت.');
+      } else {
+        addTuitionDiscount({
+          student_id: selectedStudent!.id,
+          amount: amt,
+          date: isoDate,
+          description: nextDesc,
+          discount_reason: discountReason,
+          school_id: selectedStudent!.school_id,
+          attachment_url: formAttachment,
+        });
+      }
       setModalType(null);
     } catch (err) {
       setFormError(String(err));
@@ -927,6 +997,17 @@ export const TuitionScreen: React.FC = () => {
                           </div>
                         )}
 
+                        {!isDeletePending && isDiscount && (isSenior || String(tx.registered_by ?? '') === String(currentUser?.id ?? '')) && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditDiscount(tx)}
+                            className="p-1.5 rounded-xl text-amber-700 hover:text-amber-900 hover:bg-amber-50 transition-colors"
+                            title="ویرایش تخفیف"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                        )}
+
                         {!isDeletePending && (
                           <button
                             onClick={() => {
@@ -1168,6 +1249,16 @@ export const TuitionScreen: React.FC = () => {
             )}
 
             <form onSubmit={handleSavePayment} className="space-y-4">
+              {/* Receipt Attachment section — FIRST option for instant AI auto-fill */}
+              <ReceiptImageUploader
+                value={formAttachment}
+                onChange={setFormAttachment}
+                required={true}
+                onScanResult={formMethod === 'چک' ? undefined : handleReceiptScan}
+                label={formMethod === 'چک' ? 'تصویر برگه چک صیادی' : 'تصویر رسید پرداخت / فیش بانکی'}
+                helperText="ابتدا تصویر رسید را ارسال کنید تا مبلغ، تاریخ و کد پیگیری به‌صورت خودکار پر شوند."
+              />
+
               <div>
                 <label className="block text-xs font-bold text-[#341648] mb-1.5">
                   روش پرداخت <span className="text-rose-500">*</span>
@@ -1388,16 +1479,6 @@ export const TuitionScreen: React.FC = () => {
                 />
               </div>
 
-              {/* Receipt Attachment section */}
-              <ReceiptImageUploader
-                value={formAttachment}
-                onChange={setFormAttachment}
-                required={true}
-                onScanResult={formMethod === 'چک' ? undefined : handleReceiptScan}
-                label={formMethod === 'چک' ? 'تصویر برگه چک صیادی' : 'تصویر رسید پرداخت / فیش بانکی'}
-                helperText="ارسال عکس رسید الزامی است؛ عکس‌ها به صورت فشرده با کیفیت بالا و حجم بسیار کم ذخیره می‌شوند."
-              />
-
               <div className="flex items-center gap-3 pt-3">
                 <button
                   type="submit"
@@ -1427,9 +1508,11 @@ export const TuitionScreen: React.FC = () => {
             <div className="flex items-center justify-between pb-4 border-b border-[#e5dde8] mb-4">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-5 h-5 text-amber-600" />
-                <h3 className="text-base font-bold text-[#341648]">ثبت تخفیف و بورسیه: {selectedStudent.name}</h3>
+                <h3 className="text-base font-bold text-[#341648]">
+                  {editingDiscount ? 'ویرایش تخفیف و بورسیه' : 'ثبت تخفیف و بورسیه'}: {selectedStudent.name}
+                </h3>
               </div>
-              <button onClick={() => setModalType(null)} className="text-gray-400 hover:text-gray-600">
+              <button onClick={() => { setEditingDiscount(null); setModalType(null); }} className="text-gray-400 hover:text-gray-600">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1441,6 +1524,17 @@ export const TuitionScreen: React.FC = () => {
             )}
 
             <form onSubmit={handleSaveDiscount} className="space-y-4">
+              <ReceiptImageUploader
+                value={formAttachment}
+                onChange={setFormAttachment}
+                required={!editingDiscount}
+                label="تصویر نامه یا مستند تخفیف"
+                helperText={
+                  editingDiscount
+                    ? 'در صورت نیاز به تغییر مدرک، تصویر جدید را انتخاب کنید؛ در غیر این صورت پیوست قبلی حفظ می‌شود.'
+                    : 'تصویر نامه یا مدرک تأیید تخفیف الزامی است و به پرونده مالی مدرسه پیوست می‌شود.'
+                }
+              />
               <div>
                 <label className="block text-xs font-bold text-[#341648] mb-1.5">
                   علت و نوع تخفیف:
@@ -1508,14 +1602,6 @@ export const TuitionScreen: React.FC = () => {
                 required
               />
 
-              <ReceiptImageUploader
-                value={formAttachment}
-                onChange={setFormAttachment}
-                required={true}
-                label="تصویر نامه یا مستند تخفیف"
-                helperText="تصویر نامه یا مدرک تأیید تخفیف الزامی است و به پرونده مالی مدرسه پیوست می‌شود."
-              />
-
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-bold text-[#341648]">توضیحات و مصوبه تخفیف</label>
@@ -1540,11 +1626,11 @@ export const TuitionScreen: React.FC = () => {
                   className="flex-1 py-3 px-4 rounded-xl text-white font-bold text-sm bg-amber-600 hover:bg-amber-700 active:scale-95 transition-all shadow-md flex items-center justify-center gap-2"
                 >
                   <Check className="w-4 h-4" />
-                  <span>ثبت قطعی تخفیف و کسر از بدهی</span>
+                  <span>{editingDiscount ? 'ذخیره ویرایش تخفیف' : 'ثبت قطعی تخفیف و کسر از بدهی'}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setModalType(null)}
+                  onClick={() => { setEditingDiscount(null); setModalType(null); }}
                   className="py-3 px-4 rounded-xl text-gray-700 bg-gray-100 hover:bg-gray-200 active:scale-95 transition-all text-sm font-semibold"
                 >
                   انصراف

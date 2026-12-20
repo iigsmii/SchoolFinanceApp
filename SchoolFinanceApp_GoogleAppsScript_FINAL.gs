@@ -1689,20 +1689,33 @@ function tuitionUpdate_(b) {
   if(u.role!=='senior' && String(hit.obj.created_by)!==String(u.id)) throw new Error('فقط ثبت‌کننده یا مدیر ارشد می‌تواند ویرایش کند.');
   const r=hit.obj;
   assertNoPendingDelete_(r);
-  if(String(r.type)==='payment') assertNotChequePayment_(r.id);
+  const isDiscount=String(r.kind)==='تخفیف_شهریه'||String(r.payment_source)==='تخفیف / بورسیه';
+  if(String(r.type)==='payment'&&!isDiscount) assertNotChequePayment_(r.id);
   const amount=b.amount!==undefined?amount_(b.amount):Number(r.amount);
   if(!Number.isSafeInteger(amount)||amount<=0)throw new Error('مبلغ نامعتبر است.');
   const newMethod=(b.payment_method!==undefined&&String(b.payment_method).trim()!=='')?String(b.payment_method).trim():(r.payment_source||'');
-  if(String(r.type)==='payment' && newMethod!=='پول نقد' && newMethod!=='تخفیف / بورسیه' && String(b.tracking_code!==undefined?b.tracking_code:r.tracking_code).trim()==='') throw new Error('شماره پیگیری الزامی است.');
+  const newDate=b.date!==undefined?date_(b.date):r.date;
+  const newDesc=b.description!==undefined?b.description:r.description;
+  const newTracking=b.tracking_code!==undefined?b.tracking_code:r.tracking_code;
+  if(String(r.type)==='payment' && !isDiscount && newMethod!=='پول نقد' && newMethod!=='تخفیف / بورسیه' && String(newTracking).trim()==='') throw new Error('شماره پیگیری الزامی است.');
+  let newImage=r.image_url;
+  if(b.base64){
+    const img=saveAttachmentIfAny_(b,'tuition',r.id,u.id);
+    if(img&&img.url) newImage=img.url;
+  } else if(b.attachment_url!==undefined&&String(b.attachment_url).trim()!==''&&!/^data:/i.test(String(b.attachment_url))){
+    newImage=String(b.attachment_url).trim();
+  }
   updateRow_('Tuition',hit.row,[
-    r.id,b.date!==undefined?date_(b.date):r.date,r.student_id,r.school_id,r.type,
-    amount,b.description!==undefined?b.description:r.description,
-    b.tracking_code!==undefined?b.tracking_code:r.tracking_code,r.image_url,
+    r.id,newDate,r.student_id,r.school_id,r.type,
+    amount,newDesc,newTracking,newImage,
     r.created_by,r.created_at,r.reconciled,r.approved,newMethod
   ]);
-  rows_('Transactions').forEach(x=>{const t=x.obj;if(String(t.source_id)===String(r.id)&&(t.kind==='payment'||t.kind==='debt'))updateRow_('Transactions',x.row,[t.id,b.date!==undefined?date_(b.date):r.date,t.school_id,t.kind,amount,b.description!==undefined?b.description:r.description,b.tracking_code!==undefined?b.tracking_code:r.tracking_code,r.image_url,t.created_by,t.created_at,t.reconciled,t.approved,t.source_id,newMethod]);});
+  if(b.discount_reason!==undefined){
+    patchRow_('Tuition',hit.row,{discount_reason:String(b.discount_reason||'')});
+  }
+  rows_('Transactions').forEach(x=>{const t=x.obj;if(String(t.source_id)===String(r.id)&&(t.kind==='payment'||t.kind==='debt'))updateRow_('Transactions',x.row,[t.id,newDate,t.school_id,t.kind,amount,newDesc,newTracking,newImage,t.created_by,t.created_at,t.reconciled,t.approved,t.source_id,newMethod]);});
   if(String(r.type)==='payment') requeueSource_('Tuition',hit.row,r.id,['payment']);
-  return {success:true,review_status:String(r.type)==='payment'?'pending':String(r.review_status||'approved')};
+  return {success:true,image_url:newImage||'',review_status:String(r.type)==='payment'?'pending':String(r.review_status||'approved')};
 }
 
 function tuitionDelete_(b) {

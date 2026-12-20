@@ -2765,7 +2765,11 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const desc = data.description !== undefined ? data.description : data.comment;
     if (desc !== undefined) changes.description = desc;
     if (data.tracking_code !== undefined) changes.tracking_code = data.tracking_code;
-    if (route.base === 'tuition' && data.payment_method !== undefined) changes.payment_method = data.payment_method;
+    if (route.base === 'tuition') {
+      if (data.payment_method !== undefined) changes.payment_method = data.payment_method;
+      if (data.discount_reason !== undefined) changes.discount_reason = data.discount_reason;
+      if (data.attachment_url !== undefined) changes.attachment_url = data.attachment_url;
+    }
     if (route.base === 'expense') {
       const srcValue = data.payment_source !== undefined ? data.payment_source : data.payment_method;
       if (srcValue !== undefined) changes.payment_source = srcValue;

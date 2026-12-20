@@ -12,12 +12,28 @@ manifest = root / "AndroidManifest.xml"
 content = manifest.read_text()
 # Never request SEND_SMS: remove it if a previous project state still declares it.
 content = "".join(line for line in content.splitlines(True) if "android.permission.SEND_SMS" not in line)
+if "smsto" not in content and "<queries>" not in content and "</manifest>" in content:
+    queries_block = (
+        "    <queries>" + nl
+        + "        <intent>" + nl
+        + "            <action android:name=\"android.intent.action.SENDTO\" />" + nl
+        + "            <data android:scheme=\"smsto\" />" + nl
+        + "        </intent>" + nl
+        + "        <intent>" + nl
+        + "            <action android:name=\"android.intent.action.VIEW\" />" + nl
+        + "            <data android:scheme=\"sms\" />" + nl
+        + "        </intent>" + nl
+        + "    </queries>" + nl
+    )
+    content = content.replace("</manifest>", queries_block + "</manifest>", 1)
 manifest.write_text(content)
 
 java = root / "java/com/iigsmii/schoolfinance/NativeSmsPlugin.java"
 java.parent.mkdir(parents=True, exist_ok=True)
 java.write_text("""package com.iigsmii.schoolfinance;
+import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import com.getcapacitor.*;
@@ -40,24 +56,48 @@ public class NativeSmsPlugin extends Plugin {
   ArrayList<String> phones = new ArrayList<>();
   try {
    for (int i = 0; raw != null && i < raw.length(); i++) {
-    String digits = raw.getString(i).replaceAll("[^0-9+]", "");
+    String item = raw.getString(i);
+    if (item == null) continue;
+    String digits = item.replaceAll("[^0-9+]", "");
     if (!digits.isEmpty() && !phones.contains(digits)) phones.add(digits);
    }
   } catch (Exception e) { call.reject("فهرست شماره‌ها نامعتبر است."); return; }
   if (phones.isEmpty()) { call.reject("شماره‌ای برای ارسال انتخاب نشده است."); return; }
-  if (message.trim().isEmpty()) { call.reject("متن پیام خالی است."); return; }
+  if (message == null || message.trim().isEmpty()) { call.reject("متن پیام خالی است."); return; }
 
-  Intent intent = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + android.text.TextUtils.join(";", phones)));
-  intent.putExtra("sms_body", message);
-  intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+  Activity activity = getActivity();
+  Context launchCtx = activity != null ? activity : getContext();
+  if (launchCtx == null) { call.reject("امکان باز کردن برنامه پیامک در این لحظه وجود ندارد."); return; }
+
+  String joined = android.text.TextUtils.join(";", phones);
+  Intent sendToIntent = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + joined));
+  sendToIntent.putExtra("sms_body", message);
+  if (activity == null) sendToIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+  Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("sms:" + joined));
+  viewIntent.putExtra("sms_body", message);
+  if (activity == null) viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
   try {
-   getContext().startActivity(intent);
+   if (sendToIntent.resolveActivity(launchCtx.getPackageManager()) != null) {
+    launchCtx.startActivity(sendToIntent);
+   } else {
+    launchCtx.startActivity(viewIntent);
+   }
    JSObject result = new JSObject();
    result.put("opened", true);
    result.put("recipients", phones.size());
    call.resolve(result);
   } catch (ActivityNotFoundException e) {
-   call.reject("برنامه پیامک روی این گوشی پیدا نشد.");
+   try {
+    launchCtx.startActivity(viewIntent);
+    JSObject result = new JSObject();
+    result.put("opened", true);
+    result.put("recipients", phones.size());
+    call.resolve(result);
+   } catch (Exception ex) {
+    call.reject("برنامه پیامک روی این گوشی پیدا نشد.");
+   }
   } catch (Exception e) {
    call.reject("باز کردن برنامه پیامک انجام نشد: " + e.getMessage(), e);
   }

@@ -274,11 +274,11 @@ export const SmsScreen: React.FC = () => {
         if (logSchoolId !== 0 && Number(item.school_id) !== Number(logSchoolId)) return false;
         if (!q) return true;
         return (
-          item.student_name.toLowerCase().includes(q)
-          || item.phone.toLowerCase().includes(q)
-          || item.school_name.toLowerCase().includes(q)
-          || item.sent_by.toLowerCase().includes(q)
-          || item.message.toLowerCase().includes(q)
+          String(item.student_name || '').toLowerCase().includes(q)
+          || String(item.phone || '').toLowerCase().includes(q)
+          || String(item.school_name || '').toLowerCase().includes(q)
+          || String(item.sent_by || '').toLowerCase().includes(q)
+          || String(item.message || '').toLowerCase().includes(q)
         );
       })
       .sort((a, b) => {
@@ -308,8 +308,12 @@ export const SmsScreen: React.FC = () => {
       setSendNotice('شماره موبایل معتبری در فهرست انتخاب‌شده یافت نشد.');
       return;
     }
-    navigator.clipboard.writeText(phones.join('\n'));
-    setSendNotice(`تعداد ${phones.length.toLocaleString('fa-IR')} شماره تلفن معتبر در کلیپ‌بورد کپی شد.`);
+    try {
+      void navigator.clipboard.writeText(phones.join('\n'));
+      setSendNotice(`تعداد ${phones.length.toLocaleString('fa-IR')} شماره تلفن معتبر در کلیپ‌بورد کپی شد.`);
+    } catch {
+      setSendNotice('کپی در کلیپ‌بورد روی این دستگاه پشتیبانی نشد.');
+    }
   };
 
   const handleOpenPreview = (student: Student, specificPhone?: string) => {
@@ -1074,9 +1078,9 @@ export const SmsScreen: React.FC = () => {
                           <span>فرستنده: {log.sent_by}</span>
                         </span>
                       )}
-                      {log.kind === 'tuition' && log.amount > 0 && (
+                      {log.kind === 'tuition' && Number(log.amount) > 0 && (
                         <span>
-                          بدهی: <strong className="font-mono">{formatRial(log.amount)}</strong> ریال ({log.overdue_days.toLocaleString('fa-IR')} روز معوق)
+                          بدهی: <strong className="font-mono">{formatRial(Number(log.amount) || 0)}</strong> ریال ({Number(log.overdue_days || 0).toLocaleString('fa-IR')} روز معوق)
                         </span>
                       )}
                     </div>

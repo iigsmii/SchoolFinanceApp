@@ -8,6 +8,8 @@ import { describeFailedItem } from '../../utils/outboxDescribe';
 import { TuitionMonthlyChart } from '../TuitionMonthlyChart';
 import { ManagerFeedbackModal } from '../ManagerFeedbackModal';
 import { StaffOccasionSmsModal, type AudienceFilter } from '../StaffOccasionSmsModal';
+import { StudentBirthdaySmsModal } from '../StudentBirthdaySmsModal';
+import { getUpcomingStudentBirthdays, wasStudentBirthdayGreetedRecently } from '../../utils/studentBirthdays';
 import { VoiceTransactionModal } from '../VoiceTransactionModal';
 import { ComplexContributionModal } from '../ComplexContributionModal';
 import { AttachmentImg } from '../AttachmentImg';
@@ -153,6 +155,10 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     staffIds?: number[];
     audience?: AudienceFilter;
   }>({ open: false });
+  const [studentBirthdaySmsModal, setStudentBirthdaySmsModal] = useState<{
+    open: boolean;
+    studentIds?: number[];
+  }>({ open: false });
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [birthdayDismissTick, setBirthdayDismissTick] = useState(0);
 
@@ -161,6 +167,11 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
   const upcomingBirthdays = useMemo(
     () => getUpcomingStaffBirthdays(staffMembers, currentUser, schools, 7),
     [staffMembers, currentUser, schools]
+  );
+
+  const upcomingStudentBirthdays = useMemo(
+    () => getUpcomingStudentBirthdays(students, currentUser, schools, 7),
+    [students, currentUser, schools]
   );
 
   useEffect(() => {
@@ -661,6 +672,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     (isSenior && chequeAlertTotal > 0) ||
     (isSenior && pendingFeedbackCount > 0) ||
     showDashboardBirthdays ||
+    upcomingStudentBirthdays.length > 0 ||
     hasSyncAlert;
 
   const roleTitle = currentUser?.school_name || (isSenior ? 'مدیریت ارشد مجموعه' : 'مدیر مرکز');
@@ -1066,6 +1078,16 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                       <span>{toPersianDigits(upcomingBirthdays.length)} تولد همکار</span>
                     </button>
                   )}
+                  {upcomingStudentBirthdays.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setAlertsExpanded((v) => !v)}
+                      className="px-2.5 py-1 rounded-xl bg-pink-50 hover:bg-pink-100 border border-pink-200 text-pink-900 text-[11px] font-bold whitespace-nowrap inline-flex items-center gap-1 tabular-nums"
+                    >
+                      <Cake className="w-3 h-3" />
+                      <span>{toPersianDigits(upcomingStudentBirthdays.length)} تولد دانش‌آموز</span>
+                    </button>
+                  )}
                 </div>
 
                 <button
@@ -1274,6 +1296,67 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                                       templateId: 'birthday_warm',
                                       staffIds: [item.staff.id],
                                       audience: 'birthdays_week',
+                                    })
+                                  }
+                                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0"
+                                  style={{
+                                    borderWidth: 1,
+                                    borderColor: theme.softBorder,
+                                    color: theme.accent,
+                                  }}
+                                >
+                                  {greeted ? 'ارسال مجدد' : 'تبریک'}
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {upcomingStudentBirthdays.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold" style={{ color: theme.heading }}>یادآوری تولد دانش‌آموزان</span>
+                        {upcomingStudentBirthdays.some((b) => b.hasValidPhone) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setStudentBirthdaySmsModal({
+                                open: true,
+                                studentIds: upcomingStudentBirthdays.filter((b) => b.hasValidPhone).map((b) => b.student.id),
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg text-white text-[11px] font-bold flex items-center gap-1"
+                            style={{ backgroundColor: theme.accent }}
+                          >
+                            <Send className="w-3 h-3" />
+                            <span>تبریک به همه</span>
+                          </button>
+                        )}
+                      </div>
+                      <div
+                        className="divide-y rounded-xl bg-white overflow-hidden"
+                        style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
+                      >
+                        {upcomingStudentBirthdays.slice(0, 5).map((item) => {
+                          const greeted = wasStudentBirthdayGreetedRecently(item.student, smsLogs);
+                          return (
+                            <div key={item.student.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                              <div className="min-w-0">
+                                <div className="font-bold truncate" style={{ color: theme.heading }}>{item.student.name}</div>
+                                <div className="text-[10px] text-gray-500 truncate">
+                                  {formatBirthdayCountdownLabel(item.daysUntil)} · {item.jalaliDateLabel} · پایه {item.student.grade} · {item.student.school_name}
+                                </div>
+                              </div>
+                              {item.hasValidPhone && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setStudentBirthdaySmsModal({
+                                      open: true,
+                                      studentIds: [item.student.id],
                                     })
                                   }
                                   className="px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0"
@@ -2023,6 +2106,12 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
         initialTemplateId={staffSmsModal.templateId}
         initialSelectedStaffIds={staffSmsModal.staffIds}
         initialAudienceFilter={staffSmsModal.audience}
+      />
+
+      <StudentBirthdaySmsModal
+        isOpen={studentBirthdaySmsModal.open}
+        onClose={() => setStudentBirthdaySmsModal({ open: false })}
+        initialSelectedStudentIds={studentBirthdaySmsModal.studentIds}
       />
 
       <VoiceTransactionModal

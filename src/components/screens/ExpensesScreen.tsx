@@ -1375,6 +1375,22 @@ export const ExpensesScreen: React.FC = () => {
             )}
 
             <form onSubmit={handleSave} className="space-y-4">
+              {/* Photo Upload Section — FIRST option for instant AI auto-fill */}
+              <ReceiptImageUploader
+                value={formAttachment}
+                onChange={setFormAttachment}
+                required={true}
+                label="تصویر فاکتور / رسید خرید"
+                onScanResult={(scan) => {
+                  const plan = planReceiptFill({ amount: formAmount, date: formJalaliDate, tracking: formTracking }, scan, todayJalali());
+                  if (plan.fill.amount) setFormAmount(plan.fill.amount);
+                  if (plan.fill.date) setFormJalaliDate(plan.fill.date);
+                  if (plan.fill.tracking) setFormTracking(plan.fill.tracking);
+                  return { filled: plan.filled, warnings: plan.warnings };
+                }}
+                helperText="ابتدا عکس فاکتور یا رسید را ارسال کنید تا مبلغ، تاریخ و شماره پیگیری به‌صورت خودکار پر شوند."
+              />
+
               <div>
                 <label className="block text-xs font-bold text-[#341648] mb-1.5">
                   نوع هزینه (سرفصل) <span className="text-rose-500">*</span>
@@ -1546,22 +1562,6 @@ export const ExpensesScreen: React.FC = () => {
                   💡 با نوشتن کلمه «کارمزد» یا «پایا»، سرفصل «کارمزد بانک» به‌صورت خودکار انتخاب می‌شود.
                 </span>
               </div>
-
-              {/* Photo Upload Section */}
-              <ReceiptImageUploader
-                value={formAttachment}
-                onChange={setFormAttachment}
-                required={true}
-                label="تصویر فاکتور / رسید خرید"
-                onScanResult={(scan) => {
-                  const plan = planReceiptFill({ amount: formAmount, date: formJalaliDate, tracking: formTracking }, scan, todayJalali());
-                  if (plan.fill.amount) setFormAmount(plan.fill.amount);
-                  if (plan.fill.date) setFormJalaliDate(plan.fill.date);
-                  if (plan.fill.tracking) setFormTracking(plan.fill.tracking);
-                  return { filled: plan.filled, warnings: plan.warnings };
-                }}
-                helperText="ارسال عکس فاکتور الزامی است؛ حجم عکس‌ها به صورت خودکار بدون افت کیفیت فشرده می‌شود."
-              />
 
               <div className="flex items-center gap-3 pt-3">
                 <button

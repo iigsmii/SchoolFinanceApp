@@ -9,6 +9,7 @@ import { calculateStudentTuitionBalance } from '../utils/debt';
 import { Printer, X, PenTool, MessageSquare, LoaderCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SignatureUploader } from './SignatureUploader';
+import { composeSms } from '../services/nativeSms';
 
 interface InvoicePrintModalProps {
   student: Student;
@@ -197,9 +198,13 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
     const paymentDate = latestPayment.jalali_date || jalaliFromGregorian(latestPayment.date);
     const message = `ولی گرامی دانش‌آموز ${student.name}، پرداخت شهریه به مبلغ ${formatRial(paidAmount)} ریال در تاریخ ${paymentDate} ثبت شد. مانده شهریه: ${formatRial(remaining)} ریال. با احترام، مدرسة القرآن الکریم شهرضا`;
     if (smsMethod === 'phone') {
-      const separator = /iPhone|iPad|iPod/i.test(navigator.userAgent) ? '&' : '?';
-      window.location.href = `sms:${phone}${separator}body=${encodeURIComponent(message)}`;
-      setShowSmsOptions(false);
+      void composeSms([phone], message)
+        .then(() => {
+          setShowSmsOptions(false);
+        })
+        .catch((err) => {
+          window.alert(err instanceof Error ? err.message : 'باز کردن برنامه پیامک انجام نشد.');
+        });
       return;
     }
     if (!smsConfig.enabled || !smsConfig.apiUrl || !smsConfig.apiKey) {

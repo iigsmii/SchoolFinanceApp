@@ -436,6 +436,11 @@ export const TransactionsScreen: React.FC = () => {
       setCurrentScreen('tuition');
       return;
     }
+    if (tx.kind === 'تخفیف_شهریه') {
+      setNavHint('tuition', `edit-discount:${tx.id}`);
+      setCurrentScreen('tuition');
+      return;
+    }
     setEditingTx(tx);
     const amt = Number(tx.amount || 0);
     setEditAmount(amt ? amt.toLocaleString('en-US') : '');

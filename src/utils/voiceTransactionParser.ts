@@ -989,6 +989,9 @@ export function parsePersianTransactionLocally(
 
   const schoolId = matchSchool(norm, context.schools || [], context.defaultSchoolId);
   const matchedStudent = matchStudent(norm, context.students || [], schoolId);
+  const resolvedSchoolId = matchedStudent?.school_id
+    ? Number(matchedStudent.school_id)
+    : schoolId;
   const kind = classifyKind(norm, matchedStudent, context.preferredKind);
   const { amountRial, currencySpoken } = parsePersianAmountFromText(cleanTranscript);
   const dateInfo = resolvePersianDateDetails(cleanTranscript, todayStr);
@@ -1021,7 +1024,7 @@ export function parsePersianTransactionLocally(
   return {
     transcript: cleanTranscript,
     kind,
-    school_id: schoolId,
+    school_id: resolvedSchoolId,
     category_id: categoryId,
     category_name: categoryName,
     student_id: matchedStudent?.id,

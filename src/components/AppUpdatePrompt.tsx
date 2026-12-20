@@ -65,60 +65,146 @@ export const UpdateCard: React.FC<{ update: UpdateInfo; onDismiss: () => void; o
   };
 
   return (
-    <section className="w-full max-w-md rounded-3xl bg-white shadow-2xl p-6 space-y-4" dir="rtl">
-      <div className="flex items-start gap-3">
-        <div className="w-12 h-12 rounded-2xl bg-purple-100 text-purple-800 flex items-center justify-center"><Download className="w-6 h-6" /></div>
-        <div className="flex-1">
-          <h2 className="text-base font-black text-[#341648]">{update.force_update ? 'به‌روزرسانی ضروری برنامه' : 'نسخه جدید برنامه آماده است'}</h2>
-          <p className="text-sm text-gray-600 mt-1">نسخه فعلی {CURRENT_VERSION} · نسخه جدید {update.version}</p>
+    <section
+      className="w-full max-w-md max-h-[88vh] supports-[height:100dvh]:max-h-[88dvh] rounded-3xl bg-white shadow-2xl flex flex-col overflow-hidden"
+      dir="rtl"
+    >
+      {/* Fixed Header */}
+      <div className="shrink-0 flex items-start gap-3 p-5 sm:p-6 pb-3 border-b border-gray-100">
+        <div className="w-11 h-11 rounded-2xl bg-purple-100 text-purple-800 flex items-center justify-center shrink-0">
+          <Download className="w-5 h-5" />
         </div>
-        {!update.force_update && phase !== 'downloading' && <button onClick={onDismiss} aria-label="بستن" className="p-2 rounded-lg hover:bg-gray-100"><X className="w-5 h-5" /></button>}
+        <div className="flex-1 min-w-0">
+          <h2 className="text-base font-black text-[#341648]">
+            {update.force_update ? 'به‌روزرسانی ضروری برنامه' : 'نسخه جدید برنامه آماده است'}
+          </h2>
+          <p className="text-xs sm:text-sm text-gray-600 mt-1">
+            نسخه فعلی {CURRENT_VERSION} · نسخه جدید {update.version}
+          </p>
+        </div>
+        {!update.force_update && phase !== 'downloading' && (
+          <button
+            onClick={onDismiss}
+            aria-label="بستن"
+            className="p-2 rounded-lg hover:bg-gray-100 shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        )}
       </div>
-      {update.notes && <div className="rounded-xl bg-gray-50 border p-3 text-sm text-gray-700 whitespace-pre-wrap">{update.notes}</div>}
-      {update.force_update && <p className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3 leading-6">مدیر ارشد این بروزرسانی را اجباری کرده است؛ تا نصب نسخه جدید امکان ادامه‌ی کار نیست.</p>}
 
-      {native ? (
-        <>
-          {phase === 'idle' && (
-            <>
-              <p className="text-xs text-gray-600 leading-6">با زدن دکمه‌ی زیر نسخه جدید داخل همین برنامه دانلود می‌شود و بعد از آن می‌توانید همین‌جا نصب کنید.</p>
-              <button onClick={() => void startDownload()} className="w-full rounded-xl bg-[#62205f] text-white py-3.5 font-bold text-sm flex items-center justify-center gap-2"><Download className="w-4 h-4" /> دانلود نسخه جدید</button>
-            </>
-          )}
-          {phase === 'downloading' && (
-            <div className="space-y-2" aria-live="polite">
-              <div className="flex items-center justify-between text-xs font-bold text-[#341648]">
-                <span>در حال دانلود…</span>
-                <span dir="ltr">{percent !== null ? `${toPersianDigits(percent)}٪` : `${formatMb(progress.loaded)} MB`}</span>
+      {/* Scrollable Notes & Details */}
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-6 py-4 space-y-3">
+        {update.notes && (
+          <div className="rounded-xl bg-gray-50 border border-gray-200 p-3 text-sm text-gray-700 leading-7 whitespace-pre-wrap break-words">
+            {update.notes}
+          </div>
+        )}
+        {update.force_update && (
+          <p className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3 leading-6">
+            مدیر ارشد این بروزرسانی را اجباری کرده است؛ تا نصب نسخه جدید امکان ادامه‌ی کار نیست.
+          </p>
+        )}
+        {native ? (
+          phase === 'idle' && (
+            <p className="text-xs text-gray-600 leading-6">
+              با زدن دکمه‌ی زیر نسخه جدید داخل همین برنامه دانلود می‌شود و بعد از آن می‌توانید همین‌جا نصب کنید.
+            </p>
+          )
+        ) : (
+          <p className="text-xs text-gray-600 leading-6">
+            برای دریافت نسخه جدید دکمه زیر را بزنید. پس از دانلود، فایل برنامه را باز کنید و گزینه «نصب» را تأیید کنید. ممکن است اندروید یک اجازه امنیتی درخواست کند.
+          </p>
+        )}
+        {message && (
+          <div
+            className={`text-xs leading-6 rounded-xl border p-3 flex items-start gap-2 ${
+              phase === 'error'
+                ? 'bg-rose-50 border-rose-200 text-rose-800'
+                : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-1" />
+            <span className="break-words">{message}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Always-Visible Action Footer */}
+      <div className="shrink-0 p-4 sm:p-5 pt-3 border-t border-gray-100 bg-white space-y-2.5">
+        {native ? (
+          <>
+            {phase === 'idle' && (
+              <button
+                onClick={() => void startDownload()}
+                className="w-full rounded-xl bg-[#62205f] text-white py-3.5 font-bold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition-transform"
+              >
+                <Download className="w-4 h-4" /> دانلود نسخه جدید
+              </button>
+            )}
+            {phase === 'downloading' && (
+              <div className="space-y-2" aria-live="polite">
+                <div className="flex items-center justify-between text-xs font-bold text-[#341648]">
+                  <span>در حال دانلود…</span>
+                  <span dir="ltr">{percent !== null ? `${toPersianDigits(percent)}٪` : `${formatMb(progress.loaded)} MB`}</span>
+                </div>
+                <div
+                  className="h-3 rounded-full bg-gray-100 overflow-hidden"
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={percent ?? undefined}
+                >
+                  <div
+                    className={`h-full rounded-full bg-[#62205f] transition-[width] duration-200 ${percent === null ? 'animate-pulse w-1/3' : ''}`}
+                    style={percent !== null ? { width: `${percent}%` } : undefined}
+                  />
+                </div>
+                {progress.total > 0 && (
+                  <div className="text-[11px] text-gray-500 text-left" dir="ltr">
+                    {formatMb(progress.loaded)} / {formatMb(progress.total)} MB
+                  </div>
+                )}
               </div>
-              <div className="h-3 rounded-full bg-gray-100 overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}>
-                <div className={`h-full rounded-full bg-[#62205f] transition-[width] duration-200 ${percent === null ? 'animate-pulse w-1/3' : ''}`} style={percent !== null ? { width: `${percent}%` } : undefined} />
+            )}
+            {phase === 'ready' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-center gap-2 text-sm font-bold text-emerald-700">
+                  <CheckCircle2 className="w-5 h-5" /> دانلود کامل شد
+                </div>
+                <button
+                  onClick={() => void startInstall()}
+                  className="w-full rounded-xl bg-emerald-600 text-white py-3.5 font-bold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition-transform"
+                >
+                  نصب و بروزرسانی
+                </button>
               </div>
-              {progress.total > 0 && <div className="text-[11px] text-gray-500 text-left" dir="ltr">{formatMb(progress.loaded)} / {formatMb(progress.total)} MB</div>}
-            </div>
-          )}
-          {phase === 'ready' && (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 text-sm font-bold text-emerald-700"><CheckCircle2 className="w-5 h-5" /> دانلود کامل شد</div>
-              <button onClick={() => void startInstall()} className="w-full rounded-xl bg-emerald-600 text-white py-3.5 font-bold text-sm flex items-center justify-center gap-2">نصب و بروزرسانی</button>
-            </div>
-          )}
-          {phase === 'error' && (
-            <button onClick={() => void startDownload()} className="w-full rounded-xl bg-[#62205f] text-white py-3.5 font-bold text-sm flex items-center justify-center gap-2"><Download className="w-4 h-4" /> تلاش دوباره برای دانلود</button>
-          )}
-          {message && (
-            <div className={`text-xs leading-6 rounded-xl border p-3 flex items-start gap-2 ${phase === 'error' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-1" /><span>{message}</span>
-            </div>
-          )}
-          {!update.force_update && phase !== 'downloading' && <button onClick={onDismiss} className="w-full text-xs font-bold text-gray-500 py-1">بعداً</button>}
-        </>
-      ) : (
-        <>
-          <p className="text-xs text-gray-600 leading-6">برای دریافت نسخه جدید دکمه زیر را بزنید. پس از دانلود، فایل برنامه را باز کنید و گزینه «نصب» را تأیید کنید. ممکن است اندروید یک اجازه امنیتی درخواست کند.</p>
-          <a href={update.apk_url} target="_blank" rel="noreferrer" className="w-full rounded-xl bg-[#62205f] text-white py-3.5 font-bold text-sm flex items-center justify-center gap-2"><Download className="w-4 h-4" /> دریافت نسخه جدید</a>
-        </>
-      )}
+            )}
+            {phase === 'error' && (
+              <button
+                onClick={() => void startDownload()}
+                className="w-full rounded-xl bg-[#62205f] text-white py-3.5 font-bold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition-transform"
+              >
+                <Download className="w-4 h-4" /> تلاش دوباره برای دانلود
+              </button>
+            )}
+            {!update.force_update && phase !== 'downloading' && (
+              <button onClick={onDismiss} className="w-full text-xs font-bold text-gray-500 py-1.5 hover:text-gray-800">
+                بعداً
+              </button>
+            )}
+          </>
+        ) : (
+          <a
+            href={update.apk_url}
+            target="_blank"
+            rel="noreferrer"
+            className="w-full rounded-xl bg-[#62205f] text-white py-3.5 font-bold text-sm flex items-center justify-center gap-2 shadow-sm"
+          >
+            <Download className="w-4 h-4" /> دریافت نسخه جدید
+          </a>
+        )}
+      </div>
     </section>
   );
 };
@@ -128,7 +214,7 @@ export const UpdateOverlay: React.FC<{ update: UpdateInfo; onDismiss: () => void
   const [busy, setBusy] = useState(false);
   useBackClose(!update.force_update && !busy, onDismiss);
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4" dir="rtl">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-3 sm:p-4 overflow-y-auto" dir="rtl">
       <UpdateCard update={update} onDismiss={onDismiss} onBusyChange={setBusy} />
     </div>
   );
