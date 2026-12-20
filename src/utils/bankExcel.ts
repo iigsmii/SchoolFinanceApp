@@ -56,7 +56,11 @@ const pad2 = (n: number | string) => String(n).padStart(2, '0');
 export const toIsoDate = (val: unknown): string => {
   if (val === null || val === undefined || val === '') return '';
   if (val instanceof Date && !isNaN(val.getTime())) {
-    return `${val.getFullYear()}-${pad2(val.getMonth() + 1)}-${pad2(val.getDate())}`;
+    // Excel time-only cells can be materialized as 1899-12-30 when cellDates is enabled.
+    // That is not a transaction date and must never enter reconciliation as a real day.
+    const year = val.getFullYear();
+    if (year < 2000 || year > 2100) return '';
+    return `${year}-${pad2(val.getMonth() + 1)}-${pad2(val.getDate())}`;
   }
   if (typeof val === 'number' && val > 20000 && val < 90000) {
     const d = XLSX.SSF.parse_date_code(val);
@@ -172,7 +176,10 @@ export const sameAccountNumber = (a: string, b: string) => {
  * later, only from registered POS terminals and petty-cash cards.
  */
 export function parseBankExcel(data: ArrayBuffer, kind: BankExcelKind, account: BankAccount, options: ParseOptions = {}): ParsedBankExcel {
-  const wb = XLSX.read(data, { type: 'array', cellDates: true });
+  // Keep Excel date cells as serial numbers. With cellDates:true, time-only cells
+  // can become Date(1899-12-30), which was incorrectly shown as the bank transaction date.
+  // toIsoDate converts genuine date serials and rejects time-only/zero serials.
+  const wb = XLSX.read(data, { type: 'array', cellDates: false });
   let table: ReturnType<typeof locateTable> = null;
   let matrix: unknown[][] = [];
   for (const sheetName of wb.SheetNames) {
