@@ -1,9 +1,16 @@
 import React, { useRef, useState } from 'react';
 import { useBackClose } from '../hooks/useBackClose';
-import { Camera, Image as ImageIcon, Trash2, Eye, Sparkles, AlertCircle, CheckCircle2, Loader2, X } from 'lucide-react';
+import { Camera, Image as ImageIcon, Trash2, Eye, Sparkles, AlertCircle, CheckCircle2, Loader2, X, ScanLine } from 'lucide-react';
 import { compressReceiptImage, CompressionResult } from '../utils/imageCompressor';
+import { imageToWorkingCanvas, loadImageFromFile } from '../utils/documentScanner';
+import { DocumentScannerModal, type DocumentScanConfirmPayload } from './DocumentScannerModal';
 import { AttachmentImg } from './AttachmentImg';
-import { scanReceiptImage } from '../services/receiptScanAi';
+import {
+  isOnlineReceiptAiAvailable,
+  prewarmOfflineReceiptOcr,
+  scanReceiptImageOnline,
+  scanReceiptImageWithMeta,
+} from '../services/receiptScanAi';
 import type { ReceiptScan } from '../utils/receiptScan';
 
 interface ReceiptImageUploaderProps {
@@ -14,8 +21,10 @@ interface ReceiptImageUploaderProps {
   error?: string;
   helperText?: string;
   emptyTitle?: string;
-  /** When given, the photo is read by AI after upload; the parent puts the result into its form and returns what it did. */
+  /** When given, the photo is read offline after upload; the parent puts the result into its form and returns what it did. */
   onScanResult?: (scan: ReceiptScan) => { filled: string[]; warnings: string[] } | void;
+  /** Opens CamScanner-style auto-straighten, shadow-removal, and ultra-compression editor after selecting a photo (default: true). */
+  documentMode?: boolean;
 }
 
 export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
@@ -24,9 +33,10 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
   onChange,
   required = true,
   error,
-  helperText = 'ارسال عکس الزامی است؛ تصاویر به صورت خودکار بدون افت کیفیت کم‌حجم می‌شوند.',
+  helperText = 'حالت اسکنر خودکار: صاف‌سازی، حذف سایه، کاهش حداکثری حجم و خواندن آفلاین اطلاعات.',
   emptyTitle = 'عکس فاکتور یا رسید را الصاق کنید',
   onScanResult,
+  documentMode = true,
 }) => {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
@@ -36,26 +46,57 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   useBackClose(isPreviewOpen, () => setIsPreviewOpen(false));
   const [localError, setLocalError] = useState<string | null>(null);
-  const [scanState, setScanState] = useState<{ status: 'idle' | 'scanning' | 'done' | 'error'; filled: string[]; warnings: string[]; message?: string }>({ status: 'idle', filled: [], warnings: [] });
+  const [scanState, setScanState] = useState<{
+    status: 'idle' | 'scanning' | 'done' | 'error';
+    filled: string[];
+    warnings: string[];
+    message?: string;
+    source?: 'local' | 'gemini';
+    lowConfidence?: boolean;
+  }>({ status: 'idle', filled: [], warnings: [] });
   const scanSeq = useRef(0);
   const onScanRef = useRef(onScanResult);
   onScanRef.current = onScanResult;
 
-  const runScan = (dataUrl: string) => {
+  const canRetryOnline = isOnlineReceiptAiAvailable();
+
+  const triggerPrewarm = () => {
+    if (onScanRef.current) prewarmOfflineReceiptOcr();
+  };
+
+  const runScan = (dataUrl: string, mode: 'offline' | 'online' = 'offline') => {
     if (!onScanRef.current) return;
     const seq = ++scanSeq.current;
-    setScanState({ status: 'scanning', filled: [], warnings: [] });
-    scanReceiptImage(dataUrl)
-      .then((scan) => {
+    setScanState({ status: 'scanning', filled: [], warnings: [], source: mode === 'online' ? 'gemini' : 'local' });
+    const job = mode === 'online' ? scanReceiptImageOnline(dataUrl) : scanReceiptImageWithMeta(dataUrl);
+    job
+      .then(({ scan, source }) => {
         if (seq !== scanSeq.current) return;
         const r = onScanRef.current?.(scan);
-        setScanState({ status: 'done', filled: r?.filled || [], warnings: r?.warnings || [] });
+        setScanState({
+          status: 'done',
+          filled: r?.filled || [],
+          warnings: r?.warnings || [],
+          source,
+          lowConfidence: source === 'local' && scan.confidence !== 'high',
+        });
       })
       .catch((err: unknown) => {
         if (seq !== scanSeq.current) return;
-        setScanState({ status: 'error', filled: [], warnings: [], message: err instanceof Error ? err.message : 'خواندن خودکار رسید ناموفق بود.' });
+        setScanState({
+          status: 'error',
+          filled: [],
+          warnings: [],
+          message: err instanceof Error ? err.message : 'خواندن خودکار رسید ناموفق بود.',
+        });
       });
   };
+
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [scannerCanvas, setScannerCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [scannerOriginalBytes, setScannerOriginalBytes] = useState(0);
+  const lastRawCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastRawBytesRef = useRef(0);
 
   const handleFileProcess = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -63,8 +104,28 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
 
     const file = files[0];
     setLocalError(null);
-    setIsCompressing(true);
 
+    if (documentMode) {
+      setIsCompressing(true);
+      try {
+        const img = await loadImageFromFile(file);
+        const working = imageToWorkingCanvas(img, 1440);
+        lastRawCanvasRef.current = working;
+        lastRawBytesRef.current = file.size;
+        setScannerCanvas(working);
+        setScannerOriginalBytes(file.size);
+        setIsScannerOpen(true);
+      } catch (err: any) {
+        setLocalError(err?.message || 'خطا در بارگذاری تصویر');
+      } finally {
+        setIsCompressing(false);
+        if (cameraInputRef.current) cameraInputRef.current.value = '';
+        if (galleryInputRef.current) galleryInputRef.current.value = '';
+      }
+      return;
+    }
+
+    setIsCompressing(true);
     try {
       const res = await compressReceiptImage(file, 1280, 0.8);
       setStats(res);
@@ -80,9 +141,27 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
     }
   };
 
+  const handleScannerConfirm = (payload: DocumentScanConfirmPayload) => {
+    setIsScannerOpen(false);
+    setStats(payload.compressed);
+    onChange(payload.compressed.dataUrl);
+    // Feed lossless flattened enhanced PNG to offline OCR for maximum accuracy while keeping the tiny JPEG attached.
+    runScan(payload.ocrDataUrl, 'offline');
+  };
+
+  const handleReopenScanner = () => {
+    if (!lastRawCanvasRef.current) return;
+    triggerPrewarm();
+    setScannerCanvas(lastRawCanvasRef.current);
+    setScannerOriginalBytes(lastRawBytesRef.current);
+    setIsScannerOpen(true);
+  };
+
   const handleRemove = () => {
     scanSeq.current++;
     setScanState({ status: 'idle', filled: [], warnings: [] });
+    lastRawCanvasRef.current = null;
+    lastRawBytesRef.current = 0;
     onChange('');
     setStats(null);
     setLocalError(null);
@@ -175,7 +254,17 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
             </div>
 
             {/* Action buttons */}
-            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+              {documentMode && lastRawCanvasRef.current && (
+                <button
+                  type="button"
+                  onClick={handleReopenScanner}
+                  className="px-3 py-1.5 rounded-xl border border-purple-200 bg-purple-50 hover:bg-purple-100 text-xs font-bold text-purple-900 flex items-center gap-1 shadow-2xs"
+                >
+                  <ScanLine className="w-3.5 h-3.5 text-purple-700" />
+                  <span>اصلاح سند</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setIsPreviewOpen(true)}
@@ -186,7 +275,10 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => galleryInputRef.current?.click()}
+                onClick={() => {
+                  triggerPrewarm();
+                  galleryInputRef.current?.click();
+                }}
                 className="px-3 py-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-700 flex items-center gap-1 shadow-2xs"
               >
                 <span>تغییر</span>
@@ -213,7 +305,10 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
               <div className="flex items-center gap-2 w-full sm:w-auto">
                 <button
                   type="button"
-                  onClick={() => cameraInputRef.current?.click()}
+                  onClick={() => {
+                    triggerPrewarm();
+                    cameraInputRef.current?.click();
+                  }}
                   className="flex-1 sm:flex-none px-3.5 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 active:scale-95 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-all"
                 >
                   <Camera className="w-4 h-4" />
@@ -221,7 +316,10 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => galleryInputRef.current?.click()}
+                  onClick={() => {
+                    triggerPrewarm();
+                    galleryInputRef.current?.click();
+                  }}
                   className="flex-1 sm:flex-none px-3.5 py-2.5 rounded-xl bg-white hover:bg-gray-50 active:scale-95 text-gray-800 border border-gray-300 text-xs font-bold flex items-center justify-center gap-2 shadow-2xs transition-all"
                 >
                   <ImageIcon className="w-4 h-4 text-purple-700" />
@@ -243,19 +341,45 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
       {scanState.status === 'scanning' && (
         <p className="text-[11px] font-bold text-purple-800 flex items-center gap-1.5 bg-purple-50 border border-purple-200 rounded-xl px-2.5 py-1.5">
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          <span>در حال خواندن خودکار رسید...</span>
+          <span>
+            {scanState.source === 'gemini'
+              ? 'در حال خواندن آنلاین رسید...'
+              : 'در حال خواندن آفلاین رسید روی دستگاه...'}
+          </span>
         </p>
       )}
       {scanState.status === 'done' && scanState.filled.length > 0 && (
-        <p className="text-[11px] font-bold text-emerald-800 flex items-start gap-1.5 bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-1.5">
-          <Sparkles className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-          <span>از روی رسید پر شد: {scanState.filled.join(' · ')}. لطفاً یک بار بررسی کنید.</span>
-        </p>
+        <div className="text-[11px] font-bold text-emerald-800 flex flex-wrap items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-1.5">
+          <div className="flex items-start gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+            <span>
+              از روی رسید {scanState.source === 'local' ? '(آفلاین)' : '(آنلاین)'} پر شد: {scanState.filled.join(' · ')}. لطفاً یک بار بررسی کنید.
+            </span>
+          </div>
+          {canRetryOnline && scanState.lowConfidence && value && (
+            <button
+              type="button"
+              onClick={() => runScan(value, 'online')}
+              className="px-2 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-900 hover:bg-emerald-100 text-[10px] font-bold whitespace-nowrap"
+            >
+              بررسی مجدد آنلاین
+            </button>
+          )}
+        </div>
       )}
       {scanState.status === 'done' && scanState.filled.length === 0 && scanState.warnings.length === 0 && (
-        <p className="text-[11px] font-bold text-gray-600 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5">
-          رسید خوانده شد؛ مورد تازه‌ای برای پر کردن نبود.
-        </p>
+        <div className="text-[11px] font-bold text-gray-600 flex flex-wrap items-center justify-between gap-2 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5">
+          <span>رسید بررسی شد؛ مورد تازه‌ای برای پر کردن پیدا نشد.</span>
+          {canRetryOnline && scanState.source === 'local' && value && (
+            <button
+              type="button"
+              onClick={() => runScan(value, 'online')}
+              className="px-2 py-1 rounded-lg bg-white border border-gray-300 text-purple-800 hover:bg-purple-50 text-[10px] font-bold whitespace-nowrap"
+            >
+              تلاش آنلاین
+            </button>
+          )}
+        </div>
       )}
       {scanState.status === 'done' && scanState.warnings.map((w) => (
         <p key={w} className="text-[11px] font-bold text-amber-900 flex items-start gap-1.5 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5">
@@ -311,6 +435,16 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
           </div>
         </div>
       )}
+
+      {/* CamScanner-style Document Editor */}
+      <DocumentScannerModal
+        isOpen={isScannerOpen}
+        sourceCanvas={scannerCanvas}
+        originalSizeBytes={scannerOriginalBytes}
+        willReadOcr={Boolean(onScanResult)}
+        onCancel={() => setIsScannerOpen(false)}
+        onConfirm={handleScannerConfirm}
+      />
     </div>
   );
 };

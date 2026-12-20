@@ -127,6 +127,7 @@ export default defineConfig({
       workbox: {
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,jpg,jpeg}'],
+        globIgnores: ['ocr/**'],
         navigateFallbackDenylist: [/^\/api\//, /^\/assets\/aistudio\//],
         runtimeCaching: [
           {
@@ -148,6 +149,20 @@ export default defineConfig({
             handler: 'CacheFirst',
             options: {
               cacheName: 'gstatic-fonts-cache',
+              expiration: {
+                maxEntries: 10,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+          {
+            urlPattern: /\/ocr\/.+\.(?:js|wasm|gz)$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'offline-ocr-assets-cache',
               expiration: {
                 maxEntries: 10,
                 maxAgeSeconds: 60 * 60 * 24 * 365,
