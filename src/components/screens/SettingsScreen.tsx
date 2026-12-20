@@ -25,7 +25,13 @@ import {
 import { DEFAULT_SPREADSHEET_ID, postToAppsScript } from '../../services/googleSheets';
 import { toPersianDigits } from '../../utils/jalali';
 import packageJson from '../../../package.json';
-import { UpdateOverlay, UpdateInfo } from '../AppUpdatePrompt';
+import { UpdateOverlay, UpdateInfo, resolveAvailableUpdate } from '../AppUpdatePrompt';
+import {
+  DEFAULT_DELTA_BASE_URL,
+  DEFAULT_DELTA_MANIFEST_URL,
+  formatShortUpdateNotes,
+  MAX_SHORT_NOTES_LENGTH,
+} from '../../utils/deltaUpdate';
 import { BackgroundAlertsCard } from '../BackgroundAlertsCard';
 import {
   detectBiometricSupport,
@@ -83,8 +89,13 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
   );
   const [releaseNotes, setReleaseNotes] = useState('');
   const [releaseForce, setReleaseForce] = useState(false);
+  const [deltaEnabled, setDeltaEnabled] = useState(true);
+  const [deltaManifestUrl, setDeltaManifestUrl] = useState(DEFAULT_DELTA_MANIFEST_URL);
+  const [deltaBaseUrl, setDeltaBaseUrl] = useState(DEFAULT_DELTA_BASE_URL);
   const [manualUpdate, setManualUpdate] = useState<UpdateInfo | null>(null);
+  const [manualLocalVersion, setManualLocalVersion] = useState(String(packageJson.version || '0.0.0'));
   const [releaseBusy, setReleaseBusy] = useState(false);
+  const [notesBusy, setNotesBusy] = useState(false);
 
   const [biometricSupport, setBiometricSupport] = useState<BiometricSupport>({
     supported: false,
@@ -165,8 +176,11 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
         setReleaseEnabled(Boolean(result.release_enabled));
         if (result.version) setReleaseVersion(String(result.version));
         if (result.apk_url) setReleaseApkUrl(String(result.apk_url));
-        if (result.notes) setReleaseNotes(String(result.notes));
+        if (result.notes !== undefined) setReleaseNotes(formatShortUpdateNotes(String(result.notes || '')));
         setReleaseForce(result.force_update === true);
+        setDeltaEnabled(result.delta_enabled !== false);
+        if (result.delta_manifest_url) setDeltaManifestUrl(String(result.delta_manifest_url));
+        if (result.delta_base_url) setDeltaBaseUrl(String(result.delta_base_url));
       })
       .catch(() => {});
     return () => {
@@ -174,31 +188,69 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
     };
   }, [googleOnly, isSenior, webAppUrl]);
 
+  const saveShortNotesOnly = async () => {
+    setNotesBusy(true);
+    setSaveFeedback(null);
+    const cleaned = formatShortUpdateNotes(releaseNotes);
+    try {
+      const result: any = await postToAppsScript(
+        { action: 'update_settings', notes_only: true, notes: cleaned },
+        webAppUrl
+      );
+      if (!result?.success) {
+        throw new Error(result?.error || result?.message || 'ذخیره خلاصه تغییرات انجام نشد.');
+      }
+      setReleaseNotes(formatShortUpdateNotes(result.notes ?? cleaned));
+      setSaveFeedback('خلاصه تغییرات نسخه ذخیره شد.');
+    } catch (error: any) {
+      setSaveFeedback(error?.message || 'ذخیره خلاصه تغییرات ناموفق بود.');
+    } finally {
+      setNotesBusy(false);
+    }
+  };
+
   const saveReleaseSettings = async (enabled: boolean) => {
+    if (enabled && !/^\d+\.\d+\.\d+/.test(releaseVersion.trim())) {
+      setSaveFeedback('شماره نسخه معتبر (مانند 2.25.0) وارد کنید.');
+      return;
+    }
     if (
       enabled &&
-      (!/^\d+\.\d+\.\d+/.test(releaseVersion.trim()) ||
-        !/^https:\/\//i.test(releaseApkUrl.trim()) ||
+      !deltaEnabled &&
+      (!/^https:\/\//i.test(releaseApkUrl.trim()) ||
         !/\.apk(?:$|[?#])/i.test(releaseApkUrl.trim()))
     ) {
       setSaveFeedback('شماره نسخه و لینک مستقیم APK معتبر را وارد کنید.');
       return;
     }
+    if (deltaEnabled && !/^https:\/\//i.test(deltaManifestUrl.trim())) {
+      setSaveFeedback('نشانی فایل manifest باید امن (HTTPS) باشد.');
+      return;
+    }
+    if (deltaEnabled && !/^https:\/\//i.test(deltaBaseUrl.trim())) {
+      setSaveFeedback('نشانی پایه فایل‌های آپدیت باید امن (HTTPS) باشد.');
+      return;
+    }
     setReleaseBusy(true);
     try {
+      const cleanedNotes = formatShortUpdateNotes(releaseNotes);
       const result: any = await postToAppsScript(
         {
           action: 'update_settings',
           version: releaseVersion.trim(),
           apk_url: releaseApkUrl.trim(),
-          notes: releaseNotes.trim(),
+          notes: cleanedNotes,
           force_update: releaseForce,
           release_enabled: enabled,
+          delta_enabled: deltaEnabled,
+          delta_manifest_url: deltaManifestUrl.trim(),
+          delta_base_url: deltaBaseUrl.trim().replace(/\/+$/, ''),
         },
         webAppUrl
       );
       if (!result?.success) throw new Error(result?.error || result?.message || 'ذخیره تنظیمات انتشار انجام نشد.');
       setReleaseEnabled(enabled);
+      setReleaseNotes(formatShortUpdateNotes(result.notes ?? cleanedNotes));
       setSaveFeedback(enabled ? 'انتشار بروزرسانی برای مدیران فعال شد.' : 'انتشار بروزرسانی غیرفعال شد.');
     } catch (error: any) {
       setSaveFeedback(error?.message || 'ذخیره تنظیمات انتشار ناموفق بود.');
@@ -211,41 +263,15 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
     setCheckingUpdate(true);
     setUpdateMsg(null);
     try {
-      const latest: any = await postToAppsScript({ action: 'app_version' }, webAppUrl);
-      if (!latest?.success) {
-        setUpdateMsg(latest?.error || 'دریافت وضعیت انتشار از سرور ممکن نشد.');
+      const res = await resolveAvailableUpdate(webAppUrl);
+      setManualLocalVersion(res.localVersion);
+      if (!res.update) {
+        setUpdateMsg(
+          res.reason || 'برنامه شما به‌روز است؛ نسخه فعلی ' + toPersianDigits(res.localVersion)
+        );
         return;
       }
-      if (!latest.release_enabled) {
-        setUpdateMsg('در حال حاضر مدیر ارشد انتشار نسخه جدید را فعال نکرده است.');
-        return;
-      }
-      if (!latest?.version || !/^https:\/\//i.test(String(latest.apk_url || ''))) {
-        setUpdateMsg('بررسی بروزرسانی انجام نشد؛ اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.');
-        return;
-      }
-      const currentVersion = String(packageJson.version || '0.0.0');
-      const remoteVersion = String(latest.version);
-      const currentParts = currentVersion.split('.').map(Number);
-      const remoteParts = remoteVersion.split('.').map(Number);
-      let hasUpdate = false;
-      for (let i = 0; i < Math.max(currentParts.length, remoteParts.length); i++) {
-        if ((remoteParts[i] || 0) > (currentParts[i] || 0)) {
-          hasUpdate = true;
-          break;
-        }
-        if ((remoteParts[i] || 0) < (currentParts[i] || 0)) break;
-      }
-      if (!hasUpdate) {
-        setUpdateMsg('برنامه شما به‌روز است؛ نسخه فعلی ' + toPersianDigits(currentVersion));
-        return;
-      }
-      setManualUpdate({
-        version: remoteVersion,
-        apk_url: String(latest.apk_url),
-        notes: latest.notes ? String(latest.notes) : undefined,
-        force_update: latest.force_update === true,
-      });
+      setManualUpdate(res.update);
     } catch (_) {
       setUpdateMsg('ارتباط با سرور بروزرسانی برقرار نشد؛ لطفاً بعداً دوباره امتحان کنید.');
     } finally {
@@ -838,16 +864,94 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
                 </div>
               </fieldset>
 
-              <label className="text-xs font-bold text-gray-600 space-y-1 block">
-                <span>تغییرات نسخه</span>
+              <fieldset className="space-y-2">
+                <legend className="text-xs font-bold text-gray-600">روش دریافت بروزرسانی</legend>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDeltaEnabled(true)}
+                    aria-pressed={deltaEnabled}
+                    className={`rounded-xl border px-3 py-2.5 text-xs font-bold ${
+                      deltaEnabled ? 'border-emerald-600 bg-emerald-50 text-emerald-900' : 'border-[#e5dde8] text-gray-600'
+                    }`}
+                  >
+                    فقط تغییرات جدید
+                    <span className="block font-normal text-[11px] text-gray-500 mt-0.5">کم‌حجم و سریع (پیشنهادی)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeltaEnabled(false)}
+                    aria-pressed={!deltaEnabled}
+                    className={`rounded-xl border px-3 py-2.5 text-xs font-bold ${
+                      !deltaEnabled ? 'border-[#62205f] bg-purple-50 text-[#341648]' : 'border-[#e5dde8] text-gray-600'
+                    }`}
+                  >
+                    فایل کامل APK
+                    <span className="block font-normal text-[11px] text-gray-500 mt-0.5">برای تغییرات پایه‌ای</span>
+                  </button>
+                </div>
+              </fieldset>
+
+              {deltaEnabled && (
+                <details className="rounded-xl border border-[#e5dde8] bg-[#fcfaff] p-3">
+                  <summary className="text-xs font-bold text-[#341648] cursor-pointer">
+                    تنظیمات پیشرفته نشانی فایل‌های تغییرات
+                  </summary>
+                  <div className="mt-3 space-y-2.5">
+                    <label className="text-[11px] font-bold text-gray-600 space-y-1 block">
+                      <span>نشانی delta-manifest.json</span>
+                      <input
+                        value={deltaManifestUrl}
+                        onChange={(e) => setDeltaManifestUrl(e.target.value)}
+                        dir="ltr"
+                        className="w-full rounded-lg border border-[#e5dde8] bg-white px-2.5 py-2 text-[11px] font-mono"
+                      />
+                    </label>
+                    <label className="text-[11px] font-bold text-gray-600 space-y-1 block">
+                      <span>نشانی پایه فایل‌های وب (ota-web)</span>
+                      <input
+                        value={deltaBaseUrl}
+                        onChange={(e) => setDeltaBaseUrl(e.target.value)}
+                        dir="ltr"
+                        className="w-full rounded-lg border border-[#e5dde8] bg-white px-2.5 py-2 text-[11px] font-mono"
+                      />
+                    </label>
+                  </div>
+                </details>
+              )}
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="release-short-notes" className="text-xs font-bold text-gray-600">
+                    خلاصه کوتاه تغییرات نسخه
+                  </label>
+                  <span className="text-[11px] text-gray-500">
+                    {toPersianDigits(releaseNotes.length)} / {toPersianDigits(MAX_SHORT_NOTES_LENGTH)} نویسه
+                  </span>
+                </div>
                 <textarea
+                  id="release-short-notes"
                   value={releaseNotes}
+                  maxLength={MAX_SHORT_NOTES_LENGTH}
                   onChange={(e) => setReleaseNotes(e.target.value)}
                   rows={3}
-                  className="w-full rounded-xl border border-[#e5dde8] bg-[#fcfaff] px-3 py-2.5 text-sm"
-                  placeholder="شرح تغییرات این نسخه..."
+                  className="w-full rounded-xl border border-[#e5dde8] bg-[#fcfaff] px-3 py-2.5 text-sm leading-6"
+                  placeholder="• افزایش سرعت اسکن رسید&#10;• بهبود تطبیق بانک"
                 />
-              </label>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <p className="text-[11px] text-gray-500">
+                    حداکثر ۴ خط کوتاه؛ این متن هنگام اعلان آپدیت به مدیران نمایش داده می‌شود.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={notesBusy || releaseBusy}
+                    onClick={() => void saveShortNotesOnly()}
+                    className="shrink-0 min-h-[38px] rounded-xl border border-[#62205f]/30 bg-purple-50 hover:bg-purple-100 text-[#341648] px-3.5 py-2 text-xs font-bold disabled:opacity-50"
+                  >
+                    {notesBusy ? 'در حال ذخیره...' : 'ذخیره خلاصه تغییرات'}
+                  </button>
+                </div>
+              </div>
 
               <div className="flex flex-col sm:flex-row gap-2">
                 <button
@@ -877,7 +981,17 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
           </div>
         )}
       </main>
-      {manualUpdate && <UpdateOverlay update={manualUpdate} onDismiss={() => setManualUpdate(null)} />}
+      {manualUpdate && (
+        <UpdateOverlay
+          update={manualUpdate}
+          localVersion={manualLocalVersion}
+          onDismiss={() => setManualUpdate(null)}
+          onNotesUpdated={(notes) => {
+            setReleaseNotes(notes);
+            setManualUpdate((prev) => (prev ? { ...prev, notes } : prev));
+          }}
+        />
+      )}
     </div>
   );
 };

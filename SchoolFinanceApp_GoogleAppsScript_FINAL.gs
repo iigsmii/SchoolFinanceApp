@@ -5209,41 +5209,86 @@ function saveSetting_(key,value){
   else appendByHeaders_('Settings',[String(key),String(value),now_()]);
 }
 
+function cleanShortUpdateNotes_(raw){
+  const lines=String(raw||'').replace(/\r\n?/g,'\n').split('\n').map(function(l){
+    return l.replace(/^#+\s*/,'').replace(/^[-*•]\s*/,'• ').replace(/https?:\/\/\S+/gi,'').replace(/\s+/g,' ').trim();
+  }).filter(function(l){ return l.length>0 && l!=='•'; });
+  const picked=[];
+  let total=0;
+  for(let i=0;i<lines.length && picked.length<4;i++){
+    const line=lines[i];
+    const nextLen=total+(picked.length?1:0)+line.length;
+    if(nextLen>280){
+      const rem=280-total-(picked.length?1:0);
+      if(rem>=12) picked.push(line.slice(0,rem-1).trim()+'…');
+      break;
+    }
+    picked.push(line);
+    total=nextLen;
+  }
+  return picked.join('\n');
+}
+
 function appVersion_(b){
   auth_(b);
   const settings={};
   rows_('Settings').forEach(x=>settings[String(x.obj.key||'')]=String(x.obj.value||''));
+  const deltaRaw=settings['android_delta_enabled'];
+  const deltaEnabled=deltaRaw===undefined||deltaRaw===''?true:String(deltaRaw).toLowerCase()!=='false';
   return {
     success:true,
     version:settings['android_version']||'2.16.0',
     apk_url:settings['android_apk_url']||'',
-    notes:settings['android_update_notes']||'',
+    notes:cleanShortUpdateNotes_(settings['android_update_notes']||''),
     force_update:String(settings['android_force_update']||'false').toLowerCase()==='true',
     release_enabled:String(settings['android_release_enabled']||'false').toLowerCase()==='true',
-    backend_version:'2.25.13'
+    delta_enabled:deltaEnabled,
+    delta_manifest_url:settings['android_delta_manifest_url']||'',
+    delta_base_url:settings['android_delta_base_url']||'',
+    native_min_version:settings['android_native_min_version']||'',
+    backend_version:'2.25.14'
   };
 }
 
 function updateSettings_(b){
   const u=auth_(b,['senior']);
+  const notesOnly=b.notes_only===true||String(b.notes_only||'false').toLowerCase()==='true';
+  if(notesOnly){
+    const shortNotes=cleanShortUpdateNotes_(b.notes||'');
+    saveSetting_('android_update_notes',shortNotes);
+    return {success:true,message:'خلاصه تغییرات نسخه ذخیره شد.',notes:shortNotes,updated_by:u.username};
+  }
   const releaseEnabled=String(b.release_enabled||'false').toLowerCase()==='true';
+  const deltaEnabled=b.delta_enabled===undefined?true:(b.delta_enabled===true||String(b.delta_enabled).toLowerCase()==='true');
   const version=String(b.version||'').trim();
   const apkUrl=String(b.apk_url||'').trim();
-  const notes=String(b.notes||'').trim().slice(0,2000);
+  const deltaManifestUrl=String(b.delta_manifest_url||'').trim();
+  const deltaBaseUrl=String(b.delta_base_url||'').trim().replace(/\/+$/,'');
+  const nativeMinVersion=String(b.native_min_version||'').trim();
+  const notes=cleanShortUpdateNotes_(b.notes||'');
   const force=String(b.force_update||'false').toLowerCase()==='true';
-  // Publishing requires valid version and APK URL; unpublishing can be done alone.
   if(releaseEnabled){
     if(!version.split('.')[0] || version.split('.').length < 3 || !/^[0-9A-Za-z.+-]+$/.test(version))
       throw new Error('شماره نسخه باید مانند 2.17.0 باشد.');
-    if(apkUrl.indexOf('https://')!==0 || apkUrl.toLowerCase().indexOf('.apk')<0)
+    if(!deltaEnabled && (apkUrl.indexOf('https://')!==0 || apkUrl.toLowerCase().indexOf('.apk')<0))
       throw new Error('لینک باید نشانی مستقیم و امن فایل APK باشد.');
   }
+  if(apkUrl && (apkUrl.indexOf('https://')!==0 || apkUrl.toLowerCase().indexOf('.apk')<0))
+    throw new Error('لینک باید نشانی مستقیم و امن فایل APK باشد.');
+  if(deltaManifestUrl && deltaManifestUrl.indexOf('https://')!==0)
+    throw new Error('نشانی فایل manifest باید امن (HTTPS) باشد.');
+  if(deltaBaseUrl && deltaBaseUrl.indexOf('https://')!==0)
+    throw new Error('نشانی پایه فایل‌های آپدیت باید امن (HTTPS) باشد.');
   if(version) saveSetting_('android_version',version);
   if(apkUrl) saveSetting_('android_apk_url',apkUrl);
   if(b.notes!==undefined) saveSetting_('android_update_notes',notes);
   if(b.force_update!==undefined) saveSetting_('android_force_update',force?'true':'false');
+  if(b.delta_enabled!==undefined) saveSetting_('android_delta_enabled',deltaEnabled?'true':'false');
+  if(b.delta_manifest_url!==undefined) saveSetting_('android_delta_manifest_url',deltaManifestUrl);
+  if(b.delta_base_url!==undefined) saveSetting_('android_delta_base_url',deltaBaseUrl);
+  if(b.native_min_version!==undefined) saveSetting_('android_native_min_version',nativeMinVersion);
   saveSetting_('android_release_enabled',releaseEnabled?'true':'false');
-  return {success:true,message:releaseEnabled?'انتشار بروزرسانی برای کاربران فعال شد.':'انتشار بروزرسانی غیرفعال شد.',version:version||'',release_enabled:releaseEnabled,updated_by:u.username};
+  return {success:true,message:releaseEnabled?'انتشار بروزرسانی برای کاربران فعال شد.':'انتشار بروزرسانی غیرفعال شد.',version:version||'',release_enabled:releaseEnabled,delta_enabled:deltaEnabled,notes:notes,updated_by:u.username};
 }
 
 function myClaim_(b){

@@ -30,6 +30,7 @@ import { BankAccountsScreen } from './components/screens/BankAccountsScreen';
 import { FeedbackScreen } from './components/screens/FeedbackScreen';
 import { PWAUpdatePrompt } from './components/PWAUpdatePrompt';
 import { AppUpdatePrompt } from './components/AppUpdatePrompt';
+import { markDeltaBundleHealthy } from './services/deltaUpdater';
 import { LogOut, AlertTriangle } from 'lucide-react';
 
 export const App: React.FC = () => {
@@ -52,6 +53,10 @@ export const App: React.FC = () => {
   useEffect(() => {
     goBackRef.current = goBack;
   }, [goBack]);
+
+  useEffect(() => {
+    void markDeltaBundleHealthy();
+  }, []);
 
   // Browser Back and Android's native Back are separate events. Capacitor's
   // App plugin is the supported native entry point; popstate is only the web fallback.

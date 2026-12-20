@@ -50,6 +50,28 @@ jobs:
       - name: Build app bundle
         run: npm run build
 
+      - name: Generate delta OTA manifest
+        run: node scripts/generate-delta-manifest.mjs
+
+      - name: Publish delta OTA files to ota-web branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          OTA_DIR="$RUNNER_TEMP/ota-web-publish"
+          rm -rf "$OTA_DIR"
+          mkdir -p "$OTA_DIR"
+          cp -r dist/. "$OTA_DIR/"
+          find "$OTA_DIR" -name '*.map' -delete
+          cd "$OTA_DIR"
+          git init -b ota-web
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "OTA web bundle v${APP_VERSION}"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git"
+          git push --force origin ota-web
+
       - name: Install Capacitor Android tooling
         run: npm install --no-save --no-audit --no-fund @capacitor/cli@6 @capacitor/android@6
 
