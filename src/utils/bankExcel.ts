@@ -80,6 +80,11 @@ export const toIsoDate = (val: unknown): string => {
 
 /** "94457" -> "09:44:57", "81852" -> "08:18:52", "09:22:00" stays. */
 const toTime = (val: unknown): string => {
+  // Excel stores time-only cells as a fraction of one day (0 <= value < 1).
+  if (typeof val === 'number' && Number.isFinite(val) && val >= 0 && val < 1) {
+    const seconds = Math.round(val * 86400) % 86400;
+    return `${pad2(Math.floor(seconds / 3600))}:${pad2(Math.floor((seconds % 3600) / 60))}:${pad2(seconds % 60)}`;
+  }
   const text = toLatinDigits(val).trim();
   if (!text) return '';
   if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(text)) return text.length <= 5 ? `${text}:00` : text;
