@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { runTopBackHandler } from './hooks/useBackClose';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
@@ -42,9 +42,49 @@ export const App: React.FC = () => {
     setShowExitModal,
     logout,
     accentColor,
+    syncWithGoogleSheets,
+    syncStatus,
+    spreadsheetId,
   } = useApp();
 
   const theme = getThemePalette(accentColor);
+  const [pullRefreshing, setPullRefreshing] = useState(false);
+  const touchStartY = useRef<number | null>(null);
+  const pullTriggered = useRef(false);
+
+  // Pull down from the top of the page to refresh cloud data and drain pending syncs.
+  useEffect(() => {
+    const getScrollTop = () => Math.max(
+      window.scrollY || 0,
+      document.documentElement.scrollTop || 0,
+      document.body.scrollTop || 0
+    );
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) return;
+      touchStartY.current = event.touches[0].clientY;
+      pullTriggered.current = false;
+    };
+    const onTouchEnd = (event: TouchEvent) => {
+      if (touchStartY.current === null || pullTriggered.current) return;
+      const distance = event.changedTouches[0].clientY - touchStartY.current;
+      touchStartY.current = null;
+      if (distance < 85 || getScrollTop() > 2 || syncStatus === 'syncing') return;
+      pullTriggered.current = true;
+      setPullRefreshing(true);
+      void syncWithGoogleSheets(spreadsheetId)
+        .catch((error) => console.warn('Pull-to-refresh sync failed:', error))
+        .finally(() => setPullRefreshing(false));
+    };
+    const onTouchCancel = () => { touchStartY.current = null; };
+    document.addEventListener('touchstart', onTouchStart, { passive: true });
+    document.addEventListener('touchend', onTouchEnd, { passive: true });
+    document.addEventListener('touchcancel', onTouchCancel, { passive: true });
+    return () => {
+      document.removeEventListener('touchstart', onTouchStart);
+      document.removeEventListener('touchend', onTouchEnd);
+      document.removeEventListener('touchcancel', onTouchCancel);
+    };
+  }, [syncWithGoogleSheets, spreadsheetId, syncStatus]);
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
 
@@ -194,6 +234,12 @@ export const App: React.FC = () => {
       className="min-h-screen animate-in fade-in zoom-in-[0.98] duration-500 ease-out transition-colors"
       style={{ backgroundColor: theme.pageBg }}
     >
+      {pullRefreshing && (
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[90] rounded-full bg-white/95 shadow-lg border border-slate-200 px-4 py-2 flex items-center gap-2 text-xs font-bold text-slate-700">
+          <span className="w-4 h-4 rounded-full border-2 border-slate-300 border-t-indigo-600 animate-spin" />
+          در حال همگام‌سازی و تازه‌سازی...
+        </div>
+      )}
       {renderScreen()}
 
       {/* Confirmation Modal when user presses Back on Dashboard to Exit App */}
