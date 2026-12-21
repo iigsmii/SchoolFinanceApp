@@ -34,9 +34,33 @@ function fallbackTracking(read: DigitReceiptRead, amountDigits: string): string 
   return candidates[0]?.code || '';
 }
 
+/**
+ * The amount when its label was unreadable: a grouped number ("50,000,000") that is the only one on the slip,
+ * or the one on a line whose label says مبلغ / ریال.
+ */
+function fallbackAmount(read: DigitReceiptRead): number {
+  const found: Array<{ value: number; labelled: boolean }> = [];
+  for (const line of read.lines) {
+    for (const tok of line.tokens) {
+      if (!/^\d{1,3}(,\d{3})+$/.test(tok)) continue;
+      const value = Number(tok.replace(/,/g, ''));
+      if (value < 1000 || value > 99_999_999_999) continue;
+      found.push({ value, labelled: /(مبلغ|ریال|amount)/i.test(line.label) });
+    }
+  }
+  const labelled = found.filter((f) => f.labelled);
+  const pool = labelled.length ? labelled : found;
+  const distinct = Array.from(new Set(pool.map((f) => f.value)));
+  return distinct.length === 1 ? distinct[0] : 0;
+}
+
 /** Turns the digit-reader output into a receipt scan (amount, date, time, tracking code, method...). */
 export function scanFromDigitRead(read: DigitReceiptRead): ReceiptScan {
-  const scan = parseReceiptOcrText(read.text);
+  let scan = parseReceiptOcrText(read.text);
+  if (!scan.amountRial) {
+    const amount = fallbackAmount(read);
+    if (amount) scan = { ...scan, amountRial: amount, isReceipt: true, confidence: scan.confidence === 'high' ? 'high' : 'medium' };
+  }
   if (!scan.trackingCode) {
     const code = fallbackTracking(read, String(scan.amountRial || ''));
     if (code) {

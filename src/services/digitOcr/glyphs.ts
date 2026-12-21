@@ -87,6 +87,37 @@ function dilate(mask: Uint8Array, w: number, h: number): Uint8Array {
   return out;
 }
 
+/** Morphological closing with a (2r+1) square: joins the separate dots of dot-matrix / thermal print into strokes. */
+export function closeMask(mask: Uint8Array, w: number, h: number, r: number): Uint8Array {
+  if (r <= 0) return mask;
+  const pass = (src: Uint8Array, horizontal: boolean, wantOne: boolean): Uint8Array => {
+    const out = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let hit = wantOne ? 0 : 1;
+        for (let d = -r; d <= r; d++) {
+          const xx = horizontal ? x + d : x;
+          const yy = horizontal ? y : y + d;
+          const v = xx < 0 || yy < 0 || xx >= w || yy >= h ? 0 : src[yy * w + xx];
+          if (wantOne) {
+            if (v) {
+              hit = 1;
+              break;
+            }
+          } else if (!v) {
+            hit = 0;
+            break;
+          }
+        }
+        out[y * w + x] = hit;
+      }
+    }
+    return out;
+  };
+  const dil = pass(pass(mask, true, true), false, true);
+  return pass(pass(dil, true, false), false, false);
+}
+
 interface Comp {
   x0: number;
   y0: number;
@@ -196,9 +227,9 @@ function glyphPixels(labels: Int32Array, w: number, id: number, c: Comp): Float3
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 /** Finds text lines and the glyph-like components inside them. */
-export function extractGlyphLines(img: GrayImage, opts: { inkOffset?: number } = {}): GlyphLine[] {
+export function extractGlyphLines(img: GrayImage, opts: { inkOffset?: number; close?: number } = {}): GlyphLine[] {
   const { width: w, height: h } = img;
-  const mask = binarize(img, opts.inkOffset ?? 12);
+  const mask = closeMask(binarize(img, opts.inkOffset ?? 12), w, h, opts.close ?? 0);
   const { labels, comps } = labelComponents(mask, w, h);
 
   const usable: number[] = [];

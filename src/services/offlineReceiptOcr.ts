@@ -3,6 +3,7 @@ import type { ReceiptScan } from '../utils/receiptScan';
 import { readReceiptDigits } from './digitOcr/receiptFromDigits';
 import { scanFromDigitRead } from './digitOcr/scanFromDigits';
 import type { GrayImage } from './digitOcr/glyphs';
+import { chooseQuarterTurns, estimateSkew, findPaperBox, invertDarkBands, readableDigitScore, rotateGray, type PaperBox } from './digitOcr/prepare';
 
 export interface OfflineOcrProgress {
   stage: 'loading' | 'initializing' | 'recognizing';
@@ -225,25 +226,39 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 }
 
 /** Receipt photo / screenshot → 8-bit grayscale at a fixed working width. */
-async function toGrayImage(source: HTMLCanvasElement | string): Promise<GrayImage> {
-  let el: CanvasImageSource;
-  let srcW: number;
-  let srcH: number;
+interface GrayRenderOptions {
+  /** Part of the picture to keep (pixels of the full-size source). */
+  crop?: PaperBox;
+  /** Clockwise quarter turns applied after cropping. */
+  quarter?: number;
+}
+
+interface LoadedSource {
+  el: CanvasImageSource;
+  width: number;
+  height: number;
+}
+
+async function loadSource(source: HTMLCanvasElement | string): Promise<LoadedSource> {
   if (typeof source === 'string') {
     const img = await loadImage(source);
-    el = img;
-    srcW = img.naturalWidth || img.width;
-    srcH = img.naturalHeight || img.height;
-  } else {
-    el = source;
-    srcW = source.width;
-    srcH = source.height;
+    return { el: img, width: img.naturalWidth || img.width, height: img.naturalHeight || img.height };
   }
-  if (!srcW || !srcH) throw new Error('تصویر رسید خالی است.');
-  let scale = WORK_WIDTH / srcW;
-  if (srcH * scale > MAX_WORK_HEIGHT) scale = MAX_WORK_HEIGHT / srcH;
-  const width = Math.max(64, Math.round(srcW * scale));
-  const height = Math.max(64, Math.round(srcH * scale));
+  return { el: source, width: source.width, height: source.height };
+}
+
+/** Renders the (cropped, turned) source to a gray bitmap about WORK_WIDTH wide. `box` is in pixels of the source. */
+function renderGray(src: LoadedSource, opts: GrayRenderOptions = {}): GrayImage {
+  const box = opts.crop ?? { x0: 0, y0: 0, x1: src.width, y1: src.height };
+  const cw = Math.max(1, box.x1 - box.x0);
+  const ch = Math.max(1, box.y1 - box.y0);
+  const q = (((opts.quarter ?? 0) % 4) + 4) % 4;
+  const turnedW = q % 2 ? ch : cw;
+  const turnedH = q % 2 ? cw : ch;
+  let scale = WORK_WIDTH / turnedW;
+  if (turnedH * scale > MAX_WORK_HEIGHT) scale = MAX_WORK_HEIGHT / turnedH;
+  const width = Math.max(64, Math.round(turnedW * scale));
+  const height = Math.max(64, Math.round(turnedH * scale));
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -253,11 +268,55 @@ async function toGrayImage(source: HTMLCanvasElement | string): Promise<GrayImag
   ctx.fillRect(0, 0, width, height);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(el, 0, 0, width, height);
+  ctx.save();
+  ctx.translate(width / 2, height / 2);
+  ctx.rotate((q * Math.PI) / 2);
+  const dw = cw * scale;
+  const dh = ch * scale;
+  ctx.drawImage(src.el, box.x0, box.y0, cw, ch, -dw / 2, -dh / 2, dw, dh);
+  ctx.restore();
   const rgba = ctx.getImageData(0, 0, width, height).data;
   const gray = new Uint8Array(width * height);
   for (let i = 0, p = 0; i < gray.length; i++, p += 4) gray[i] = (rgba[p] * 77 + rgba[p + 1] * 150 + rgba[p + 2] * 29) >> 8;
   return { data: gray, width, height };
+}
+
+/**
+ * Photo clean-up: crop to the paper when the slip lies on a busy surface, stand a sideways slip upright,
+ * straighten a tilted one and turn light-on-dark bands (the black "مبلغ" strip) into normal dark-on-light text.
+ */
+async function prepareGray(source: HTMLCanvasElement | string): Promise<{ gray: GrayImage; src: LoadedSource; crop?: PaperBox }> {
+  const src = await loadSource(source);
+  if (!src.width || !src.height) throw new Error('تصویر رسید خالی است.');
+  let gray = renderGray(src);
+  let crop: PaperBox | undefined;
+  try {
+    const box = findPaperBox(gray);
+    if (box) {
+      const sx = src.width / gray.width;
+      const sy = src.height / gray.height;
+      crop = {
+        x0: Math.max(0, Math.round(box.x0 * sx)),
+        y0: Math.max(0, Math.round(box.y0 * sy)),
+        x1: Math.min(src.width, Math.round(box.x1 * sx)),
+        y1: Math.min(src.height, Math.round(box.y1 * sy)),
+      };
+      // keep the crop only when it really helps: a bright card inside a screenshot is not "the paper"
+      const cropped = renderGray(src, { crop });
+      const tidy = (g: GrayImage) => invertDarkBands(rotateGray(g, estimateSkew(g)));
+      if (readableDigitScore(tidy(cropped)) >= readableDigitScore(tidy(gray)) * 1.1) gray = cropped;
+      else crop = undefined;
+    }
+    const quarter = chooseQuarterTurns(gray);
+    if (quarter) gray = renderGray(src, { crop, quarter });
+    gray = rotateGray(gray, estimateSkew(gray));
+    gray = invertDarkBands(gray);
+  } catch {
+    // clean-up is best effort: fall back to the plain picture
+    gray = renderGray(src);
+    crop = undefined;
+  }
+  return { gray, src, crop };
 }
 
 function grayToCanvas(img: GrayImage): HTMLCanvasElement {
@@ -300,7 +359,7 @@ export async function scanReceiptImageOffline(
 ): Promise<OfflineReceiptOcrResult> {
   const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
   opts.onProgress?.({ stage: 'loading', label: 'در حال آماده‌سازی تصویر...', progress: 8 });
-  const gray = await toGrayImage(source);
+  const { gray } = await prepareGray(source);
 
   const runJob = async (): Promise<OfflineReceiptOcrResult> => {
     activeProgressListener = opts.onProgress || null;

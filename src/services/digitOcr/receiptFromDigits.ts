@@ -28,13 +28,39 @@ function normalizeDateToken(text: string): string {
 }
 
 function cleanToken(t: DigitToken): string | null {
-  if (t.minConf < MIN_TOKEN_CONF) return null;
+  // a date has its own sanity check (month 1-12, day 1-31), so it may be read a little less certainly
+  const dm = /^(\d{2,4})\/(\d{1,2})\/(\d{1,2})$/.exec(t.text.trim());
+  const dateLike = !!dm && Number(dm[2]) >= 1 && Number(dm[2]) <= 12 && Number(dm[3]) >= 1 && Number(dm[3]) <= 31;
+  if (t.minConf < (dateLike ? 0.6 : MIN_TOKEN_CONF)) return null;
   let text = trimSeps(t.text);
   if (!text) return null;
   const digits = text.replace(/\D/g, '');
   if (digits.length < 2) return null;
   // "1405/08/1315:11" → date and time touching each other
   text = text.replace(/^(1[34]\d{2}[/-]\d{1,2}[/-]\d{2})(\d{2}:\d{2}(?::\d{2})?)$/, '$1 $2');
+  // widely spaced print: "5 0 , 0 0 0 , 0 0 0" → "50,000,000"
+  if (/^[\d, ]+$/.test(text) && text.includes(' ')) {
+    const joined = text.replace(/\s+/g, '');
+    if (/^\d{1,3}(,\d{3})+$/.test(joined)) text = joined;
+  }
+  // a comma lost in wide print: "50,000000" → "50,000,000" (existing commas must stay where they are)
+  if (/^\d{1,3}(,\d+)+$/.test(text.replace(/\s+/g, '')) || /^\d{1,3}(?:,[\d ]+)+$/.test(text)) {
+    const flat = text.replace(/[\s,]/g, '');
+    const regrouped = flat.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    const keep = text.replace(/\s+/g, '');
+    const posOf = (str: string) => {
+      const set = new Set<number>();
+      let n = 0;
+      for (let i = str.length - 1; i >= 0; i--) {
+        if (str[i] === ',') set.add(n);
+        else n++;
+      }
+      return set;
+    };
+    const have = posOf(keep);
+    const want = posOf(regrouped);
+    if ([...have].every((x) => want.has(x)) && flat.length <= 12 && regrouped.includes(',')) text = regrouped;
+  }
   // long codes are printed without spaces; a gap inside one is only a wide gap between glyphs
   if (/^[\d ]+$/.test(text) && digits.length >= 8) text = digits;
   // slashes lost between touching glyphs: "1405/081816:30:52"
@@ -97,7 +123,8 @@ export async function readReceiptDigits(
       const y1 = Math.min(img.height, dl.bottom + pad);
       const blank: Array<[number, number]> = kept.map(({ token }) => [token.x0 - 4, token.x1 + 4]);
       try {
-        label = (await readLabel(crop(img, 0, y0, img.width, y1, blank))).replace(/\s+/g, ' ').trim();
+        // labels are words: digits or colons Tesseract invents from a blanked number must not look like a time
+        label = (await readLabel(crop(img, 0, y0, img.width, y1, blank))).replace(/[0-9\u06F0-\u06F9\u0660-\u0669:|]/g, ' ').replace(/\s+/g, ' ').trim();
       } catch {
         label = '';
       }
