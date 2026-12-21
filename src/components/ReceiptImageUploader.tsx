@@ -24,6 +24,11 @@ interface ReceiptImageUploaderProps {
   emptyTitle?: string;
   /** When given, the photo is read offline after upload; the parent puts the result into its form and returns what it did. */
   onScanResult?: (scan: ReceiptScan) => { filled: string[]; warnings: string[] } | void;
+  /**
+   * Re-evaluates the mismatch warnings against the form's *current* values on every render, so a tracking code, amount
+   * or date typed (or edited) after the photo was read is still compared with what the receipt says.
+   */
+  recheckScan?: (scan: ReceiptScan) => string[];
   /** Opens CamScanner-style auto-straighten, shadow-removal, and ultra-compression editor after selecting a photo (default: true). */
   documentMode?: boolean;
 }
@@ -37,6 +42,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
   helperText = 'حالت اسکنر خودکار: صاف‌سازی، حذف سایه، کاهش حداکثری حجم و خواندن آفلاین مبلغ، تاریخ و کد پیگیری.',
   emptyTitle = 'عکس فاکتور یا رسید را الصاق کنید',
   onScanResult,
+  recheckScan,
   documentMode = true,
 }) => {
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -60,7 +66,12 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
   const lastOcrSourceRef = useRef<{ source: HTMLCanvasElement | string; alreadyEnhanced: boolean } | null>(null);
   const onScanRef = useRef(onScanResult);
   onScanRef.current = onScanResult;
+  const [lastScan, setLastScan] = useState<ReceiptScan | null>(null);
 
+
+  // Warnings are recomputed from the current form values when the parent supplies recheckScan.
+  const liveWarnings: string[] =
+    scanState.status === 'done' && lastScan && recheckScan ? recheckScan(lastScan) : scanState.warnings;
 
   const triggerPrewarm = () => {
     if (onScanRef.current) prewarmOfflineReceiptOcr();
@@ -69,6 +80,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
   const runScan = (source: HTMLCanvasElement | string, alreadyEnhanced = false) => {
     if (!onScanRef.current) return;
     lastOcrSourceRef.current = { source, alreadyEnhanced };
+    setLastScan(null);
     const seq = ++scanSeq.current;
     setScanState({
       status: 'scanning',
@@ -86,6 +98,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
       .then(({ scan, rawText }) => {
         if (seq !== scanSeq.current) return;
         const r = onScanRef.current?.(scan);
+        setLastScan(scan);
         setScanState({
           status: 'done',
           filled: r?.filled || [],
@@ -185,6 +198,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
   const handleRemove = () => {
     scanSeq.current++;
     setScanState({ status: 'idle', filled: [], warnings: [] });
+    setLastScan(null);
     lastRawCanvasRef.current = null;
     lastRawBytesRef.current = 0;
     lastOcrSourceRef.current = null;
@@ -403,7 +417,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
           </div>
         </div>
       )}
-      {scanState.status === 'done' && scanState.filled.length === 0 && scanState.warnings.length === 0 && (
+      {scanState.status === 'done' && scanState.filled.length === 0 && liveWarnings.length === 0 && (
         <div className="text-[11px] font-bold text-gray-700 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-2 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>
@@ -439,13 +453,13 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
           )}
         </div>
       )}
-      {scanState.status === 'done' && scanState.warnings.map((w) => (
+      {scanState.status === 'done' && liveWarnings.map((w) => (
         <p key={w} className="text-[11px] font-bold text-amber-900 flex items-start gap-1.5 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5">
           <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
           <span>{w}</span>
         </p>
       ))}
-      {scanState.status === 'done' && scanState.filled.length === 0 && scanState.warnings.length > 0 && scanState.rawText && (
+      {scanState.status === 'done' && scanState.filled.length === 0 && liveWarnings.length > 0 && scanState.rawText && (
         <details className="text-[10px] font-normal text-gray-500 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5">
           <summary className="cursor-pointer font-bold text-gray-600">مشاهده ارقام خوانده‌شده از تصویر</summary>
           <pre

@@ -602,13 +602,16 @@ export const TuitionScreen: React.FC = () => {
   };
 
   // Receipt photo read by AI: fills only empty fields (see planReceiptFill); differences are shown as warnings.
-  const handleReceiptScan = (scan: ReceiptScan) => {
-    const plan = planReceiptFill(
+  const planFromScan = (scan: ReceiptScan) =>
+    planReceiptFill(
       { amount: formAmount, date: formJalaliDate, tracking: formTracking, method: formMethod, terminal: formPosTerminal },
       scan,
       todayJalali(),
       { canSetMethod: true },
     );
+
+  const handleReceiptScan = (scan: ReceiptScan) => {
+    const plan = planFromScan(scan);
     if (plan.fill.amount) setFormAmount(plan.fill.amount);
     if (plan.fill.date) setFormJalaliDate(plan.fill.date);
     if (plan.fill.tracking) setFormTracking(plan.fill.tracking);
@@ -1255,6 +1258,7 @@ export const TuitionScreen: React.FC = () => {
                 onChange={setFormAttachment}
                 required={true}
                 onScanResult={formMethod === 'چک' ? undefined : handleReceiptScan}
+                recheckScan={(scan) => planFromScan(scan).warnings}
                 label={formMethod === 'چک' ? 'تصویر برگه چک صیادی' : 'تصویر رسید پرداخت / فیش بانکی'}
                 helperText="ابتدا تصویر رسید را ارسال کنید تا مبلغ، تاریخ و کد پیگیری به‌صورت خودکار پر شوند."
               />

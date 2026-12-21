@@ -912,6 +912,14 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
               onChange={setFormAttachment}
               required={true}
               helperText="ابتدا عکس رسید را ارسال کنید تا مبلغ، تاریخ، کد پیگیری و روش پرداخت به‌صورت خودکار پر شوند."
+              recheckScan={(scan) =>
+                planReceiptFill(
+                  { amount: formAmount, date: formJalaliDate, tracking: formTrackingCode, method: formKind === 'tuition' ? formPaymentMethod : undefined },
+                  scan,
+                  todayJalali(),
+                  { canSetMethod: formKind === 'tuition' },
+                ).warnings
+              }
               onScanResult={formKind === 'tuition' && formPaymentMethod === 'چک' ? undefined : (scan) => {
                 const isTuition = formKind === 'tuition';
                 const plan = planReceiptFill(

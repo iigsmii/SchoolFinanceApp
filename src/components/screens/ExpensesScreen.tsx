@@ -1381,6 +1381,9 @@ export const ExpensesScreen: React.FC = () => {
                 onChange={setFormAttachment}
                 required={true}
                 label="تصویر فاکتور / رسید خرید"
+                recheckScan={(scan) =>
+                  planReceiptFill({ amount: formAmount, date: formJalaliDate, tracking: formTracking }, scan, todayJalali()).warnings
+                }
                 onScanResult={(scan) => {
                   const plan = planReceiptFill({ amount: formAmount, date: formJalaliDate, tracking: formTracking }, scan, todayJalali());
                   if (plan.fill.amount) setFormAmount(plan.fill.amount);
