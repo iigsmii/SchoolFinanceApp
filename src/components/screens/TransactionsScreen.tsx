@@ -42,6 +42,7 @@ import { AttachmentViewer } from '../AttachmentViewer';
 import { VoiceTransactionModal } from '../VoiceTransactionModal';
 import { ComplexContributionModal } from '../ComplexContributionModal';
 import { ManualBankMatchModal } from '../ManualBankMatchModal';
+import { MatchedBankModal } from '../MatchedBankModal';
 import { ReceiptImageUploader } from '../ReceiptImageUploader';
 import { duplicatePaymentGroups } from '../../utils/duplicateReference';
 
@@ -115,6 +116,7 @@ export const TransactionsScreen: React.FC = () => {
   const rejectModalIsDeleteRequest = rejectModalTx?.review_status === 'delete_pending';
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [manualMatchTx, setManualMatchTx] = useState<Transaction | null>(null);
+  const [matchedBankModal, setMatchedBankModal] = useState<{ tx: Transaction; bankRow?: BankTransaction; linkedBankId: number } | null>(null);
   const [isContributionModalOpen, setIsContributionModalOpen] = useState(false);
 
   // مدیر ارشد می‌تواند همه مدارس یا یک مدرسه مشخص را ببیند؛ سایر کاربران همیشه فقط مدرسه خودشان را می‌بینند.
@@ -894,10 +896,19 @@ export const TransactionsScreen: React.FC = () => {
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {isBankEligibleTx(t) && (
                           isEffectivelyReconciled(t) ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-bold bg-teal-50 text-teal-800 border border-teal-200 shadow-2xs">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const bankRow = resolveLinkedReconciledBank(t);
+                                const linkedBankId = Number(bankRow?.id || t.bank_transaction_id || 0);
+                                setMatchedBankModal({ tx: t, bankRow, linkedBankId });
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-bold bg-teal-50 text-teal-800 border border-teal-200 shadow-2xs hover:bg-teal-100 active:scale-95 transition-all cursor-pointer"
+                              title="مشاهده تراکنش بانکی تطبیق‌یافته"
+                            >
                               <Landmark className="w-3 h-3 text-teal-700" />
                               تطبیق یافته با بانک
-                            </span>
+                            </button>
                           ) : (
                             <>
                               <span className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 shadow-2xs">
@@ -1388,6 +1399,18 @@ export const TransactionsScreen: React.FC = () => {
             setManualMatchTx(null);
             setActionNotice(`پیوند دستی سند #${tx.id} با ردیف بانکی #${row.id} ثبت شد.`);
           }}
+        />
+      )}
+
+      {matchedBankModal && (
+        <MatchedBankModal
+          transaction={matchedBankModal.tx}
+          bankRow={matchedBankModal.bankRow}
+          linkedBankId={matchedBankModal.linkedBankId}
+          schoolName={matchedBankModal.bankRow?.school_name || schoolNameById.get(Number(matchedBankModal.bankRow?.school_id || matchedBankModal.tx.school_id)) || ''}
+          canUnlink={isSenior}
+          onUnlink={(bankId) => unlinkBankMatch(bankId)}
+          onClose={() => setMatchedBankModal(null)}
         />
       )}
 

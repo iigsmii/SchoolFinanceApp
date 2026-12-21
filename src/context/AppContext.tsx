@@ -62,6 +62,14 @@ import {
   WIDE_CODE_MATCH_DAYS,
   type AutoMatch,
 } from '../utils/bankReconcile';
+import {
+  addUnlinkedAutoExclude,
+  isAutoExcludedBank,
+  isAutoExcludedTx,
+  loadUnlinkedAutoExclude,
+  removeUnlinkedAutoExclude,
+  type UnlinkedAutoExclude,
+} from '../utils/unlinkedBankExclude';
 import { canDeleteTransaction } from '../utils/transactionPermissions';
 import { jalaliFromGregorian, todayGregorian, todayJalali, latinDigits } from '../utils/jalali';
 import {
@@ -3425,6 +3433,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     userList: User[],
     schoolList: School[] = schools,
     accountList: BankAccount[] = bankAccounts,
+    autoExclude?: UnlinkedAutoExclude,
   ) => {
     if (!bankList.length || !txList.length) {
       return { matchedCount: 0, stateChanged: false, updatedBank: bankList, updatedTxs: txList };
@@ -3525,6 +3534,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         usedTxIds.add(tid);
         continue;
       }
+      if (isAutoExcludedTx(tid, autoExclude)) continue;
       const amt = Number(t.amount || 0);
       if (amt <= 0) continue;
       if (!isBankEligibleTransaction(t, chequeList)) continue;
@@ -3577,9 +3587,10 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     // Step A: Repair one-sided desynced links where Bank row is already reconciled
     for (let i = 0; i < bankList.length; i++) {
       const bt = getBank(bankList[i]);
-      if (!bt.reconciled) continue;
+      if (!bt.reconciled || isAutoExcludedBank(bt.id, autoExclude)) continue;
       const linked = (bt.matched_transaction_id ? txById.get(Number(bt.matched_transaction_id)) : undefined) ||
         (txsByBankId.get(Number(bt.id))?.[0] ? getTx(txsByBankId.get(Number(bt.id))![0]) : undefined);
+      if (linked && isAutoExcludedTx(linked.id, autoExclude)) continue;
       if (linked && (!linked.reconciled || Number(linked.bank_transaction_id || 0) !== Number(bt.id) || Number(bt.matched_transaction_id || 0) !== Number(linked.id))) {
         applyMatch(bt, linked);
       }
@@ -3588,9 +3599,9 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     // Step A2: Repair ledger tx pointing to an already-reconciled bank row (or strip orphaned duplicate link)
     for (let i = 0; i < txList.length; i++) {
       const t = getTx(txList[i]);
-      if (t.reconciled || !t.bank_transaction_id) continue;
+      if (t.reconciled || !t.bank_transaction_id || isAutoExcludedTx(t.id, autoExclude)) continue;
       const bt = bankById.get(Number(t.bank_transaction_id));
-      if (!bt || !bt.reconciled) continue;
+      if (!bt || !bt.reconciled || isAutoExcludedBank(bt.id, autoExclude)) continue;
       const btMatchedId = Number(bt.matched_transaction_id || 0);
       if (!btMatchedId || btMatchedId === Number(t.id)) {
         applyMatch(bt, t);
@@ -3618,7 +3629,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     // Step B (Tier 0): Recover explicit 1-to-1 links (O(1) lookup via txsByBankId / matched_transaction_id)
     for (let i = 0; i < bankList.length; i++) {
       const bt = getBank(bankList[i]);
-      if (bt.reconciled) continue;
+      if (bt.reconciled || isAutoExcludedBank(bt.id, autoExclude)) continue;
       const feeRow = isBankFeeRow(bt);
       const candidates: Transaction[] = [];
       const seenCand = new Set<number>();
@@ -3632,7 +3643,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         }
       }
       const explicitTx = candidates.find((t) => {
-        if (t.reconciled || usedTxIds.has(Number(t.id))) return false;
+        if (t.reconciled || usedTxIds.has(Number(t.id)) || isAutoExcludedTx(t.id, autoExclude)) return false;
         if (!isBankEligibleTransaction(t, chequeList)) return false;
         if (Number(t.amount) !== Number(bt.amount)) return false;
         if (!compatible(bt, t)) return false;
@@ -3699,7 +3710,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     for (let i = 0; i < bankList.length; i++) {
       const bt = getBank(bankList[i]);
       const amt = Number(bt.amount || 0);
-      if (bt.reconciled || isShaparakAggregateRow(bt) || amt <= 0) continue;
+      if (bt.reconciled || isAutoExcludedBank(bt.id, autoExclude) || isShaparakAggregateRow(bt) || amt <= 0) continue;
       const meta = getBankMeta(bt);
       const { acc, owner, terminal, hasExplicitSchoolIds, cardManager, cardManagerSchools, isFee } = meta;
       const amountCands = unreconciledEligibleByAmount.get(amt);
@@ -3830,7 +3841,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         if (!txBucket || !txBucket.length) return;
         for (const rawBt of bankBucket) {
           const bt = getBank(rawBt);
-          if (bt.reconciled) continue;
+          if (bt.reconciled || isAutoExcludedBank(bt.id, autoExclude)) continue;
           const meta = getBankMeta(bt);
           const restrictToAllowed = meta.hasExplicitSchoolIds || meta.owner.candidateSchoolIds.length > 1;
           const txInGuard: Transaction[] = [];
@@ -3889,15 +3900,18 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       if (t.bank_transaction_id) txBankRefSum += Number(t.bank_transaction_id) || 0;
       txAmountSum += Number(t.amount) || 0;
     }
+    const autoExclude = loadUnlinkedAutoExclude(extractSpreadsheetId(spreadsheetId));
     const inputSig = [
       bankTransactions.length, bankRecCount, bankTransactions[0]?.id || 0, bankTransactions[bankTransactions.length - 1]?.id || 0,
       transactions.length, txRecCount, txExcludedCount, txBankRefSum, txAmountSum, transactions[0]?.id || 0, transactions[transactions.length - 1]?.id || 0,
       cheques.length, bankAccounts.length, schools.length, users.length,
+      autoExclude.bankIds.size, autoExclude.txIds.size,
     ].join('|');
     if (inputSig === lastReconcileInputSigRef.current) return;
 
     const runAutoReconcile = () => {
       lastReconcileInputSigRef.current = inputSig;
+      const latestExclude = loadUnlinkedAutoExclude(extractSpreadsheetId(spreadsheetId));
       const { matchedCount, stateChanged, updatedBank, updatedTxs } = computeReconciledState(
         bankTransactions,
         transactions,
@@ -3905,6 +3919,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         users,
         schools,
         bankAccounts,
+        latestExclude,
       );
 
       if (stateChanged) {
@@ -3915,11 +3930,14 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       const postUnrecFeeTxs = updatedTxs.filter(
         (t) =>
           !t.reconciled &&
+          !isAutoExcludedTx(t.id, latestExclude) &&
           t.review_status !== 'rejected' &&
           t.review_status !== 'delete_pending' &&
           (isFeeExpenseTx(t) || Number(t.bank_transaction_id || 0) > 0),
       );
-      const postUnrecBankFees = updatedBank.filter((b) => !b.reconciled && isBankFeeRow(b));
+      const postUnrecBankFees = updatedBank.filter(
+        (b) => !b.reconciled && !isAutoExcludedBank(b.id, latestExclude) && isBankFeeRow(b)
+      );
 
       if (matchedCount === 0 && postUnrecFeeTxs.length === 0 && postUnrecBankFees.length === 0) return;
 
@@ -3975,6 +3993,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   }, [currentUser?.id, currentUser?.role, bankTransactions, transactions, cheques, bankAccounts, schools, users]);
 
   const reconcileBank = (opts?: { feeSchoolId?: number; silent?: boolean }) => {
+    const autoExclude = loadUnlinkedAutoExclude(extractSpreadsheetId(spreadsheetId));
     const { matchedCount, stateChanged, updatedBank, updatedTxs } = computeReconciledState(
       bankTransactions,
       transactions,
@@ -3982,6 +4001,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       users,
       schools,
       bankAccounts,
+      autoExclude,
     );
 
     if (stateChanged) {
@@ -3989,12 +4009,21 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       setTransactions(updatedTxs);
     }
     const unmatchedCount = updatedBank.filter((b) => !b.reconciled).length;
-    // The server applies the saved reconciliation rules to every row and its result is what
-    // every device sees after the next sync.
-    if (currentUser?.role === 'senior' || currentUser?.role === 'admin') {
+    const hasNonExcludedFeeRow = updatedBank.some(
+      (b) => !b.reconciled && !isAutoExcludedBank(b.id, autoExclude) && isBankFeeRow(b)
+    );
+    // Avoid sending server-side bank_reconcile when there are no new non-excluded matches or fees,
+    // so manually unlinked rows stay excluded from automatic reconciliation.
+    if (
+      (currentUser?.role === 'senior' || currentUser?.role === 'admin') &&
+      (matchedCount > 0 || hasNonExcludedFeeRow)
+    ) {
       const alreadyQueued = outboxSnapshot().some((e) => !e.failed && (e.action === 'bank_reconcile' || e.action === 'bank_upload'));
       if (!alreadyQueued) {
-        queue('bank_reconcile', opts?.feeSchoolId ? { fee_school_id: opts.feeSchoolId } : {});
+        const payload: Record<string, any> = opts?.feeSchoolId ? { fee_school_id: opts.feeSchoolId } : {};
+        if (autoExclude.bankIds.size > 0) payload.exclude_bank_ids = Array.from(autoExclude.bankIds);
+        if (autoExclude.txIds.size > 0) payload.exclude_tx_ids = Array.from(autoExclude.txIds);
+        queue('bank_reconcile', payload);
       }
     }
     if (!opts?.silent) {
@@ -4141,6 +4170,21 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     if (!(currentUser?.role === 'senior' || currentUser?.role === 'admin')) return;
     if (!bankId) return;
     const bankRow = bankTransactions.find((item) => Number(item.id) === Number(bankId));
+    const linkedTxIds = transactions
+      .filter(
+        (item) =>
+          Number(item.bank_transaction_id) === Number(bankId) ||
+          (bankRow?.matched_transaction_id !== undefined &&
+            Number(item.id) === Number(bankRow.matched_transaction_id))
+      )
+      .map((item) => Number(item.id));
+    if (bankRow?.matched_transaction_id !== undefined) {
+      linkedTxIds.push(Number(bankRow.matched_transaction_id));
+    }
+
+    // Persist auto-reconciliation exclusion so neither the unlinked bank row nor its transaction
+    // is ever picked up again by automatic reconciliation (they stay available for manual matching).
+    addUnlinkedAutoExclude(extractSpreadsheetId(spreadsheetId), [Number(bankId)], linkedTxIds);
 
     // Clear every local ledger reference to this bank row, even when the bank row is absent locally.
     setBankTransactions((prev) => prev.map((item) => Number(item.id) === Number(bankId)
@@ -4152,12 +4196,20 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         ? { ...item, reconciled: false, bank_transaction_id: undefined }
         : item
     ));
-    logActivity('لغو تطبیق بانکی', `لغو ارتباط ردیف بانکی شناسه ${bankId} با اسناد دفتر`, 'bank_transaction', bankId);
+    logActivity('لغو تطبیق بانکی', `لغو ارتباط ردیف بانکی شناسه ${bankId} با اسناد دفتر و خروج از تطبیق خودکار`, 'bank_transaction', bankId);
     queue('bank_unmatch', { id: bankId }, { type: 'bank:unmatch', id: bankId });
   };
 
   const updateBankTransaction = (id: number, data: Partial<BankTransaction>) => {
     const existing = bankTransactions.find((item) => item.id === id);
+    if (data.reconciled && data.matched_transaction_id !== undefined) {
+      // Explicit manual match clears auto-reconcile exclusion for both sides.
+      removeUnlinkedAutoExclude(
+        extractSpreadsheetId(spreadsheetId),
+        [Number(id)],
+        [Number(data.matched_transaction_id)]
+      );
+    }
     setBankTransactions((prev) => prev.map((item) => item.id === id ? { ...item, ...data } : item));
     logActivity('تخصیص تراکنش بانکی', `به‌روزرسانی توضیحات/تخصیص تراکنش بانکی شناسه ${id}`, 'bank_transaction', id);
     if (!existing) return;

@@ -6,7 +6,7 @@ import { duplicateReferenceMessage, findDuplicateReference } from '../../utils/d
 import { planReceiptFill, type ReceiptScan } from '../../utils/receiptScan';
 
 import { Header } from '../Header';
-import { Student, Transaction } from '../../types';
+import { BankTransaction, Student, Transaction } from '../../types';
 import { JalaliDatePicker } from '../JalaliDatePicker';
 import { QuickAmountPad } from '../QuickAmountPad';
 import { PersianVoiceTypingButton } from '../PersianVoiceTypingButton';
@@ -38,6 +38,7 @@ import { matchesStudentSearch } from '../../utils/studentSearch';
 import { userAssignedSchoolIds } from '../../utils/staffHelpers';
 import { takeNavHint } from '../../utils/alerts';
 import { AttachmentViewer } from '../AttachmentViewer';
+import { MatchedBankModal } from '../MatchedBankModal';
 import { buildReconciledBankLookup, getTransactionReconcileLock } from '../../utils/bankReconcile';
 
 interface BankTuitionPrefill {
@@ -103,6 +104,7 @@ export const TuitionScreen: React.FC = () => {
     addBulkDebt,
     deleteTransaction,
     unlinkAndDeleteTransaction,
+    unlinkBankMatch,
     approveTransaction,
     rejectTransaction,
     updateTransaction,
@@ -112,6 +114,7 @@ export const TuitionScreen: React.FC = () => {
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
   const assignedSchoolIds = useMemo(() => userAssignedSchoolIds(currentUser, schools), [currentUser, schools]);
   const reconcileLookup = useMemo(() => buildReconciledBankLookup(bankTransactions), [bankTransactions]);
+  const [matchedBankModal, setMatchedBankModal] = useState<{ tx: Transaction; bankRow?: BankTransaction; linkedBankId: number } | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [invoiceStudent, setInvoiceStudent] = useState<Student | null>(null);
   const [bankPrefill, setBankPrefill] = useState<BankTuitionPrefill | null>(null);
@@ -873,7 +876,7 @@ export const TuitionScreen: React.FC = () => {
                   const isRejected = status === 'rejected';
                   const isPending = status === 'pending';
                   const isDeletePending = status === 'delete_pending';
-                  const { effectivelyReconciled, linkedBankId } = getTransactionReconcileLock(tx, reconcileLookup);
+                  const { effectivelyReconciled, matchedBank, linkedBankId } = getTransactionReconcileLock(tx, reconcileLookup);
                   const lockBlockedForNonSenior = effectivelyReconciled && !isSenior;
 
                   const cardClass = isApproved
@@ -930,10 +933,15 @@ export const TuitionScreen: React.FC = () => {
                             </span>
                           )}
                           {effectivelyReconciled && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-teal-100 text-teal-900 border border-teal-300">
+                            <button
+                              type="button"
+                              onClick={() => setMatchedBankModal({ tx, bankRow: matchedBank, linkedBankId })}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-teal-100 text-teal-900 border border-teal-300 hover:bg-teal-200 active:scale-95 transition-all cursor-pointer"
+                              title="مشاهده تراکنش بانکی تطبیق‌یافته"
+                            >
                               <Landmark className="w-3 h-3 text-teal-700" />
                               تطبیق یافته با بانک
-                            </span>
+                            </button>
                           )}
                         </div>
 
@@ -1903,6 +1911,18 @@ export const TuitionScreen: React.FC = () => {
       )}
 
       {selectedAttachment && <AttachmentViewer attachment={selectedAttachment} onClose={() => setSelectedAttachment(null)} />}
+
+      {matchedBankModal && (
+        <MatchedBankModal
+          transaction={matchedBankModal.tx}
+          bankRow={matchedBankModal.bankRow}
+          linkedBankId={matchedBankModal.linkedBankId}
+          schoolName={matchedBankModal.bankRow?.school_name || schools.find((sc) => Number(sc.id) === Number(matchedBankModal.bankRow?.school_id || matchedBankModal.tx.school_id))?.name || ''}
+          canUnlink={isSenior}
+          onUnlink={(bankId) => unlinkBankMatch(bankId)}
+          onClose={() => setMatchedBankModal(null)}
+        />
+      )}
 
       <VoiceTransactionModal
         isOpen={isVoiceModalOpen}
