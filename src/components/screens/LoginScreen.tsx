@@ -196,26 +196,27 @@ export const LoginScreen: React.FC = () => {
 
   return (
     <div
-      className={`min-h-screen bg-[#f8f5f9] flex flex-col justify-center items-center p-4 transition-all duration-500 ease-out ${
+      className={`min-h-screen bg-[#f8f5f9] flex flex-col justify-center items-center px-4 py-3 sm:py-4 transition-all duration-500 ease-out ${
         isExiting ? 'opacity-0 scale-95 -translate-y-2 blur-[1px]' : 'opacity-100 scale-100 translate-y-0'
       }`}
     >
       <div className="max-w-md w-full">
-        {/* Header Branding */}
-        <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center mb-4 transition-transform duration-300 hover:scale-105">
-            <img src="/app-logo.jpg" alt="لوگوی سامانه" className="w-20 h-20 rounded-2xl object-contain shadow-xl bg-white border border-[#e5dde8]" />
+        {/* Compact Header Branding */}
+        <div className="text-center mb-4">
+          <div className="inline-flex items-center justify-center mb-2 transition-transform duration-300 hover:scale-105">
+            <img src="/app-logo.jpg" alt="لوگوی سامانه" className="w-16 h-16 rounded-2xl object-contain shadow-lg bg-white border border-[#e5dde8]" />
           </div>
-          <div className="text-xs font-bold text-[#62205f] tracking-wide mb-1" style={{ color: accentColor }}>
-            مجموعه مدرسة القرآن الکریم شهرضا
+          <h1 className="text-lg sm:text-xl font-extrabold text-[#341648] leading-relaxed">
+            سامانه‌ی یکپارچه حسابداری مدارس و زیرمجموعه‌های
+          </h1>
+          <div className="mt-0.5 text-[1.8rem] sm:text-3xl font-black font-neyrizi leading-tight text-[#bd8618]">
+            مدرسة القرآن الکریم شهرضا
           </div>
-          <h1 className="text-2xl font-black text-[#341648]">سامانه یکپارچه حسابداری مدارس</h1>
-          <p className="text-xs text-gray-500 mt-1">متصل به پایگاه داده زنده Google Sheets</p>
         </div>
 
         {/* Login Box */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-xl border border-[#e5dde8] mb-6">
-          <div className="mb-6 pb-4 border-b border-[#e5dde8] flex items-center justify-between">
+        <div className="bg-white rounded-3xl p-5 sm:p-6 shadow-xl border border-[#e5dde8] mb-4">
+          <div className="mb-4 pb-3 border-b border-[#e5dde8] flex items-center justify-between">
             <div>
               <h2 className="text-lg font-bold text-[#341648]">ورود به سامانه</h2>
               <p className="text-xs text-gray-500 mt-0.5">برای ورود، نام کاربری و رمز عبور اختصاصی خود را وارد کنید.</p>
@@ -247,7 +248,7 @@ export const LoginScreen: React.FC = () => {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-3.5">
             <div>
               <label className="block text-xs font-bold text-[#341648] mb-1.5">نام کاربری</label>
               <div className="relative">
@@ -257,7 +258,7 @@ export const LoginScreen: React.FC = () => {
                   onChange={(e) => setUsername(e.target.value)}
                   disabled={isLoggingIn}
                   placeholder="نام کاربری اختصاصی شما"
-                  className="w-full pl-4 pr-11 py-3 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-sm font-medium text-[#302735] focus:outline-hidden focus:border-[#62205f] focus:ring-2 focus:ring-[#62205f]/20 transition-all disabled:opacity-60"
+                  className="w-full pl-4 pr-11 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-sm font-medium text-[#302735] focus:outline-hidden focus:border-[#62205f] focus:ring-2 focus:ring-[#62205f]/20 transition-all disabled:opacity-60"
                   dir="ltr"
                 />
                 <User className="w-5 h-5 text-gray-400 absolute right-3.5 top-3.5" />
@@ -273,7 +274,7 @@ export const LoginScreen: React.FC = () => {
                   onChange={(e) => setPassword(e.target.value)}
                   disabled={isLoggingIn}
                   placeholder="••••••••"
-                  className="w-full pl-11 pr-11 py-3 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-sm font-medium text-[#302735] focus:outline-hidden focus:border-[#62205f] focus:ring-2 focus:ring-[#62205f]/20 transition-all font-mono disabled:opacity-60"
+                  className="w-full pl-11 pr-11 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-sm font-medium text-[#302735] focus:outline-hidden focus:border-[#62205f] focus:ring-2 focus:ring-[#62205f]/20 transition-all font-mono disabled:opacity-60"
                   dir="ltr"
                 />
                 <Lock className="w-5 h-5 text-gray-400 absolute right-3.5 top-3.5" />
@@ -414,7 +415,7 @@ export const LoginScreen: React.FC = () => {
           </form>
         </div>
 
-        <p className="mx-auto max-w-sm px-3 text-center text-[10px] leading-5 text-gray-400/90">
+        <p className="mx-auto max-w-sm px-3 text-center text-[9px] leading-4 text-gray-400/90">
           این نرم‌افزار با تلاش واحد مالی و حسابداری مدرسة القرآن الکریم شهرضا طراحی و توسعه یافته است؛ با هدف سامان‌دهی و تسهیل فرایندهای مالی مجموعه.
         </p>
       </div>
