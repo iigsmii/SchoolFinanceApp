@@ -3405,54 +3405,135 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     schoolList: School[] = schools,
     accountList: BankAccount[] = bankAccounts,
   ) => {
+    if (!bankList.length || !txList.length) {
+      return { matchedCount: 0, stateChanged: false, updatedBank: bankList, updatedTxs: txList };
+    }
     let matchedCount = 0;
     let stateChanged = false;
-    const updatedBank = bankList.map((b) => ({ ...b }));
-    const updatedTxs = txList.map((t) => ({ ...t }));
+    let bankCopied = false;
+    let txCopied = false;
+    let updatedBank = bankList;
+    let updatedTxs = txList;
+    const bankIdxById = new Map<number, number>();
+    const txIdxById = new Map<number, number>();
     const bankById = new Map<number, BankTransaction>();
     const txById = new Map<number, Transaction>();
     const usedTxIds = new Set<number>();
-    const savedPosTerminals = (() => {
+
+    const ensureBankMutable = (bt: BankTransaction): BankTransaction => {
+      if (!bankCopied) {
+        updatedBank = bankList.map((b) => ({ ...b }));
+        bankCopied = true;
+        updatedBank.forEach((b, idx) => {
+          bankById.set(Number(b.id), b);
+          bankIdxById.set(Number(b.id), idx);
+        });
+      }
+      return bankById.get(Number(bt.id)) || bt;
+    };
+    const ensureTxMutable = (t: Transaction): Transaction => {
+      if (!txCopied) {
+        updatedTxs = txList.map((x) => ({ ...x }));
+        txCopied = true;
+        updatedTxs.forEach((x, idx) => {
+          txById.set(Number(x.id), x);
+          txIdxById.set(Number(x.id), idx);
+        });
+      }
+      return txById.get(Number(t.id)) || t;
+    };
+
+    const readJsonArray = (key: string): any[] => {
       try {
-        const raw = localStorage.getItem('school_finance_pos_terminals');
-        return raw ? JSON.parse(raw) : [];
+        const raw = localStorage.getItem(key);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
       } catch {
         return [];
       }
-    })();
-    const savedPettyCards = (() => {
-      try {
-        const raw = localStorage.getItem('school_finance_petty_cards');
-        return raw ? JSON.parse(raw) : [];
-      } catch {
-        return [];
-      }
-    })();
-    const savedPosAccounts = (() => {
-      try {
-        const raw = localStorage.getItem('school_finance_pos_accounts');
-        return raw ? JSON.parse(raw) : [];
-      } catch {
-        return [];
-      }
-    })();
-    const terminalReg = buildTerminalRegistry(
-      Array.isArray(savedPosTerminals) ? savedPosTerminals : [],
-      schoolList,
-      Array.isArray(savedPosAccounts) ? savedPosAccounts : [],
-    );
-    const pettyCardsList = Array.isArray(savedPettyCards) ? savedPettyCards : [];
+    };
+    const savedPosTerminals = readJsonArray('school_finance_pos_terminals');
+    const savedPettyCards = readJsonArray('school_finance_petty_cards');
+    const savedPosAccounts = readJsonArray('school_finance_pos_accounts');
+    const terminalReg = buildTerminalRegistry(savedPosTerminals, schoolList, savedPosAccounts);
+    const pettyCardsList = savedPettyCards;
+
+    // Pre-index accounts and manager petty-cash cards once (instead of scanning per row).
+    const managersWithCards = userList
+      .filter((u) => u.role === 'manager')
+      .map((u) => ({
+        user: u,
+        cardDigits: latinDigits(String(u.petty_cash_card || '')).replace(/\D/g, ''),
+        schoolIds: [
+          Number(u.school_id || 0),
+          ...(Array.isArray(u.school_ids) ? u.school_ids.map(Number) : []),
+        ].filter((id) => id > 0),
+      }))
+      .filter((m) => m.cardDigits.length >= 4);
 
     const accountForBankRow = (bt: BankTransaction): BankAccount | null =>
       accountList.find((a) => rowBelongsToAccount(bt, a)) || null;
 
-    updatedBank.forEach((b) => bankById.set(Number(b.id), b));
-    updatedTxs.forEach((t) => {
-      txById.set(Number(t.id), t);
-      if (t.reconciled) usedTxIds.add(Number(t.id));
-    });
+    const pushMap = <K, V>(map: Map<K, V[]>, key: K, val: V) => {
+      const arr = map.get(key);
+      if (arr) arr.push(val);
+      else map.set(key, [val]);
+    };
 
-    const applyMatch = (bt: BankTransaction, matchedTx: Transaction) => {
+    const txsByBankId = new Map<number, Transaction[]>();
+    const unreconciledEligibleByAmount = new Map<number, Transaction[]>();
+    const unreconciledFeeByAmount = new Map<number, Transaction[]>();
+    const unreconciledPosByAmount = new Map<number, Transaction[]>();
+    const cardToCardTxByAmount = new Map<number, Transaction[]>();
+
+    for (let i = 0; i < bankList.length; i++) {
+      const b = bankList[i];
+      const bid = Number(b.id);
+      bankById.set(bid, b);
+      bankIdxById.set(bid, i);
+    }
+
+    for (let i = 0; i < txList.length; i++) {
+      const t = txList[i];
+      const tid = Number(t.id);
+      txById.set(tid, t);
+      txIdxById.set(tid, i);
+      const bRef = Number(t.bank_transaction_id || 0);
+      if (bRef > 0) pushMap(txsByBankId, bRef, t);
+      if (t.reconciled) {
+        usedTxIds.add(tid);
+        continue;
+      }
+      const amt = Number(t.amount || 0);
+      if (amt <= 0) continue;
+      if (!isBankEligibleTransaction(t, chequeList)) continue;
+      pushMap(unreconciledEligibleByAmount, amt, t);
+      if (isFeeExpenseTx(t)) pushMap(unreconciledFeeByAmount, amt, t);
+      if (!isOutgoingKind(t.kind) && (normalizeTerminal(t.pos_terminal_number) || /کارت\s*خوان|پوز|pos/i.test(String(t.payment_method || '')))) {
+        pushMap(unreconciledPosByAmount, amt, t);
+      }
+      if (
+        t.kind !== 'تسویه_مدیر' &&
+        t.kind !== 'شهریه_بدهی' &&
+        t.kind !== 'تخفیف_شهریه' &&
+        !isFeeExpenseTx(t) &&
+        t.payment_source !== 'چک' &&
+        t.payment_method !== 'چک' &&
+        !(isOutgoingKind(t.kind) && t.payment_source === 'petty_cash') &&
+        !normalizeTerminal(t.pos_terminal_number) &&
+        !/کارت\s*خوان|پوز|pos/i.test(String(t.payment_method || t.payment_source || '')) &&
+        Number.isFinite(safeDayDiff(t.date, t.date))
+      ) {
+        pushMap(cardToCardTxByAmount, amt, t);
+      }
+    }
+
+    const getTx = (t: Transaction): Transaction => txById.get(Number(t.id)) || t;
+    const getBank = (b: BankTransaction): BankTransaction => bankById.get(Number(b.id)) || b;
+
+    const applyMatch = (btInput: BankTransaction, txInput: Transaction) => {
+      const bt = ensureBankMutable(btInput);
+      const matchedTx = ensureTxMutable(txInput);
       bt.reconciled = true;
       bt.matched_transaction_id = matchedTx.id;
       if (!bt.school_id && matchedTx.school_id) bt.school_id = matchedTx.school_id;
@@ -3473,212 +3554,249 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     };
 
     // Step A: Repair one-sided desynced links where Bank row is already reconciled
-    updatedBank.forEach((bt) => {
-      if (!bt.reconciled) return;
+    for (let i = 0; i < bankList.length; i++) {
+      const bt = getBank(bankList[i]);
+      if (!bt.reconciled) continue;
       const linked = (bt.matched_transaction_id ? txById.get(Number(bt.matched_transaction_id)) : undefined) ||
-        updatedTxs.find((t) => Number(t.bank_transaction_id || 0) === Number(bt.id));
+        (txsByBankId.get(Number(bt.id))?.[0] ? getTx(txsByBankId.get(Number(bt.id))![0]) : undefined);
       if (linked && (!linked.reconciled || Number(linked.bank_transaction_id || 0) !== Number(bt.id) || Number(bt.matched_transaction_id || 0) !== Number(linked.id))) {
         applyMatch(bt, linked);
       }
-    });
+    }
 
     // Step A2: Repair ledger tx pointing to an already-reconciled bank row (or strip orphaned duplicate link)
-    updatedTxs.forEach((t) => {
-      if (t.reconciled || !t.bank_transaction_id) return;
+    for (let i = 0; i < txList.length; i++) {
+      const t = getTx(txList[i]);
+      if (t.reconciled || !t.bank_transaction_id) continue;
       const bt = bankById.get(Number(t.bank_transaction_id));
-      if (!bt || !bt.reconciled) return;
+      if (!bt || !bt.reconciled) continue;
       const btMatchedId = Number(bt.matched_transaction_id || 0);
       if (!btMatchedId || btMatchedId === Number(t.id)) {
         applyMatch(bt, t);
       } else {
         const ownerTx = txById.get(btMatchedId);
         if (ownerTx && ownerTx.reconciled && Number(ownerTx.id) !== Number(t.id)) {
-          t.bank_transaction_id = undefined;
+          ensureTxMutable(t).bank_transaction_id = undefined;
           stateChanged = true;
         }
       }
-    });
+    }
 
     const compatible = (bt: BankTransaction, t: Transaction) => {
       if (bt.direction === 'withdrawal' && !isOutgoingKind(t.kind)) return false;
       if ((bt.direction === 'deposit' || bt.direction === 'pos_sale') && isOutgoingKind(t.kind)) return false;
       return true;
     };
-    const txMatchesAllowedSchools = (t: Transaction, allowed: number[], bt?: BankTransaction, isForeignPos?: boolean, hasCardOrPos?: boolean) => {
+    const txMatchesAllowedSchools = (t: Transaction, allowed: number[], _bt?: BankTransaction, isForeignPos?: boolean, hasCardOrPos?: boolean) => {
       if (t.kind === 'کمک به مجموعه' && Number(t.school_id || 0) === 0) {
         return !isForeignPos && !hasCardOrPos;
       }
       return !allowed.length || txSchoolIds(t).some((sid) => allowed.includes(sid));
     };
 
-    // Step B (Tier 0): Recover explicit 1-to-1 links (e.g. bank_transaction_id on fees or matched_transaction_id when reconciled===false)
-    updatedBank.forEach((bt) => {
-      if (bt.reconciled) return;
+    // Step B (Tier 0): Recover explicit 1-to-1 links (O(1) lookup via txsByBankId / matched_transaction_id)
+    for (let i = 0; i < bankList.length; i++) {
+      const bt = getBank(bankList[i]);
+      if (bt.reconciled) continue;
       const feeRow = isBankFeeRow(bt);
-      const explicitTx = updatedTxs.find((t) => {
+      const candidates: Transaction[] = [];
+      const seenCand = new Set<number>();
+      const directByTxId = bt.matched_transaction_id ? txById.get(Number(bt.matched_transaction_id)) : undefined;
+      if (directByTxId) { candidates.push(directByTxId); seenCand.add(Number(directByTxId.id)); }
+      const byBank = txsByBankId.get(Number(bt.id));
+      if (byBank) {
+        for (const rawT of byBank) {
+          const id = Number(rawT.id);
+          if (!seenCand.has(id)) { candidates.push(getTx(rawT)); seenCand.add(id); }
+        }
+      }
+      const explicitTx = candidates.find((t) => {
         if (t.reconciled || usedTxIds.has(Number(t.id))) return false;
         if (!isBankEligibleTransaction(t, chequeList)) return false;
         if (Number(t.amount) !== Number(bt.amount)) return false;
         if (!compatible(bt, t)) return false;
-        const linked = Number(t.bank_transaction_id || 0) === Number(bt.id) || Number(bt.matched_transaction_id || 0) === Number(t.id);
-        if (!linked) return false;
         if (feeRow && isFeeExpenseTx(t)) return true;
         if (t.kind === 'کمک به مجموعه' && Number(t.school_id) === 0) return true;
         return !bt.school_id || txSchoolIds(t).includes(Number(bt.school_id));
       });
       if (explicitTx) applyMatch(bt, explicitTx);
-    });
+    }
 
-    // Step C: Standard auto-matching tiers (Code 5d/45d/180d, Petty Card, POS Terminal, Fee Tier 4)
-    updatedBank.forEach((bt) => {
-      if (bt.reconciled || isShaparakAggregateRow(bt) || Number(bt.amount || 0) <= 0) return;
+    // Cache account/owner metadata per unreconciled bank row for Step C and Step D.
+    interface BankMeta {
+      acc: BankAccount | null;
+      owner: ReturnType<typeof ownerOfRow>;
+      terminal: string;
+      hasExplicitSchoolIds: boolean;
+      cardManager?: User;
+      cardManagerSchools?: number[];
+      isFee: boolean;
+      isCardToCardCandidate: boolean;
+    }
+    const bankMeta = new Map<number, BankMeta>();
+    const getBankMeta = (bt: BankTransaction): BankMeta => {
+      const bid = Number(bt.id);
+      let hit = bankMeta.get(bid);
+      if (hit) return hit;
       const acc = accountForBankRow(bt);
       const owner = ownerOfRow(bt, terminalReg, pettyCardsList, acc);
       const terminal = normalizeTerminal(bt.terminal_number);
       const bankCard = latinDigits(String(bt.source_card_number || bt.card_number || bt.bank_account || '')).replace(/\D/g, '');
-      const cardManager = bankCard.length >= 4
-        ? userList.find((u) => {
-            const managerCard = latinDigits(String(u.petty_cash_card || '')).replace(/\D/g, '');
-            return u.role === 'manager' && managerCard.length >= 4 &&
-              (bankCard.endsWith(managerCard) || managerCard.endsWith(bankCard));
-          })
+      const cardMatch = bankCard.length >= 4
+        ? managersWithCards.find((m) => bankCard.endsWith(m.cardDigits) || m.cardDigits.endsWith(bankCard))
         : undefined;
-      const dedicatedAccountSchool = Number(acc?.school_id || 0);
       const hasExplicitSchoolIds = Boolean(
         Array.isArray(acc?.school_ids) ? acc.school_ids.length > 0 : String(acc?.school_ids || '').trim(),
       );
-      const strictSchools = owner.candidateSchoolIds.length
-        ? owner.candidateSchoolIds
-        : dedicatedAccountSchool > 0
-          ? [dedicatedAccountSchool]
-          : (bt.school_id && (terminal || cardManager) ? [Number(bt.school_id)] : []);
-      const hasCardOrPos = Boolean(terminal || owner.cardNumber || cardManager);
+      const isFee = isBankFeeRow(bt);
+      const isCardToCardCandidate =
+        !bt.reconciled &&
+        !isShaparakAggregateRow(bt) &&
+        Number(bt.amount || 0) > 0 &&
+        !terminal &&
+        bt.direction !== 'pos_sale' &&
+        !isFee &&
+        !findPettyCard(bt, pettyCardsList, acc) &&
+        !owner.foreignAccount &&
+        Number.isFinite(safeDayDiff(bt.date, bt.date));
+      hit = {
+        acc,
+        owner,
+        terminal,
+        hasExplicitSchoolIds,
+        cardManager: cardMatch?.user,
+        cardManagerSchools: cardMatch?.schoolIds,
+        isFee,
+        isCardToCardCandidate,
+      };
+      bankMeta.set(bid, hit);
+      return hit;
+    };
 
-      let codeHitsAll = updatedTxs.filter((t) => {
-        if (t.reconciled || usedTxIds.has(Number(t.id)) || Number(t.amount) !== Number(bt.amount)) return false;
-        if (!isBankEligibleTransaction(t, chequeList)) return false;
-        if (!compatible(bt, t)) return false;
-        if (!txMatchesAllowedSchools(t, strictSchools, bt, owner.foreignAccount, hasCardOrPos)) return false;
-        return bankMatchesTxCode(bt, t.tracking_code);
-      });
-      // Legacy single-school default bank accounts (without explicit multi-school school_ids allow-list)
-      // can still match >=5-digit card-to-card codes across schools when no same-school match exists.
-      if (!codeHitsAll.length && !hasCardOrPos && !hasExplicitSchoolIds && strictSchools.length <= 1) {
-        codeHitsAll = updatedTxs.filter((t) => {
-          if (t.reconciled || usedTxIds.has(Number(t.id)) || Number(t.amount) !== Number(bt.amount)) return false;
-          if (!isBankEligibleTransaction(t, chequeList)) return false;
-          if (!compatible(bt, t)) return false;
-          if (t.payment_source === 'petty_cash') return false;
-          if (!extractBankCodes(t.tracking_code).some((c) => c.length >= 5)) return false;
-          return bankMatchesTxCode(bt, t.tracking_code);
-        });
-      }
-      const codeHits = bt.school_id && !strictSchools.length
-        ? (() => {
-            const sameSchool = codeHitsAll.filter((t) => txSchoolIds(t).includes(Number(bt.school_id)));
-            if (sameSchool.length > 0) return sameSchool;
-            // Allow cross-school exact strong code match when row sits on a shared account without terminal/petty-card ownership
-            const hasStrongCode = codeHitsAll.length === 1 && extractBankCodes(codeHitsAll[0].tracking_code).some((c) => c.length >= 5);
-            return hasStrongCode ? codeHitsAll : [];
-          })()
-        : codeHitsAll;
+    // Step C: Standard auto-matching tiers indexed by amount (O(B + T) instead of O(B * T))
+    const cardToCardBankByAmount = new Map<number, BankTransaction[]>();
+    for (let i = 0; i < bankList.length; i++) {
+      const bt = getBank(bankList[i]);
+      const amt = Number(bt.amount || 0);
+      if (bt.reconciled || isShaparakAggregateRow(bt) || amt <= 0) continue;
+      const meta = getBankMeta(bt);
+      const { acc, owner, terminal, hasExplicitSchoolIds, cardManager, cardManagerSchools, isFee } = meta;
+      const amountCands = unreconciledEligibleByAmount.get(amt);
+      if (amountCands && amountCands.length > 0) {
+        const dedicatedAccountSchool = Number(acc?.school_id || 0);
+        const strictSchools = owner.candidateSchoolIds.length
+          ? owner.candidateSchoolIds
+          : dedicatedAccountSchool > 0
+            ? [dedicatedAccountSchool]
+            : (bt.school_id && (terminal || cardManager) ? [Number(bt.school_id)] : []);
+        const hasCardOrPos = Boolean(terminal || owner.cardNumber || cardManager);
 
-      // Prefer unique exact-code match (within ±45d, or ±180d for strong >=5-digit codes), then petty-cash card + amount, then POS terminal.
-      let matchedTx = codeHits.length === 1 && (
-        safeDayDiff(bt.date, codeHits[0].date) <= WIDE_CODE_MATCH_DAYS ||
-        (safeDayDiff(bt.date, codeHits[0].date) <= STRONG_CODE_MATCH_DAYS && extractBankCodes(codeHits[0].tracking_code).some((c) => c.length >= 5))
-      ) ? codeHits[0] : undefined;
-      if (!matchedTx && codeHits.length > 1) {
-        const near = codeHits.filter((t) => safeDayDiff(bt.date, t.date) <= CODE_MATCH_DAYS);
-        if (near.length === 1) matchedTx = near[0];
-      }
-      if (!matchedTx) {
-        const pettyHits = updatedTxs.filter((t) => {
-          if (t.reconciled || usedTxIds.has(Number(t.id)) || Number(t.amount) !== Number(bt.amount)) return false;
-          if (!isBankEligibleTransaction(t, chequeList)) return false;
-          const managerOwnsSchool = !!cardManager && (
-            Number(t.school_id) === Number(cardManager.school_id) ||
-            (cardManager.school_ids || []).map(Number).includes(Number(t.school_id))
-          );
-          if (!cardManager || t.payment_source !== 'petty_cash' ||
-              !managerOwnsSchool ||
-              (bt.school_id && Number(t.school_id) !== Number(bt.school_id))) return false;
-          if (!compatible(bt, t)) return false;
-          return safeDayDiff(bt.date, t.date) <= CODE_MATCH_DAYS;
-        });
-        if (pettyHits.length === 1) matchedTx = pettyHits[0];
-      }
-      if (!matchedTx && terminal && owner.candidateSchoolIds.length) {
-        const posHits = updatedTxs.filter((t) => {
-          if (t.reconciled || usedTxIds.has(Number(t.id)) || isOutgoingKind(t.kind)) return false;
-          if (!isBankEligibleTransaction(t, chequeList)) return false;
-          if (!owner.candidateSchoolIds.includes(Number(t.school_id))) return false;
-          if (Number(t.amount) !== Number(bt.amount)) return false;
-          const viaPos = normalizeTerminal(t.pos_terminal_number) === terminal || /کارت\s*خوان|پوز|pos/i.test(String(t.payment_method || ''));
-          return viaPos && safeDayDiff(bt.date, t.date) <= 3;
-        });
-        if (posHits.length === 1) matchedTx = posHits[0];
-      }
-      if (!matchedTx && isBankFeeRow(bt)) {
-        const isSharedAccount = !!acc && !Number(acc.school_id || 0);
-        const pickFeeMatch = (maxDays: number, restrictSchoolId: number): Transaction | undefined => {
-          const feeCands = updatedTxs
-            .filter((t) => {
-              if (t.reconciled || usedTxIds.has(Number(t.id)) || !isFeeExpenseTx(t)) return false;
-              if (!isBankEligibleTransaction(t, chequeList)) return false;
-              if (Number(t.amount) !== Number(bt.amount)) return false;
-              if (restrictSchoolId && Number(t.school_id) !== restrictSchoolId) return false;
-              return safeDayDiff(bt.date, t.date) <= maxDays;
-            })
-            .sort((a, b) => safeDayDiff(bt.date, a.date) - safeDayDiff(bt.date, b.date) || Number(a.id) - Number(b.id));
-          if (!feeCands.length) return undefined;
-          const minDiff = safeDayDiff(bt.date, feeCands[0].date);
-          const nearest = feeCands.filter((t) => safeDayDiff(bt.date, t.date) === minDiff);
-          const distinctSchools = new Set(nearest.map((t) => Number(t.school_id)));
-          if (nearest.length === 1 || distinctSchools.size === 1) {
-            return nearest[0];
+        let codeHitsAll: Transaction[] = [];
+        for (const rawT of amountCands) {
+          const t = getTx(rawT);
+          if (t.reconciled || usedTxIds.has(Number(t.id))) continue;
+          if (!compatible(bt, t)) continue;
+          if (!txMatchesAllowedSchools(t, strictSchools, bt, owner.foreignAccount, hasCardOrPos)) continue;
+          if (bankMatchesTxCode(bt, t.tracking_code)) codeHitsAll.push(t);
+        }
+        if (!codeHitsAll.length && !hasCardOrPos && !hasExplicitSchoolIds && strictSchools.length <= 1) {
+          for (const rawT of amountCands) {
+            const t = getTx(rawT);
+            if (t.reconciled || usedTxIds.has(Number(t.id))) continue;
+            if (!compatible(bt, t)) continue;
+            if (t.payment_source === 'petty_cash') continue;
+            if (!extractBankCodes(t.tracking_code).some((c) => c.length >= 5)) continue;
+            if (bankMatchesTxCode(bt, t.tracking_code)) codeHitsAll.push(t);
           }
-          const rowDescNorm = normalizeBankText(bt.description);
-          if (rowDescNorm.length >= 5) {
-            const descHits = nearest.filter((t) => normalizeBankText(t.description).includes(rowDescNorm));
-            const descSchools = new Set(descHits.map((t) => Number(t.school_id)));
-            if (descHits.length === 1 || (descHits.length > 1 && descSchools.size === 1)) {
-              return descHits[0];
+        }
+        const codeHits = bt.school_id && !strictSchools.length
+          ? (() => {
+              const sameSchool = codeHitsAll.filter((t) => txSchoolIds(t).includes(Number(bt.school_id)));
+              if (sameSchool.length > 0) return sameSchool;
+              const hasStrongCode = codeHitsAll.length === 1 && extractBankCodes(codeHitsAll[0].tracking_code).some((c) => c.length >= 5);
+              return hasStrongCode ? codeHitsAll : [];
+            })()
+          : codeHitsAll;
+
+        let matchedTx = codeHits.length === 1 && (
+          safeDayDiff(bt.date, codeHits[0].date) <= WIDE_CODE_MATCH_DAYS ||
+          (safeDayDiff(bt.date, codeHits[0].date) <= STRONG_CODE_MATCH_DAYS && extractBankCodes(codeHits[0].tracking_code).some((c) => c.length >= 5))
+        ) ? codeHits[0] : undefined;
+        if (!matchedTx && codeHits.length > 1) {
+          const near = codeHits.filter((t) => safeDayDiff(bt.date, t.date) <= CODE_MATCH_DAYS);
+          if (near.length === 1) matchedTx = near[0];
+        }
+        if (!matchedTx && cardManager && cardManagerSchools) {
+          const pettyHits: Transaction[] = [];
+          for (const rawT of amountCands) {
+            const t = getTx(rawT);
+            if (t.reconciled || usedTxIds.has(Number(t.id))) continue;
+            if (t.payment_source !== 'petty_cash') continue;
+            if (!cardManagerSchools.includes(Number(t.school_id))) continue;
+            if (bt.school_id && Number(t.school_id) !== Number(bt.school_id)) continue;
+            if (!compatible(bt, t)) continue;
+            if (safeDayDiff(bt.date, t.date) <= CODE_MATCH_DAYS) pettyHits.push(t);
+          }
+          if (pettyHits.length === 1) matchedTx = pettyHits[0];
+        }
+        if (!matchedTx && terminal && owner.candidateSchoolIds.length) {
+          const posCands = unreconciledPosByAmount.get(amt);
+          if (posCands) {
+            const posHits: Transaction[] = [];
+            for (const rawT of posCands) {
+              const t = getTx(rawT);
+              if (t.reconciled || usedTxIds.has(Number(t.id))) continue;
+              if (!owner.candidateSchoolIds.includes(Number(t.school_id))) continue;
+              if (safeDayDiff(bt.date, t.date) <= 3) posHits.push(t);
             }
+            if (posHits.length === 1) matchedTx = posHits[0];
           }
-          return undefined;
-        };
-        const strictSchool = owner.schoolId || Number(acc?.school_id || 0) || (isSharedAccount ? 0 : Number(bt.school_id || 0));
-        matchedTx =
-          (bt.school_id ? pickFeeMatch(CODE_MATCH_DAYS, Number(bt.school_id)) : undefined) ||
-          pickFeeMatch(CODE_MATCH_DAYS, strictSchool) ||
-          (bt.school_id ? pickFeeMatch(WIDE_CODE_MATCH_DAYS, Number(bt.school_id)) : undefined) ||
-          pickFeeMatch(WIDE_CODE_MATCH_DAYS, strictSchool);
+        }
+        if (!matchedTx && isFee) {
+          const feeCandsAll = unreconciledFeeByAmount.get(amt);
+          if (feeCandsAll && feeCandsAll.length > 0) {
+            const isSharedAccount = !!acc && !Number(acc.school_id || 0);
+            const pickFeeMatch = (maxDays: number, restrictSchoolId: number): Transaction | undefined => {
+              const feeCands = feeCandsAll
+                .map(getTx)
+                .filter((t) => {
+                  if (t.reconciled || usedTxIds.has(Number(t.id))) return false;
+                  if (restrictSchoolId && Number(t.school_id) !== restrictSchoolId) return false;
+                  return safeDayDiff(bt.date, t.date) <= maxDays;
+                })
+                .sort((a, b) => safeDayDiff(bt.date, a.date) - safeDayDiff(bt.date, b.date) || Number(a.id) - Number(b.id));
+              if (!feeCands.length) return undefined;
+              const minDiff = safeDayDiff(bt.date, feeCands[0].date);
+              const nearest = feeCands.filter((t) => safeDayDiff(bt.date, t.date) === minDiff);
+              const distinctSchools = new Set(nearest.map((t) => Number(t.school_id)));
+              if (nearest.length === 1 || distinctSchools.size === 1) return nearest[0];
+              const rowDescNorm = normalizeBankText(bt.description);
+              if (rowDescNorm.length >= 5) {
+                const descHits = nearest.filter((t) => normalizeBankText(t.description).includes(rowDescNorm));
+                const descSchools = new Set(descHits.map((t) => Number(t.school_id)));
+                if (descHits.length === 1 || (descHits.length > 1 && descSchools.size === 1)) return descHits[0];
+              }
+              return undefined;
+            };
+            const strictSchool = owner.schoolId || Number(acc?.school_id || 0) || (isSharedAccount ? 0 : Number(bt.school_id || 0));
+            matchedTx =
+              (bt.school_id ? pickFeeMatch(CODE_MATCH_DAYS, Number(bt.school_id)) : undefined) ||
+              pickFeeMatch(CODE_MATCH_DAYS, strictSchool) ||
+              (bt.school_id ? pickFeeMatch(WIDE_CODE_MATCH_DAYS, Number(bt.school_id)) : undefined) ||
+              pickFeeMatch(WIDE_CODE_MATCH_DAYS, strictSchool);
+          }
+        }
+        if (matchedTx) {
+          applyMatch(bt, matchedTx);
+          continue;
+        }
       }
-      if (matchedTx) applyMatch(bt, matchedTx);
-    });
+      if (meta.isCardToCardCandidate) {
+        pushMap(cardToCardBankByAmount, amt, bt);
+      }
+    }
 
-    // Step D (Tier 3b): Strict 1-to-1 inter-bank card-to-card / bank-transfer fallback (amount + ±1d/±3d date)
-    const isCardToCardBankCandidate = (bt: BankTransaction) => {
-      if (bt.reconciled || isShaparakAggregateRow(bt) || Number(bt.amount || 0) <= 0) return false;
-      if (normalizeTerminal(bt.terminal_number) || bt.direction === 'pos_sale') return false;
-      if (isBankFeeRow(bt)) return false;
-      const acc = accountForBankRow(bt);
-      if (findPettyCard(bt, pettyCardsList, acc)) return false;
-      const owner = ownerOfRow(bt, terminalReg, pettyCardsList, acc);
-      if (owner.foreignAccount) return false;
-      return Number.isFinite(safeDayDiff(bt.date, bt.date));
-    };
-    const isCardToCardTxCandidate = (t: Transaction) => {
-      if (t.reconciled || usedTxIds.has(Number(t.id)) || Number(t.amount || 0) <= 0) return false;
-      if (!isBankEligibleTransaction(t, chequeList)) return false;
-      if (t.kind === 'تسویه_مدیر' || t.kind === 'شهریه_بدهی' || t.kind === 'تخفیف_شهریه') return false;
-      if (isFeeExpenseTx(t)) return false;
-      if (t.payment_source === 'چک' || t.payment_method === 'چک') return false;
-      if (isOutgoingKind(t.kind) && t.payment_source === 'petty_cash') return false;
-      if (normalizeTerminal(t.pos_terminal_number) || /کارت\s*خوان|پوز|pos/i.test(String(t.payment_method || t.payment_source || ''))) return false;
-      return Number.isFinite(safeDayDiff(t.date, t.date));
-    };
+    // Step D (Tier 3b): Strict 1-to-1 inter-bank card-to-card / bank-transfer fallback (indexed by amount!)
     const hasConflictingAlpha = (bt: BankTransaction, t: Transaction) => {
       const bAlpha = bankRowCodes(bt).filter((c) => /[A-Za-z]{2,}/.test(c));
       const tAlpha = extractBankCodes(t.tracking_code).filter((c) => /[A-Za-z]{2,}/.test(c));
@@ -3686,40 +3804,41 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       return !bAlpha.some((bc) => tAlpha.some((tc) => sameBankCode(bc, tc)));
     };
     for (const [maxDays, guardDays] of [[1, 3], [3, 5]] as const) {
-      updatedBank.forEach((bt) => {
-        if (!isCardToCardBankCandidate(bt)) return;
-        const acc = accountForBankRow(bt);
-        const owner = ownerOfRow(bt, terminalReg, pettyCardsList, acc);
-        const hasExplicitSchoolIds = Boolean(
-          Array.isArray(acc?.school_ids) ? acc.school_ids.length > 0 : String(acc?.school_ids || '').trim(),
-        );
-        const restrictToAllowed = hasExplicitSchoolIds || owner.candidateSchoolIds.length > 1;
-        const amt = Number(bt.amount);
+      cardToCardBankByAmount.forEach((bankBucket, amt) => {
+        const txBucket = cardToCardTxByAmount.get(amt);
+        if (!txBucket || !txBucket.length) return;
+        for (const rawBt of bankBucket) {
+          const bt = getBank(rawBt);
+          if (bt.reconciled) continue;
+          const meta = getBankMeta(bt);
+          const restrictToAllowed = meta.hasExplicitSchoolIds || meta.owner.candidateSchoolIds.length > 1;
+          const txInGuard: Transaction[] = [];
+          for (const rawT of txBucket) {
+            const t = getTx(rawT);
+            if (t.reconciled || usedTxIds.has(Number(t.id))) continue;
+            if (!compatible(bt, t)) continue;
+            if (restrictToAllowed && !txMatchesAllowedSchools(t, meta.owner.candidateSchoolIds, bt, meta.owner.foreignAccount, false)) continue;
+            if (safeDayDiff(bt.date, t.date) <= guardDays) txInGuard.push(t);
+          }
+          if (txInGuard.length !== 1) continue;
+          const hitTx = txInGuard[0];
+          if (safeDayDiff(bt.date, hitTx.date) > maxDays) continue;
+          if (hasConflictingAlpha(bt, hitTx)) continue;
 
-        const txInGuard = updatedTxs.filter((t) => {
-          if (!isCardToCardTxCandidate(t) || Number(t.amount) !== amt || !compatible(bt, t)) return false;
-          if (restrictToAllowed && !txMatchesAllowedSchools(t, owner.candidateSchoolIds, bt, owner.foreignAccount, false)) return false;
-          return safeDayDiff(bt.date, t.date) <= guardDays;
-        });
-        if (txInGuard.length !== 1) return;
-        const hitTx = txInGuard[0];
-        if (safeDayDiff(bt.date, hitTx.date) > maxDays) return;
-        if (hasConflictingAlpha(bt, hitTx)) return;
+          const bankInGuard: BankTransaction[] = [];
+          for (const rawOb of bankBucket) {
+            const ob = getBank(rawOb);
+            if (ob.reconciled) continue;
+            if (!compatible(ob, hitTx)) continue;
+            const obMeta = getBankMeta(ob);
+            const obRestrict = obMeta.hasExplicitSchoolIds || obMeta.owner.candidateSchoolIds.length > 1;
+            if (obRestrict && !txMatchesAllowedSchools(hitTx, obMeta.owner.candidateSchoolIds, ob, obMeta.owner.foreignAccount, false)) continue;
+            if (safeDayDiff(ob.date, hitTx.date) <= guardDays) bankInGuard.push(ob);
+          }
+          if (bankInGuard.length !== 1 || Number(bankInGuard[0].id) !== Number(bt.id)) continue;
 
-        const bankInGuard = updatedBank.filter((ob) => {
-          if (!isCardToCardBankCandidate(ob) || Number(ob.amount) !== amt || !compatible(ob, hitTx)) return false;
-          const obAcc = accountForBankRow(ob);
-          const obOwner = ownerOfRow(ob, terminalReg, pettyCardsList, obAcc);
-          const obExplicit = Boolean(
-            Array.isArray(obAcc?.school_ids) ? obAcc.school_ids.length > 0 : String(obAcc?.school_ids || '').trim(),
-          );
-          const obRestrict = obExplicit || obOwner.candidateSchoolIds.length > 1;
-          if (obRestrict && !txMatchesAllowedSchools(hitTx, obOwner.candidateSchoolIds, ob, obOwner.foreignAccount, false)) return false;
-          return safeDayDiff(ob.date, hitTx.date) <= guardDays;
-        });
-        if (bankInGuard.length !== 1 || Number(bankInGuard[0].id) !== Number(bt.id)) return;
-
-        applyMatch(bt, hitTx);
+          applyMatch(bt, hitTx);
+        }
       });
     }
 
@@ -3727,11 +3846,37 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   };
 
   const lastAutoReconcileSigRef = useRef<string>('');
+  const lastReconcileInputSigRef = useRef<string>('');
 
   // Automatically repair desynced bank links and match standalone bank fees on startup and after every sync.
+  // Guarded with a lightweight input fingerprint so routine approvals of already-eligible pending transactions
+  // do not re-run reconciliation at all.
   useEffect(() => {
     if (!currentUser || (currentUser.role !== 'senior' && currentUser.role !== 'admin')) return;
-    const timer = setTimeout(() => {
+    if (!bankTransactions.length || !transactions.length) return;
+
+    let bankRecCount = 0;
+    for (let i = 0; i < bankTransactions.length; i++) if (bankTransactions[i].reconciled) bankRecCount++;
+    let txRecCount = 0;
+    let txExcludedCount = 0;
+    let txBankRefSum = 0;
+    let txAmountSum = 0;
+    for (let i = 0; i < transactions.length; i++) {
+      const t = transactions[i];
+      if (t.reconciled) txRecCount++;
+      if (t.review_status === 'rejected' || t.review_status === 'delete_pending') txExcludedCount++;
+      if (t.bank_transaction_id) txBankRefSum += Number(t.bank_transaction_id) || 0;
+      txAmountSum += Number(t.amount) || 0;
+    }
+    const inputSig = [
+      bankTransactions.length, bankRecCount, bankTransactions[0]?.id || 0, bankTransactions[bankTransactions.length - 1]?.id || 0,
+      transactions.length, txRecCount, txExcludedCount, txBankRefSum, txAmountSum, transactions[0]?.id || 0, transactions[transactions.length - 1]?.id || 0,
+      cheques.length, bankAccounts.length, schools.length, users.length,
+    ].join('|');
+    if (inputSig === lastReconcileInputSigRef.current) return;
+
+    const runAutoReconcile = () => {
+      lastReconcileInputSigRef.current = inputSig;
       const { matchedCount, stateChanged, updatedBank, updatedTxs } = computeReconciledState(
         bankTransactions,
         transactions,
@@ -3793,8 +3938,17 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         lastAutoReconcileSigRef.current = postSig;
         queue('bank_reconcile', inferredFeeSchoolId ? { fee_school_id: inferredFeeSchoolId } : {});
       }
-    }, 300);
+    };
 
+    const ric = typeof window !== 'undefined' ? (window as any).requestIdleCallback : undefined;
+    if (typeof ric === 'function') {
+      const idleId = ric(runAutoReconcile, { timeout: 1200 });
+      return () => {
+        const cic = (window as any).cancelIdleCallback;
+        if (typeof cic === 'function') cic(idleId);
+      };
+    }
+    const timer = setTimeout(runAutoReconcile, 600);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser?.id, currentUser?.role, bankTransactions, transactions, cheques, bankAccounts, schools, users]);
