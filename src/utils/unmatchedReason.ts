@@ -136,7 +136,17 @@ export function buildUnmatchedExplainer(
     Boolean(b.reconciled) ||
     (Number(b.matched_transaction_id || 0) > 0 && reconciledTxIds.has(Number(b.matched_transaction_id)));
 
+  const txReasonCache = new WeakMap<object, UnmatchedReason | null>();
+  const bankReasonCache = new WeakMap<object, UnmatchedReason | null>();
+
   const forTransaction = (t: Transaction): UnmatchedReason | null => {
+    if (txReasonCache.has(t)) return txReasonCache.get(t)!;
+    const result = computeForTransaction(t);
+    txReasonCache.set(t, result);
+    return result;
+  };
+
+  const computeForTransaction = (t: Transaction): UnmatchedReason | null => {
     if (t.reconciled || !isBankEligibleTransaction(t, cheques) || !(Number(t.amount) > 0)) return null;
     const amount = Math.round(Number(t.amount));
     const ch = txChannel(t);
@@ -242,6 +252,13 @@ export function buildUnmatchedExplainer(
   };
 
   const forBankRow = (b: BankTransaction): UnmatchedReason | null => {
+    if (bankReasonCache.has(b)) return bankReasonCache.get(b)!;
+    const result = computeForBankRow(b);
+    bankReasonCache.set(b, result);
+    return result;
+  };
+
+  const computeForBankRow = (b: BankTransaction): UnmatchedReason | null => {
     if (bankIsTaken(b) || isShaparakAggregateRow(b) || !(Number(b.amount) > 0)) return null;
     const amount = Math.round(Number(b.amount));
     const ch = bankChannel(b);

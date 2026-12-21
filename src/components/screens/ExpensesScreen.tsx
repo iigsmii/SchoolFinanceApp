@@ -423,9 +423,16 @@ export const ExpensesScreen: React.FC = () => {
     if (selectedPettyCard && cards.includes(selectedPettyCard)) return selectedPettyCard;
     return cards[0] || '';
   };
-  const formPettyCardOptions = pettyCardOptionsFor(formSchoolId);
-  const formPettyCards = formPettyCardOptions.map((o) => o.card);
-  const formPettyCard = pettyCardFor(formSchoolId);
+  const formPettyCardOptions = useMemo(
+    () => (isModalOpen ? pettyCardOptionsFor(formSchoolId) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isModalOpen, formSchoolId, configuredPettyCards, pettyCardsFromServerForCurrentUser, currentUser, users, schools, editingExpense, selectedPettyCard, isSenior]
+  );
+  const formPettyCards = useMemo(() => formPettyCardOptions.map((o) => o.card), [formPettyCardOptions]);
+  const formPettyCard = useMemo(
+    () => (selectedPettyCard && formPettyCards.includes(selectedPettyCard) ? selectedPettyCard : formPettyCards[0] || ''),
+    [selectedPettyCard, formPettyCards]
+  );
   const formatCard = (c: string) => cleanCardDigits(c).replace(/(.{4})(?=.)/g, '$1-');
   const [formAttachment, setFormAttachment] = useState<string>('');
   const [formError, setFormError] = useState('');
@@ -779,13 +786,8 @@ export const ExpensesScreen: React.FC = () => {
     }
   };
 
-  const handleApprove = async (id: number) => {
-    setIsSubmittingReview(true);
-    try {
-      await approveTransaction(id);
-    } finally {
-      setIsSubmittingReview(false);
-    }
+  const handleApprove = (id: number) => {
+    void approveTransaction(id);
   };
 
   const handleOpenReject = (tx: Transaction) => {

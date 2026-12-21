@@ -527,7 +527,7 @@ function saveToStorage<T>(key: string, value: T) {
     if (bigUseIdb) {
       const old = bigTimers.get(key);
       if (old) clearTimeout(old);
-      bigTimers.set(key, setTimeout(() => flushBig(key), 400));
+      bigTimers.set(key, setTimeout(() => flushBig(key), 1200));
       return;
     }
     // No IndexedDB on this device: fall back to localStorage below.
@@ -1052,7 +1052,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       entity_id,
       date: jalaliFromGregorian(new Date().toISOString()) + ' ' + new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }),
     };
-    setActivityLogs((prev) => [newLog, ...prev]);
+    setActivityLogs((prev) => (prev.length >= 500 ? [newLog, ...prev.slice(0, 499)] : [newLog, ...prev]));
   };
 
   const loadOfflineExcel = async (file: File): Promise<boolean> => {
@@ -1385,12 +1385,30 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
             patch.attachment_url = res.image_url || undefined;
           }
           if (Object.keys(patch).length > 0) {
-            setTransactions((p) => p.map((t) => String(t.id) === String(ent.id) ? { ...t, ...patch } : t));
+            setTransactions((p) => {
+              let changed = false;
+              const next = p.map((t) => {
+                if (String(t.id) !== String(ent.id)) return t;
+                const keys = Object.keys(patch);
+                if (keys.every((k) => (t as any)[k] === patch[k])) return t;
+                changed = true;
+                return { ...t, ...patch };
+              });
+              return changed ? next : p;
+            });
             if (res?.image_url !== undefined) {
               const serverTxId = txServerId(Number(ent.id));
-              setClaimSettlements((prev) =>
-                prev.map((s) => (String(s.transaction_id || '') === String(serverTxId) ? { ...s, attachment_url: res.image_url || undefined } : s))
-              );
+              setClaimSettlements((prev) => {
+                let changed = false;
+                const nextVal = res.image_url || undefined;
+                const next = prev.map((s) => {
+                  if (String(s.transaction_id || '') !== String(serverTxId)) return s;
+                  if (s.attachment_url === nextVal) return s;
+                  changed = true;
+                  return { ...s, attachment_url: nextVal };
+                });
+                return changed ? next : prev;
+              });
             }
           }
         }
@@ -1906,10 +1924,15 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     }
     lastSessionAuthErrorRef.current = null;
     setIsOfflineSession(false);
-    setSyncStatus('syncing');
-    setSyncError(null);
-    setSyncProgress(20);
-    setSyncStageText('بررسی صف تغییرات محلی...');
+    // Avoid flipping global syncStatus (full-app re-render + header banner shift) on quiet background push-only passes.
+    if (pull) {
+      setSyncStatus('syncing');
+      setSyncError(null);
+      setSyncProgress(20);
+      setSyncStageText('بررسی صف تغییرات محلی...');
+    } else {
+      setSyncError(null);
+    }
 
     // 1) Send everything the user recorded while offline (in order) BEFORE reading, so a
     //    pull can never overwrite or duplicate a change that is still waiting to be sent.
@@ -1927,6 +1950,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       }
       drain = await drainOutbox(onOutboxSuccess, currentUser?.username, (p) => {
         onHeartbeat?.();
+        if (!pull) return;
         const pct = p.total > 0 ? Math.min(58, 20 + Math.round((p.sent / p.total) * 38)) : 35;
         setSyncProgress(pct);
         setSyncStageText(
@@ -1934,7 +1958,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         );
       });
       onHeartbeat?.();
-      setSyncProgress(45);
+      if (pull) setSyncProgress(45);
     } catch (e) {
       console.warn('Outbox drain notice:', e);
     }
@@ -2973,6 +2997,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       logActivity('تأیید حذف تراکنش', `درخواست حذف تراکنش شناسه ${id} توسط مدیر ارشد تأیید شد`, 'transaction', id);
       return true;
     }
+    if (tx && tx.review_status === 'approved' && !tx.rejection_reason) return true;
     setTransactions((prev) =>
       prev.map((t) => (t.id === id ? { ...t, review_status: 'approved', rejection_reason: undefined } : t))
     );

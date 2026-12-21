@@ -653,16 +653,20 @@ export const TuitionScreen: React.FC = () => {
     }
   };
 
-  // Bulk dialog school filtered students
-  const bulkSchoolStudents = students.filter((s) => Number(s.school_id) === Number(bulkSchoolId) && s.active !== false);
-  const bulkGradeOptions = Array.from(new Set(bulkSchoolStudents.map((s) => String(s.grade || '').trim()).filter(Boolean)))
-    .sort((a, b) => a.localeCompare(b, 'fa'));
-  const gradeBulkStudents = bulkGrade === 'all'
-    ? bulkSchoolStudents
-    : bulkSchoolStudents.filter((s) => String(s.grade || '').trim() === bulkGrade);
-  const displayedBulkStudents = gradeBulkStudents.filter((st) =>
-    matchesStudentSearch(st, bulkFilterQuery)
-  );
+  // Bulk dialog school filtered students (only computed while the modal is open)
+  const { bulkSchoolStudents, bulkGradeOptions, gradeBulkStudents, displayedBulkStudents } = useMemo(() => {
+    if (modalType !== 'bulk_debt') {
+      return { bulkSchoolStudents: [] as Student[], bulkGradeOptions: [] as string[], gradeBulkStudents: [] as Student[], displayedBulkStudents: [] as Student[] };
+    }
+    const schoolList = students.filter((s) => Number(s.school_id) === Number(bulkSchoolId) && s.active !== false);
+    const grades = Array.from(new Set(schoolList.map((s) => String(s.grade || '').trim()).filter(Boolean)))
+      .sort((a, b) => a.localeCompare(b, 'fa'));
+    const byGrade = bulkGrade === 'all'
+      ? schoolList
+      : schoolList.filter((s) => String(s.grade || '').trim() === bulkGrade);
+    const displayed = byGrade.filter((st) => matchesStudentSearch(st, bulkFilterQuery));
+    return { bulkSchoolStudents: schoolList, bulkGradeOptions: grades, gradeBulkStudents: byGrade, displayedBulkStudents: displayed };
+  }, [modalType, students, bulkSchoolId, bulkGrade, bulkFilterQuery]);
 
   return (
     <div className="min-h-screen bg-[#f8f5f9] pb-12">

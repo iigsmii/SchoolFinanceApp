@@ -307,21 +307,31 @@ const normalizeIsoDay = (v: unknown): string => {
   return s.replace(/\//g, '-').slice(0, 10);
 };
 
-export const safeDayDiff = (a: string, b: string): number => {
-  const toUtcDay = (value: string): number => {
-    const match = normalizeIsoDay(value).match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-    if (!match) return NaN;
+const utcDayCache = new Map<string, number>();
+const toUtcDayCached = (value: string): number => {
+  const key = String(value ?? '');
+  const hit = utcDayCache.get(key);
+  if (hit !== undefined) return hit;
+  const match = normalizeIsoDay(key).match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  let ms = NaN;
+  if (match) {
     const year = Number(match[1]);
     const month = Number(match[2]);
     const day = Number(match[3]);
-    const ms = Date.UTC(year, month - 1, day);
-    const parsed = new Date(ms);
-    return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day
-      ? ms
-      : NaN;
-  };
-  const x = toUtcDay(a);
-  const y = toUtcDay(b);
+    const candidate = Date.UTC(year, month - 1, day);
+    const parsed = new Date(candidate);
+    if (parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day) {
+      ms = candidate;
+    }
+  }
+  if (utcDayCache.size > 4000) utcDayCache.clear();
+  utcDayCache.set(key, ms);
+  return ms;
+};
+
+export const safeDayDiff = (a: string, b: string): number => {
+  const x = toUtcDayCached(a);
+  const y = toUtcDayCached(b);
   if (!Number.isFinite(x) || !Number.isFinite(y)) return Infinity;
   return Math.abs((x - y) / 86400000);
 };
@@ -343,9 +353,15 @@ export const codeOf = (v: unknown): string =>
     .replace(/[^0-9A-Za-z]/g, '')
     .replace(/^0+(?=.)/, '');
 
+const extractBankCodesCache = new Map<string, string[]>();
+
 /** Extracts all candidate codes from a raw field (handles compound strings like "123456 / 987654321012"). */
 export const extractBankCodes = (v: unknown): string[] => {
-  const raw = toLatinDigits(v).trim();
+  const rawInput = String(v ?? '');
+  if (!rawInput) return [];
+  const cached = extractBankCodesCache.get(rawInput);
+  if (cached) return cached;
+  const raw = toLatinDigits(rawInput).trim();
   if (!raw) return [];
   const out: string[] = [];
   const add = (part: string) => {
@@ -357,6 +373,8 @@ export const extractBankCodes = (v: unknown): string[] => {
     if (part && part.trim().length >= 2) add(part);
   });
   (raw.match(/\d{4,24}/g) || []).forEach((nr) => add(nr));
+  if (extractBankCodesCache.size > 6000) extractBankCodesCache.clear();
+  extractBankCodesCache.set(rawInput, out);
   return out;
 };
 
@@ -371,6 +389,9 @@ export const sameBankCode = (a: string, b: string): boolean => {
   return (minLen >= 6 && maxLen >= 10) && (a.includes(b) || b.includes(a));
 };
 
+const BANK_ROW_LABELED_RE = /(?:(?:کد|شماره)\s*)?(?:پیگیری|رهگیری|مرجع|ارجاع|شبا|فیش|حواله|سند|سریال|شناسه|trace|rrn|ref|serial)[:：\s#-]*(\d{5,24})/gi;
+const bankRowCodesCache = new WeakMap<object, { sig: string; codes: string[] }>();
+
 export const bankRowCodes = (
   b: Pick<BankTransaction, 'tracking_code' | 'reference_number' | 'pos_reference_code'> & {
     description?: unknown;
@@ -379,6 +400,9 @@ export const bankRowCodes = (
     card_number?: unknown;
   },
 ): string[] => {
+  const sig = `${b.tracking_code ?? ''}|${b.reference_number ?? ''}|${b.pos_reference_code ?? ''}|${b.description ?? ''}|${b.source_card_number ?? ''}|${b.destination_card_number ?? ''}|${b.card_number ?? ''}`;
+  const cached = b && typeof b === 'object' ? bankRowCodesCache.get(b) : undefined;
+  if (cached && cached.sig === sig) return cached.codes;
   const out: string[] = [];
   [b.tracking_code, b.reference_number, b.pos_reference_code].forEach((val) => {
     extractBankCodes(val).forEach((c) => {
@@ -397,13 +421,14 @@ export const bankRowCodes = (
       const c = codeOf(raw);
       if (c && c.length >= 5 && !cards.has(c) && !out.includes(c)) out.push(c);
     });
-    const labeledRe = /(?:(?:کد|شماره)\s*)?(?:پیگیری|رهگیری|مرجع|ارجاع|شبا|فیش|حواله|سند|سریال|شناسه|trace|rrn|ref|serial)[:：\s#-]*(\d{5,24})/gi;
+    BANK_ROW_LABELED_RE.lastIndex = 0;
     let lm: RegExpExecArray | null;
-    while ((lm = labeledRe.exec(desc)) !== null) {
+    while ((lm = BANK_ROW_LABELED_RE.exec(desc)) !== null) {
       const c = codeOf(lm[1]);
       if (c && c.length >= 5 && !cards.has(c) && !out.includes(c)) out.push(c);
     }
   }
+  if (b && typeof b === 'object') bankRowCodesCache.set(b, { sig, codes: out });
   return out;
 };
 

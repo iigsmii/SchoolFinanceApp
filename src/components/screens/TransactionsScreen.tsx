@@ -151,12 +151,15 @@ export const TransactionsScreen: React.FC = () => {
     return map;
   }, [schools]);
 
+  const deferredTransactions = useDeferredValue(transactions);
+  const deferredScopedTxs = useDeferredValue(scopedTxs);
+
   // Only the senior manager loads the full bank list, so only they get a reason (other users would see a wrong "not in the statement").
   const unmatchedExplainer = useMemo(
     () => (isSenior && bankTransactions.length > 0
-      ? buildUnmatchedExplainer(bankTransactions, transactions, cheques, (id) => schoolNameById.get(id) || '')
+      ? buildUnmatchedExplainer(bankTransactions, deferredTransactions, cheques, (id) => schoolNameById.get(id) || '')
       : null),
-    [isSenior, bankTransactions, transactions, cheques, schoolNameById],
+    [isSenior, bankTransactions, deferredTransactions, cheques, schoolNameById],
   );
 
   const resolveLinkedReconciledBank = (t: Transaction): BankTransaction | undefined => {
@@ -281,10 +284,12 @@ export const TransactionsScreen: React.FC = () => {
   // Read-only duplicate audit for expenses. Strong bank-link matches take priority;
   // otherwise require exact date, amount, school and expense identity.
   const duplicateGroups = useMemo(() => {
+    if (!isSenior) return [];
     const groups = new Map<string, Transaction[]>();
     const normalize = (value: unknown) => String(value ?? '').trim().toLocaleLowerCase('fa-IR')
       .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[\s\u200c]+/g, ' ');
-    scopedTxs.filter((tx) => tx.kind === 'هزینه').forEach((tx) => {
+    deferredScopedTxs.forEach((tx) => {
+      if (tx.kind !== 'هزینه') return;
       const amount = Number(tx.amount || 0);
       const date = String(tx.date || '').slice(0, 10);
       const schoolId = Number(tx.school_id || 0);
@@ -313,14 +318,20 @@ export const TransactionsScreen: React.FC = () => {
     return Array.from(groups.values())
       .filter((group) => group.length > 1)
       .map((group) => group.sort((a, b) => Number(a.id) - Number(b.id)))
-      .sort((a, b) => String(b[0].date).localeCompare(String(a[0].date)));
-  }, [scopedTxs]);
+      .sort((a, b) => {
+        const ad = String(a[0].date || '');
+        const bd = String(b[0].date || '');
+        return bd === ad ? 0 : bd > ad ? 1 : -1;
+      });
+  }, [isSenior, deferredScopedTxs]);
 
   // Only groups linked to the exact same bank transaction identifier are eligible
   // for bulk cleanup. Similar descriptions/tracking codes remain review-only.
   const bankIdentifierDuplicateGroups = useMemo(() => {
+    if (!isSenior) return [];
     const groups = new Map<string, Transaction[]>();
-    scopedTxs.filter((tx) => tx.kind === 'هزینه').forEach((tx) => {
+    deferredScopedTxs.forEach((tx) => {
+      if (tx.kind !== 'هزینه') return;
       const bankId = Number(tx.bank_transaction_id || 0);
       const schoolId = Number(tx.school_id || 0);
       if (bankId <= 0 || schoolId <= 0) return;
@@ -332,12 +343,15 @@ export const TransactionsScreen: React.FC = () => {
     return Array.from(groups.values())
       .filter((group) => group.length > 1)
       .map((group) => group.sort((a, b) => Number(a.id) - Number(b.id)));
-  }, [scopedTxs]);
+  }, [isSenior, deferredScopedTxs]);
 
   // Tuition payments entered twice (same student, amount and receipt number). The reconciled copy is kept and a
   // reconciled copy is never removed, so a duplicate can no longer sit unmatched next to its twin.
-  const duplicatePayments = useMemo(() => (isSenior ? duplicatePaymentGroups(scopedTxs) : []), [isSenior, scopedTxs]);
-  const duplicatePaymentRemoveCount = duplicatePayments.reduce((sum, g) => sum + g.remove.length, 0);
+  const duplicatePayments = useMemo(() => (isSenior ? duplicatePaymentGroups(deferredScopedTxs) : []), [isSenior, deferredScopedTxs]);
+  const duplicatePaymentRemoveCount = useMemo(
+    () => duplicatePayments.reduce((sum, g) => sum + g.remove.length, 0),
+    [duplicatePayments]
+  );
 
   const removeDuplicatePayments = () => {
     if (!isSenior || duplicatePaymentRemoveCount === 0) return;
@@ -354,7 +368,11 @@ export const TransactionsScreen: React.FC = () => {
   };
 
   const duplicateExpenseRows = useMemo(
-    () => duplicateGroups.flat().sort((a, b) => String(b.date).localeCompare(String(a.date)) || Number(a.id) - Number(b.id)),
+    () => duplicateGroups.flat().sort((a, b) => {
+      const ad = String(a.date || '');
+      const bd = String(b.date || '');
+      return bd !== ad ? (bd > ad ? 1 : -1) : Number(a.id) - Number(b.id);
+    }),
     [duplicateGroups]
   );
 
@@ -415,13 +433,18 @@ export const TransactionsScreen: React.FC = () => {
     (effectiveTransactionPage + 1) * TRANSACTION_PAGE_SIZE
   );
 
-  const handleApprove = async (txId: number) => {
-    setIsSubmittingReview(true);
-    try {
-      await approveTransaction(txId);
-    } finally {
-      setIsSubmittingReview(false);
+  const activeChequeTuitionIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const c of cheques) {
+      if (c.tuition_id && c.status !== 'returned' && c.status !== 'bounced') {
+        ids.add(Number(c.tuition_id));
+      }
     }
+    return ids;
+  }, [cheques]);
+
+  const handleApprove = (txId: number) => {
+    void approveTransaction(txId);
   };
 
   /** آیا این سند از این صفحه قابل ویرایش است؟ در غیر این صورت دلیلش را برمی‌گرداند. */
@@ -431,7 +454,7 @@ export const TransactionsScreen: React.FC = () => {
     const mine = isSenior || String(t.registered_by ?? '') === String(currentUser?.id ?? '');
     if (!mine) return { ok: false };
     if ((t.review_status || 'approved') === 'delete_pending') return { ok: false, reason: 'درخواست حذف این سند در انتظار تصمیم مدیر ارشد است.' };
-    if (t.kind === 'شهریه' && !t.payment_method?.includes('تخفیف') && cheques.some((c) => Number(c.tuition_id) === Number(t.id) && c.status !== 'returned' && c.status !== 'bounced'))
+    if (t.kind === 'شهریه' && !t.payment_method?.includes('تخفیف') && activeChequeTuitionIds.has(Number(t.id)))
       return { ok: false, reason: 'این پرداخت از روی چک ثبت شده؛ آن را از صفحه‌ی چک‌ها ویرایش کنید.' };
     return { ok: true };
   };
