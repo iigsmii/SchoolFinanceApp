@@ -377,10 +377,24 @@ function tokensOnRow(lines: DigitLine[], y0: number, y1: number, scale: number):
  * at least two readings agree. A digit that was dropped or misread by one reading is therefore not trusted.
  */
 export function readDigitLinesConsensus(img: GrayImage): DigitLine[] {
-  const a = readDigitLines(img);
-  const b = readDigitLines(img, { inkOffset: 40 });
+  const normal = consensusPasses(img, 0);
+  // Dot-matrix print (separate dots, no strokes) comes out nearly empty: read again with the dots joined.
+  if (acceptedDigits(normal) >= 24) return normal;
+  const dotted = consensusPasses(img, 1);
+  return acceptedDigits(dotted) > acceptedDigits(normal) ? dotted : normal;
+}
+
+function acceptedDigits(lines: DigitLine[]): number {
+  let n = 0;
+  for (const l of lines) for (const t of l.tokens) if (t.digitCount >= 4) n += t.digitCount;
+  return n;
+}
+
+function consensusPasses(img: GrayImage, close: number): DigitLine[] {
+  const a = readDigitLines(img, { close });
+  const b = readDigitLines(img, { inkOffset: 40, close });
   const small = scaleGray(img, 0.78);
-  const c = readDigitLines(small);
+  const c = readDigitLines(small, { close });
   const cScale = small.width / img.width;
 
   const out: DigitLine[] = [];
