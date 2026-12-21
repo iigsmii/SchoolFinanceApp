@@ -63,9 +63,9 @@ assert.equal(box.outboxSnapshot()[0].payload.amount, 100);
   {
     let finish, signal; const posts = []; const started = new Promise(r => signal = r), response = new Promise(r => finish = r); const { box } = makeBox({ post: async p => { posts.push(clone(p)); signal(); return response; } });
     const first = await box.enqueue({ action: 'tuition_add', payload: { amount: 100 }, owner_username: 'mock' });
-    await box.enqueue({ action: 'cheque_add', payload: { amount: 200 }, owner_username: 'mock' });
+    await box.enqueue({ action: 'bank_upload', payload: { rows: [] }, owner_username: 'mock' });
     const drain = box.drainOutbox(() => {}, 'mock'); await started; await box.dismissEntry(first.key); finish({ success: true, id: 12 }); await drain;
-    assert.equal(posts.length, 2); assert.equal(posts[1].action, 'cheque_add'); assert.equal(box.outboxSnapshot().length, 0);
+    assert.equal(posts.length, 2); assert.equal(posts[1].action, 'bank_upload'); assert.equal(box.outboxSnapshot().length, 0);
     console.log('PASS dismissing in-flight entry cannot delete its neighbor');
   }
   {
@@ -112,6 +112,101 @@ assert.equal(box.outboxSnapshot()[0].payload.amount, 100);
     await box.clearReviewedEntry('stuck-add');
     assert.equal(box.outboxSnapshot().some(e => e.key === 'stuck-add'), false);
     console.log('PASS loadOutbox auto-heals stuck idempotent update/review entries while protecting creates');
+  }
+  {
+    // 250 mixed actions must drain in exactly 3 unified outbox_batch requests (100, 100, 50) in strict order.
+    const calls = [];
+    const { box } = makeBox({
+      post: async (p) => {
+        calls.push({ action: p.action, count: p.items?.length || 1, actions: p.items?.map(i => i.action) || [p.action] });
+        if (p.action === 'outbox_batch') {
+          return { success: true, results: p.items.map((_, idx) => ({ success: true, id: idx + 1 })) };
+        }
+        return { success: true, id: 999 };
+      },
+    });
+    const mix = ['tuition_add', 'expense_add', 'student_add', 'cheque_add', 'bank_match', 'bank_annotation', 'staff_add', 'payroll_add', 'school_update', 'category_add', 'message_add', 'sms_log_add'];
+    for (let i = 0; i < 250; i++) {
+      await box.enqueue({ action: mix[i % mix.length], payload: { amount: i + 1 }, owner_username: 'mock' });
+    }
+    const progress = [];
+    const res = await box.drainOutbox(() => {}, 'mock', (p) => progress.push(p));
+    assert.equal(res.sent, 250);
+    assert.equal(calls.length, 3);
+    assert.deepEqual(calls.map(c => c.action), ['outbox_batch', 'outbox_batch', 'outbox_batch']);
+    assert.deepEqual(calls.map(c => c.count), [100, 100, 50]);
+    assert.equal(box.OUTBOX_BATCH_SIZE, 100);
+    assert.equal(progress[progress.length - 1].sent, 250);
+    console.log('PASS 250 mixed actions drain in 3 unified 100-item outbox_batch requests');
+  }
+  {
+    // Legacy server rejecting student_add + bank_match inside outbox_batch must NOT disable batching for tuition_add,
+    // and bank_match/bank_annotation must fall back cleanly to bank_batch.
+    const calls = [];
+    const { box } = makeBox({
+      post: async (p) => {
+        calls.push({ action: p.action, count: p.items?.length || 1 });
+        if (p.action === 'outbox_batch') {
+          return {
+            success: true,
+            results: p.items.map((it) =>
+              (it.action === 'student_add' || it.action === 'bank_match')
+                ? { success: false, action: it.action, error: 'این نوع عملیات در ارسال دسته‌ای پشتیبانی نمی‌شود.' }
+                : { success: true, id: 1 }
+            ),
+          };
+        }
+        if (p.action === 'bank_batch') {
+          return { success: true, results: p.items.map(() => ({ success: true })) };
+        }
+        return { success: true, id: 1 };
+      },
+    });
+    await box.enqueue({ action: 'student_add', payload: { name: 'S1' }, owner_username: 'mock' });
+    await box.enqueue({ action: 'bank_match', payload: { id: 10 }, owner_username: 'mock' });
+    await box.enqueue({ action: 'bank_match', payload: { id: 11 }, owner_username: 'mock' });
+    await box.enqueue({ action: 'tuition_add', payload: { amount: 100 }, owner_username: 'mock' });
+    await box.enqueue({ action: 'tuition_add', payload: { amount: 200 }, owner_username: 'mock' });
+    await box.enqueue({ action: 'tuition_add', payload: { amount: 300 }, owner_username: 'mock' });
+    const res = await box.drainOutbox(() => {}, 'mock');
+    assert.equal(res.sent, 6);
+    assert.equal(res.failed, 0);
+    assert.ok(calls.some(c => c.action === 'outbox_batch' && c.count === 6), 'initial mixed batch tried all 6 items together');
+    assert.ok(calls.some(c => c.action === 'bank_batch' && c.count === 2), 'bank_match fell back to bank_batch');
+    assert.ok(calls.some(c => c.action === 'student_add' && c.count === 1), 'student_add fell back alone');
+    // Second drain after unsupported actions are learned: student_add skips outbox_batch, bank_match goes straight to bank_batch, tuition_add batches directly.
+    calls.length = 0;
+    await box.enqueue({ action: 'student_add', payload: { name: 'S2' }, owner_username: 'mock' });
+    await box.enqueue({ action: 'bank_match', payload: { id: 12 }, owner_username: 'mock' });
+    await box.enqueue({ action: 'bank_match', payload: { id: 13 }, owner_username: 'mock' });
+    await box.enqueue({ action: 'tuition_add', payload: { amount: 400 }, owner_username: 'mock' });
+    await box.enqueue({ action: 'tuition_add', payload: { amount: 500 }, owner_username: 'mock' });
+    const res2 = await box.drainOutbox(() => {}, 'mock');
+    assert.equal(res2.sent, 5);
+    assert.deepEqual(calls, [
+      { action: 'student_add', count: 1 },
+      { action: 'bank_batch', count: 2 },
+      { action: 'outbox_batch', count: 2 },
+    ]);
+    console.log('PASS per-action fallback preserves 100-item batching and routes legacy bank_match to bank_batch');
+  }
+  {
+    // Oversized base64 attachment is sent alone without blocking the surrounding batch.
+    const calls = [];
+    const { box } = makeBox({
+      post: async (p) => {
+        calls.push({ action: p.action, count: p.items?.length || 1 });
+        if (p.action === 'outbox_batch') return { success: true, results: p.items.map(() => ({ success: true, id: 1 })) };
+        return { success: true, id: 2 };
+      },
+    });
+    await box.enqueue({ action: 'tuition_add', payload: { amount: 1, base64: 'A'.repeat(200_000) }, owner_username: 'mock' });
+    await box.enqueue({ action: 'tuition_add', payload: { amount: 2 }, owner_username: 'mock' });
+    await box.enqueue({ action: 'expense_add', payload: { amount: 3 }, owner_username: 'mock' });
+    const res = await box.drainOutbox(() => {}, 'mock');
+    assert.equal(res.sent, 3);
+    assert.deepEqual(calls, [{ action: 'tuition_add', count: 1 }, { action: 'outbox_batch', count: 2 }]);
+    console.log('PASS oversized base64 entry sends alone without blocking next unified batch');
   }
 }
 run().catch(e => { console.error(e); process.exitCode = 1; });

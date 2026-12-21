@@ -117,4 +117,17 @@ assert.equal(String(exp6[expHeaders.indexOf('review_status')]),'approved','revie
 const resRetryBad=post2({action:'outbox_batch',token:senior,items:[{action:'expense_update',request_id:badEditReqId,id:6,amount:7777}]});
 assert.equal(resRetryBad.results[0].success,true,'retried expense_update with same request_id is not blocked by REVIEW trap');
 
+// Fourth batch: unified outbox_batch handles students, categories, messages, bank_annotation, sms_log_add together.
+const resMixed=post2({action:'outbox_batch',token:senior,items:[
+  {action:'student_add',request_id:id(),school_id:1,name:'دانش‌آموز تستی یکپارچه',grade:'اول',national_id:'1111111111',phone:'09121111111'},
+  {action:'category_add',request_id:id(),name:'دسته تستی یکپارچه'},
+  {action:'message_add',request_id:id(),message:'پیام تستی یکپارچه'},
+  {action:'bank_annotation',request_id:id(),school_id:1,date:'2026-10-15',amount:50000,tracking_code:'ANN1',bank_account:'1234',purpose:'تخصیص تستی'},
+  {action:'sms_log_add',request_id:id(),id:'sms-unified-1',school_id:1,phone:'09121111111',message:'تست',status:'sent'},
+]});
+assert.equal(resMixed.success,true);
+assert.equal(resMixed.results.length,5);
+assert.ok(resMixed.results.every(r=>r.success),'all mixed unified batch actions succeed: '+JSON.stringify(resMixed.results));
+assert.ok(store.BankAnnotations.cells.length>=2,'bank_annotation flushed inside unified outbox_batch');
+
 console.log(JSON.stringify(summary));

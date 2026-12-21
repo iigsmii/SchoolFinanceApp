@@ -2355,10 +2355,71 @@ function bankReview_(b) {
  */
 function outboxBatch_(b) {
   const batchUser=auth_(b);
-  outboxBatchAuth_={token:String(b.token||b.authToken||''),user:batchUser};
+  const token=String(b.token||b.authToken||'');
+  outboxBatchAuth_={token:token,user:batchUser};
   const items=Array.isArray(b.items)?b.items:[];
   if(!items.length || items.length>100) throw new Error('تعداد موارد دسته باید بین ۱ تا ۱۰۰ باشد.');
-  const allowed=['tuition_add','tuition_update','tuition_delete','expense_add','expense_update','expense_delete','finance_transaction','transaction_delete','transaction_delete_request','transaction_delete_review','transaction_update','transaction_review','sms_log_add','staff_add','staff_update','staff_delete'];
+  const handlers={
+    // Tuition & financial transactions
+    tuition_add:tuitionAdd_,
+    tuition_update:tuitionUpdate_,
+    tuition_delete:tuitionDelete_,
+    tuition_bulk_debt:tuitionBulkDebt_,
+    expense_add:expenseAdd_,
+    expense_update:expenseUpdate_,
+    expense_delete:expenseDelete_,
+    claim_settle:claimSettle_,
+    finance_transaction:financeTransactionAdd_,
+    transaction_delete:transactionDelete_,
+    transaction_delete_request:transactionDeleteRequest_,
+    transaction_delete_review:transactionDeleteReview_,
+    transaction_update:transactionUpdate_,
+    transaction_review:transactionReview_,
+    // Bank reconciliation & accounts
+    bank_match:bankMatch_,
+    bank_annotation:bankAnnotationSave_,
+    bank_unmatch:bankUnmatch_,
+    bank_untag:bankUntag_,
+    bank_rules_save:bankRulesSave_,
+    bank_notify:bankNotify_,
+    bank_account_add:bankAccountAdd_,
+    bank_account_update:bankAccountUpdate_,
+    bank_account_delete:bankAccountDelete_,
+    // Students
+    student_add:studentAdd_,
+    student_update:studentUpdate_,
+    student_delete:studentDelete_,
+    // Cheques
+    cheque_add:chequeAdd_,
+    cheque_update:chequeUpdate_,
+    cheque_delete:chequeDelete_,
+    cheque_review:chequeReview_,
+    cheque_collection:chequeCollection_,
+    cheque_return:chequeReturn_,
+    // Staff & payroll
+    staff_add:staffAdd_,
+    staff_update:staffUpdate_,
+    staff_delete:staffDelete_,
+    staff_worklog_add:staffWorkLogAdd_,
+    staff_worklog_delete:staffWorkLogDelete_,
+    payroll_add:payrollAdd_,
+    payroll_delete:payrollDelete_,
+    // Admin, categories, messages, SMS logs
+    school_add:schoolAdd_,
+    school_update:schoolUpdate_,
+    school_delete:schoolDelete_,
+    manager_add:managerAdd_,
+    manager_update:managerUpdate_,
+    manager_delete:managerDelete_,
+    category_add:categoryAdd_,
+    category_update:categoryUpdate_,
+    category_delete:categoryDelete_,
+    message_add:messageAdd_,
+    message_delete:messageDelete_,
+    sms_log_add:smsLogAdd_,
+    sms_logs_clear:smsLogsClear_,
+  };
+  const bankIndexedActions={bank_match:1,bank_annotation:1};
   const guardedActions=['tuition_add','tuition_bulk_debt','expense_add','finance_transaction','cheque_review','cheque_collection','cheque_return','cheque_add','staff_worklog_add','payroll_add','bank_account_add','message_add','category_add','manager_add','school_add','staff_add','bank_upload'];
   const results=[];
   const startedAt=Date.now();
@@ -2366,7 +2427,7 @@ function outboxBatch_(b) {
   const requestRows=rows_('Requests',true);
   const requestByKey=new Map(requestRows.map(x=>[String(x.obj.user_id)+':'+String(x.obj.id),x]));
   const pendingRequests=[];
-  const cachePrev={enabled:syncRowsCacheEnabled_,cache:syncRowsCache_,dw:deferredWrites_,dh:deferredHeaders_,audit:outboxPendingAudit_};
+  const cachePrev={enabled:syncRowsCacheEnabled_,cache:syncRowsCache_,dw:deferredWrites_,dh:deferredHeaders_,audit:outboxPendingAudit_,bankCtx:bankBatchCtx_};
   if(OUTBOX_BATCH_CACHE_){
     syncRowsCache_=Object.create(null);
     outboxIdMemo_=Object.create(null);
@@ -2376,6 +2437,7 @@ function outboxBatch_(b) {
     deferredHeaders_={};
     outboxPendingAudit_=[];
   }
+  bankBatchCtx_={pendingAnn:[],annByKey:null,studentById:null,mi:null};
   try {
     for(let index=0;index<items.length;index++) {
       // Leave time for the client to receive a complete response. Unprocessed items are explicitly retryable.
@@ -2385,7 +2447,8 @@ function outboxBatch_(b) {
       }
       const item=Object.assign({},items[index]||{});
       const action=String(item.action||'').toLowerCase();
-      if(allowed.indexOf(action)<0) {
+      const handler=Object.prototype.hasOwnProperty.call(handlers,action)?handlers[action]:null;
+      if(!handler) {
         results.push({success:false,error:'این نوع عملیات در ارسال دسته‌ای پشتیبانی نمی‌شود.',action:action});
         continue;
       }
@@ -2393,6 +2456,7 @@ function outboxBatch_(b) {
       item.owner=b.owner;
       if(!item.request_id) item.request_id=Utilities.getUuid();
       const isGuarded=guardedActions.indexOf(action)>=0;
+      const isBankIndexed=Boolean(bankIndexedActions[action]);
       let requestRecord=null;
       let reqArr=null;
       try {
@@ -2421,23 +2485,20 @@ function outboxBatch_(b) {
           pendingRequests.push(reqArr);
         }
 
+        // If a non-bank action runs in a mixed batch, drop the lazy bank/student lookup maps
+        // so subsequent bank_match/bank_annotation items always see fresh rows.
+        if(!isBankIndexed && bankBatchCtx_) {
+          bankBatchCtx_.mi=null;
+          bankBatchCtx_.studentById=null;
+        }
+        const prevGuard=outboxCacheGuard_;
+        if(isBankIndexed) outboxCacheGuard_=false;
         let result;
-        if(action==='tuition_add') result=tuitionAdd_(item);
-        else if(action==='tuition_update') result=tuitionUpdate_(item);
-        else if(action==='tuition_delete') result=tuitionDelete_(item);
-        else if(action==='expense_add') result=expenseAdd_(item);
-        else if(action==='expense_update') result=expenseUpdate_(item);
-        else if(action==='expense_delete') result=expenseDelete_(item);
-        else if(action==='transaction_delete') result=transactionDelete_(item);
-        else if(action==='transaction_delete_request') result=transactionDeleteRequest_(item);
-        else if(action==='transaction_delete_review') result=transactionDeleteReview_(item);
-        else if(action==='transaction_update') result=transactionUpdate_(item);
-        else if(action==='transaction_review') result=transactionReview_(item);
-        else if(action==='sms_log_add') result=smsLogAdd_(item);
-        else if(action==='staff_add') result=staffAdd_(item);
-        else if(action==='staff_update') result=staffUpdate_(item);
-        else if(action==='staff_delete') result=staffDelete_(item);
-        else result=financeTransactionAdd_(item);
+        try {
+          result=handler(item);
+        } finally {
+          outboxCacheGuard_=prevGuard;
+        }
         if(result && result.success) {
           try { auditAfterAction_(action,item,result); } catch(_) {}
         }
@@ -2462,11 +2523,14 @@ function outboxBatch_(b) {
     }
     return {success:true,results:results,count:results.length};
   } finally {
+    const pendingBankAnn=(bankBatchCtx_ && bankBatchCtx_.pendingAnn)?bankBatchCtx_.pendingAnn:[];
     try { flushDeferredWrites_(); } catch(_) {}
+    try { if(pendingBankAnn.length) appendRowsByHeaders_('BankAnnotations',pendingBankAnn); } catch(_) {}
     try { if(outboxPendingAudit_ && outboxPendingAudit_.length) appendRowsByHeaders_('ActivityLogs',outboxPendingAudit_); } catch(_) {}
     try { if(pendingRequests.length) appendRowsByHeaders_('Requests',pendingRequests); } catch(_) {}
     try { SpreadsheetApp.flush(); } catch(_) {}
     outboxBatchAuth_=null;
+    bankBatchCtx_=cachePrev.bankCtx||null;
     outboxCacheGuard_=false;outboxIdMemo_=Object.create(null);
     outboxPendingAudit_=cachePrev.audit||null;
     deferredWrites_=cachePrev.dw||null;

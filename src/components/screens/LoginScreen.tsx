@@ -1,6 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Lock, User, Eye, EyeOff, ShieldCheck, Loader2, CheckCircle2, WifiOff, Fingerprint } from 'lucide-react';
+import {
+  Lock,
+  User,
+  Eye,
+  EyeOff,
+  ShieldCheck,
+  Loader2,
+  CheckCircle2,
+  WifiOff,
+  Fingerprint,
+  Building2,
+} from 'lucide-react';
 import { toPersianDigits } from '../../utils/jalali';
 import { playSuccessSound } from '../../utils/soundEffects';
 import {
@@ -10,16 +21,80 @@ import {
   type BiometricSupport,
 } from '../../utils/biometricAuth';
 
+const SHOWCASE_PHRASES = [
+  'شفافیت و انضباط یکپارچه مالی در تمام مدارس و شعب مجموعه',
+  'ثبت سریع و آفلاین اسناد شهریه و هزینه با همگام‌سازی خودکار',
+  'تطبیق هوشمند گردش بانکی، چک‌ها و گزارش‌گیری دقیق حسابداری',
+];
+
+const SHOWCASE_PILLARS = [
+  {
+    index: '۰۱',
+    title: 'مدیریت متمرکز شعب',
+    desc: 'ثبت و کنترل شهریه، تخفیف‌ها و هزینه‌های جاری تمام مدارس در یک بستر واحد.',
+  },
+  {
+    index: '۰۲',
+    title: 'کارکرد مطمئن آفلاین',
+    desc: 'ادامه بی‌وقفه ثبت اسناد هنگام قطع اینترنت و ارسال دسته‌ای در نخستین اتصال.',
+  },
+  {
+    index: '۰۳',
+    title: 'تطبیق و شفافیت بانکی',
+    desc: 'پیوند دقیق صورتحساب بانک با اسناد دفتر، پیگیری چک‌ها و تسویه حساب مدیران.',
+  },
+];
+
+function getPersianGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'صبح بخیر';
+  if (hour < 17) return 'روز بخیر';
+  if (hour < 20) return 'عصر بخیر';
+  return 'شب بخیر';
+}
+
+/** Subtle 8-point Persian geometric star (Shamseh) motif drawn with clean hairlines. */
+const ShamsehGeometry: React.FC<{ className?: string; strokeWidth?: number }> = ({
+  className = '',
+  strokeWidth = 0.8,
+}) => (
+  <svg
+    viewBox="0 0 240 240"
+    fill="none"
+    aria-hidden="true"
+    className={className}
+  >
+    <g stroke="currentColor" strokeWidth={strokeWidth}>
+      <rect x="44" y="44" width="152" height="152" />
+      <rect x="44" y="44" width="152" height="152" transform="rotate(45 120 120)" />
+      <circle cx="120" cy="120" r="107" strokeDasharray="3 5" />
+      <circle cx="120" cy="120" r="88" strokeOpacity="0.65" />
+      <rect x="66" y="66" width="108" height="108" strokeOpacity="0.55" />
+      <rect x="66" y="66" width="108" height="108" transform="rotate(45 120 120)" strokeOpacity="0.55" />
+      <circle cx="120" cy="120" r="54" strokeOpacity="0.45" />
+    </g>
+  </svg>
+);
+
 export const LoginScreen: React.FC = () => {
   const { login, loginWithBiometric, biometricEnabled, accentColor } = useApp();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
-  const [remember, setRemember] = useState(() => { try { return localStorage.getItem('schoolfinance_remember_login') === '1'; } catch { return false; } });
+  const [remember, setRemember] = useState(() => {
+    try { return localStorage.getItem('schoolfinance_remember_login') === '1'; } catch { return false; }
+  });
   const [error, setError] = useState('');
   // true when the problem is the connection/server, not the username or password
   const [isConnectionError, setIsConnectionError] = useState(false);
-  const [isOnline, setIsOnline] = useState<boolean>(() => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true));
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  // Subtle ambient UI state
+  const [phraseIndex, setPhraseIndex] = useState(0);
+  const greeting = useMemo(() => getPersianGreeting(), []);
 
   // Live percentage progress & stage feedback
   const [isLoggingIn, setIsLoggingIn] = useState(false);
@@ -29,7 +104,11 @@ export const LoginScreen: React.FC = () => {
   const [isSuccess, setIsSuccess] = useState(false);
   const [isExiting, setIsExiting] = useState(false);
 
-  const [biometricSupport, setBiometricSupport] = useState<BiometricSupport>({ supported: false, mode: 'none', label: '' });
+  const [biometricSupport, setBiometricSupport] = useState<BiometricSupport>({
+    supported: false,
+    mode: 'none',
+    label: '',
+  });
   const [enrolledProfiles, setEnrolledProfiles] = useState<BiometricProfile[]>([]);
   const [biometricChecked, setBiometricChecked] = useState(false);
   const autoBiometricTriggeredRef = useRef(false);
@@ -65,6 +144,13 @@ export const LoginScreen: React.FC = () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
+  }, []);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setPhraseIndex((prev) => (prev + 1) % SHOWCASE_PHRASES.length);
+    }, 4200);
+    return () => window.clearInterval(id);
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -194,231 +280,373 @@ export const LoginScreen: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [biometricChecked, biometricEnabled, biometricSupport.supported, targetBiometricProfile]);
 
+  const logoElement = (sizeClass: string) =>
+    logoFailed ? (
+      <div
+        className={`${sizeClass} rounded-2xl bg-gradient-to-br from-[#f8efd4] to-[#e4c882] flex items-center justify-center border border-[#d4a238]/60 shadow-xl`}
+      >
+        <Building2 className="w-8 h-8 text-[#341648]" />
+      </div>
+    ) : (
+      <img
+        src="/app-logo.jpg"
+        alt="لوگوی مدرسة القرآن الکریم شهرضا"
+        referrerPolicy="no-referrer"
+        onError={() => setLogoFailed(true)}
+        className={`${sizeClass} rounded-2xl object-contain bg-white border border-[#e6c97a]/70 shadow-xl`}
+      />
+    );
+
   return (
     <div
-      className={`min-h-screen bg-[#f8f5f9] flex flex-col justify-center items-center px-4 py-3 sm:py-4 transition-all duration-500 ease-out ${
-        isExiting ? 'opacity-0 scale-95 -translate-y-2 blur-[1px]' : 'opacity-100 scale-100 translate-y-0'
+      dir="rtl"
+      className={`min-h-[100dvh] w-full bg-[#f8f5f9] text-[#302735] flex flex-col lg:grid lg:grid-cols-12 transition-all duration-500 ease-out ${
+        isExiting ? 'opacity-0 scale-[0.985] -translate-y-2' : 'opacity-100 scale-100 translate-y-0'
       }`}
     >
-      <div className="max-w-md w-full">
-        {/* Compact Header Branding */}
-        <div className="text-center mb-4">
-          <div className="inline-flex items-center justify-center mb-2 transition-transform duration-300 hover:scale-105">
-            <img src="/app-logo.jpg" alt="لوگوی سامانه" className="w-16 h-16 rounded-2xl object-contain shadow-lg bg-white border border-[#e5dde8]" />
+      {/* Right Hero Showcase (RTL primary brand panel on clean #f8f5f9 canvas) */}
+      <aside className="relative overflow-hidden lg:col-span-6 xl:col-span-7 text-[#341648] flex flex-col justify-between px-6 py-6 sm:px-10 sm:py-8 lg:px-14 lg:py-12">
+        {/* Subtle Persian Geometric Lattice & Soft Gold Motes */}
+        <ShamsehGeometry
+          strokeWidth={1.2}
+          className="login-shamseh-spin pointer-events-none absolute -top-20 -left-20 w-[240px] h-[240px] sm:w-[320px] sm:h-[320px] lg:w-[420px] lg:h-[420px] text-[#b37b10]/45"
+        />
+        <ShamsehGeometry className="pointer-events-none hidden lg:block absolute -bottom-32 -right-24 w-[360px] h-[360px] text-[#62205f]/10" />
+        <span
+          aria-hidden="true"
+          className="login-float-a pointer-events-none absolute top-[22%] right-[16%] w-1.5 h-1.5 rotate-45 bg-[#bd8618]/45"
+        />
+        <span
+          aria-hidden="true"
+          className="login-float-b pointer-events-none hidden sm:block absolute top-[58%] left-[18%] w-2 h-2 rotate-45 bg-[#bd8618]/35"
+        />
+        <span
+          aria-hidden="true"
+          className="login-float-c pointer-events-none hidden lg:block absolute bottom-[22%] right-[28%] w-1 h-1 rotate-45 bg-[#62205f]/35"
+        />
+
+        {/* Center Brand & Calligraphic Shimmer Title */}
+        <div className="relative z-10 my-4 lg:my-auto py-2 lg:py-8 text-center lg:text-right max-w-2xl lg:max-w-xl mx-auto lg:mx-0">
+          <div className="relative inline-flex items-center justify-center mb-4 lg:mb-6 login-reveal login-reveal-d1">
+            <div
+              aria-hidden="true"
+              className="login-logo-halo absolute -inset-2.5 rounded-[24px] border border-[#bd8618]/40 bg-[#bd8618]/8"
+            />
+            <div className="relative">{logoElement('w-16 h-16 sm:w-20 sm:h-20 lg:w-24 lg:h-24')}</div>
           </div>
-          <h1 className="whitespace-nowrap text-[clamp(0.72rem,3.5vw,1.25rem)] font-extrabold tracking-tight text-[#341648] leading-relaxed">
+
+          <p className="login-reveal login-reveal-d1 text-sm sm:text-base lg:text-lg font-bold text-[#341648]/90 leading-relaxed tracking-wide">
             سامانه‌ی یکپارچه حسابداری مدارس و زیرمجموعه‌های
-          </h1>
-          <div className="mt-0.5 text-[1.8rem] sm:text-3xl font-black font-neyrizi leading-tight text-[#bd8618]" style={{ wordSpacing: "-0.12em", letterSpacing: "-0.035em" }}>
-            مدرسة القرآن الکریم شهرضا
+          </p>
+
+          <div className="login-reveal login-reveal-d2">
+            <h1
+              className="login-gold-shimmer mt-1.5 sm:mt-2 font-neyrizi font-normal leading-[1.35] text-[clamp(2rem,6vw,3.5rem)]"
+              style={{ wordSpacing: '-0.06em', letterSpacing: '-0.01em', textWrap: 'balance' }}
+            >
+              مدرسة القرآن الکریم شهرضا
+            </h1>
+          </div>
+
+          {/* Ornamental Center-Out Gold Hairline */}
+          <div className="login-draw-line my-4 lg:my-5 flex items-center justify-center lg:justify-start gap-2.5" aria-hidden="true">
+            <span className="h-px w-16 sm:w-24 bg-gradient-to-l from-[#bd8618]/85 to-transparent" />
+            <span className="w-1.5 h-1.5 rotate-45 bg-[#bd8618]" />
+            <span className="h-px w-16 sm:w-24 bg-gradient-to-r from-[#bd8618]/85 to-transparent" />
+          </div>
+
+          {/* Rotating Institutional Subtitle */}
+          <div className="min-h-[2.2rem] sm:min-h-[2rem] flex items-center justify-center lg:justify-start">
+            <p
+              key={phraseIndex}
+              className="login-phrase-cycle text-xs sm:text-sm lg:text-[15px] font-medium text-[#5c4864] leading-relaxed"
+            >
+              {SHOWCASE_PHRASES[phraseIndex]}
+            </p>
           </div>
         </div>
 
-        {/* Login Box */}
-        <div className="bg-white rounded-3xl p-5 sm:p-6 shadow-xl border border-[#e5dde8] mb-4">
-          <div className="mb-4 pb-3 border-b border-[#e5dde8] flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-bold text-[#341648]">ورود به سامانه</h2>
-              <p className="text-xs text-gray-500 mt-0.5">برای ورود، نام کاربری و رمز عبور اختصاصی خود را وارد کنید.</p>
-            </div>
-            {isLoggingIn && (
-              <span className="font-mono tabular-nums text-xs font-bold px-2 py-0.5 rounded-lg bg-purple-50 text-[#62205f] border border-purple-200">
-                {toPersianDigits(loginProgress)}٪
-              </span>
-            )}
-          </div>
-
-          {!isOnline && !error && (
-            <div className="p-3 mb-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold flex items-center gap-2">
-              <WifiOff className="w-4 h-4 shrink-0 text-amber-600" />
-              <span>اینترنت دستگاه قطع است؛ کاربرانی که قبلاً با این دستگاه وارد شده‌اند، بلافاصله به‌صورت آفلاین وارد می‌شوند.</span>
-            </div>
-          )}
-
-          {error && (
-            <div
-              className={`p-3 mb-4 rounded-xl border text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-200 ${
-                isConnectionError
-                  ? 'bg-amber-50 border-amber-200 text-amber-800'
-                  : 'bg-rose-50 border-rose-200 text-rose-700'
-              }`}
-            >
-              <span className="shrink-0">{isConnectionError ? '📡' : '⚠️'}</span>
-              <span>{error}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-3.5">
-            <div>
-              <label className="block text-xs font-bold text-[#341648] mb-1.5">نام کاربری</label>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  disabled={isLoggingIn}
-                  placeholder="نام کاربری اختصاصی شما"
-                  className="w-full pl-4 pr-11 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-sm font-medium text-[#302735] focus:outline-hidden focus:border-[#62205f] focus:ring-2 focus:ring-[#62205f]/20 transition-all disabled:opacity-60"
-                  dir="ltr"
-                />
-                <User className="w-5 h-5 text-gray-400 absolute right-3.5 top-3.5" />
+        {/* Desktop Quiet Pillars (unboxed editorial layout, hairline dividers) */}
+        <div className="relative z-10 hidden lg:grid grid-cols-3 gap-6 pt-6 border-t border-[#e5dde8] login-reveal login-reveal-d4">
+          {SHOWCASE_PILLARS.map((pillar) => (
+            <div key={pillar.index} className="space-y-1.5">
+              <div className="flex items-baseline gap-2">
+                <span className="text-xs font-bold tabular-nums text-[#a87510]">{pillar.index}</span>
+                <span className="text-sm font-bold text-[#341648] tracking-wide">{pillar.title}</span>
               </div>
+              <p className="text-xs text-[#66516d] leading-6">{pillar.desc}</p>
             </div>
+          ))}
+        </div>
+      </aside>
 
-            <div>
-              <label className="block text-xs font-bold text-[#341648] mb-1.5">رمز عبور</label>
-              <div className="relative">
-                <input
-                  type={showPass ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  disabled={isLoggingIn}
-                  placeholder="••••••••"
-                  className="w-full pl-11 pr-11 py-2.5 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-sm font-medium text-[#302735] focus:outline-hidden focus:border-[#62205f] focus:ring-2 focus:ring-[#62205f]/20 transition-all font-mono disabled:opacity-60"
-                  dir="ltr"
-                />
-                <Lock className="w-5 h-5 text-gray-400 absolute right-3.5 top-3.5" />
-                <button
-                  type="button"
-                  onClick={() => setShowPass(!showPass)}
-                  disabled={isLoggingIn}
-                  className="absolute left-3.5 top-3.5 text-gray-400 hover:text-gray-600 transition-colors"
-                >
-                  {showPass ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                </button>
+      {/* Left Login Form Studio */}
+      <main className="lg:col-span-6 xl:col-span-5 flex flex-col justify-between items-center px-4 py-6 sm:px-8 sm:py-10 lg:px-12 lg:py-12">
+        <div className="hidden lg:block w-full max-w-[440px]" aria-hidden="true" />
+
+        <div className="w-full max-w-[440px] login-reveal login-reveal-d2">
+          <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-[0_18px_50px_-24px_rgba(52,22,72,0.28)] border border-[#e7dfec]">
+            {/* Greeting & Heading */}
+            <div className="mb-6 pb-4 border-b border-[#efe9f2] flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium text-[#7b5882] mb-1">
+                  {greeting}، خوش آمدید
+                </p>
+                <h2 className="text-xl sm:text-2xl font-black text-[#341648] tracking-tight">
+                  ورود به حساب کاربری
+                </h2>
+                <p className="text-xs text-gray-500 mt-1.5 leading-5">
+                  نام کاربری و رمز عبور اختصاصی خود را برای دسترسی به میز کار وارد کنید.
+                </p>
               </div>
-            </div>
-
-            <label className="flex items-center gap-2 text-xs text-gray-600 select-none">
-              <input
-                type="checkbox"
-                checked={remember}
-                onChange={(e) => setRemember(e.target.checked)}
-                disabled={isLoggingIn}
-                className="accent-purple-800"
-              />
-              ذخیره نام کاربری در این دستگاه
-            </label>
-            <p className="text-[10px] text-gray-500">رمز عبور ذخیره نمی‌شود. ورود آفلاین پس از اولین ورود، با اعتبارسنجی محلی انجام می‌شود.</p>
-
-            {/* Live Progress Bar with Exact Percentage & Persian Stage Description */}
-            {isLoggingIn && (
-              <div className="p-3 rounded-2xl bg-[#fdfafc] border border-purple-200/90 shadow-2xs space-y-2 animate-in fade-in duration-200">
-                <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2 text-[#341648] font-bold">
-                    {isSuccess ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    ) : (
-                      <Loader2 className="w-4 h-4 animate-spin text-[#62205f] shrink-0" style={{ color: accentColor }} />
-                    )}
-                    <span className="truncate">{loginStage}</span>
-                  </div>
-                  <span className="font-mono tabular-nums font-black text-xs text-[#341648]">
-                    {toPersianDigits(loginProgress)}٪
-                  </span>
-                </div>
-
-                <div className="w-full h-2.5 bg-gray-100 rounded-full overflow-hidden p-0.5 border border-gray-200">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ease-out ${
-                      isSuccess
-                        ? 'bg-gradient-to-r from-emerald-500 to-teal-500 shadow-xs'
-                        : 'bg-gradient-to-r from-[#62205f] via-purple-600 to-indigo-600'
-                    }`}
-                    style={{
-                      width: `${Math.max(8, loginProgress)}%`,
-                      ...(isSuccess ? {} : { backgroundColor: accentColor }),
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={isLoggingIn || isBiometricBusy}
-              className={`w-full py-3.5 px-4 rounded-xl text-white font-bold text-sm transition-all shadow-md mt-2 flex items-center justify-center gap-2 ${
-                isLoggingIn ? 'opacity-90 cursor-wait' : 'hover:opacity-95 active:scale-98'
-              }`}
-              style={{ backgroundColor: isSuccess ? '#059669' : accentColor }}
-            >
-              {isSuccess ? (
-                <>
-                  <CheckCircle2 className="w-5 h-5 text-white" />
-                  <span>ورود موفق! در حال انتقال به میز کار...</span>
-                </>
-              ) : isLoggingIn ? (
-                <>
-                  <Loader2 className="w-5 h-5 animate-spin text-white" />
-                  <span>در حال ورود ({toPersianDigits(loginProgress)}٪)...</span>
-                </>
-              ) : (
-                <>
-                  <ShieldCheck className="w-5 h-5" />
-                  <span>{isOnline ? 'ورود به سامانه' : 'ورود آفلاین به سامانه'}</span>
-                </>
+              {isLoggingIn && (
+                <span className="font-mono tabular-nums text-sm font-black text-[#62205f] shrink-0 pt-1">
+                  {toPersianDigits(loginProgress)}٪
+                </span>
               )}
-            </button>
+            </div>
 
-            {biometricEnabled && biometricSupport.supported && (
-              <div className="pt-2 border-t border-[#f0eaf3] space-y-2">
-                {enrolledProfiles.length > 0 ? (
-                  <>
-                    {enrolledProfiles.length > 1 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {enrolledProfiles.map((p) => (
-                          <button
-                            key={p.username}
-                            type="button"
-                            onClick={() => setUsername(p.username)}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
-                              targetBiometricProfile?.username === p.username
-                                ? 'bg-purple-50 border-purple-400 text-[#341648]'
-                                : 'bg-gray-50 border-gray-200 text-gray-600'
-                            }`}
-                          >
-                            {p.user.name}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void handleBiometricLogin()}
-                      disabled={isLoggingIn || isBiometricBusy}
-                      className="w-full py-3 px-4 rounded-xl border-2 border-[#e5dde8] hover:border-[#62205f] bg-[#fcfaff] text-[#341648] font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-98 disabled:opacity-60"
-                    >
-                      {isBiometricBusy ? (
-                        <Loader2 className="w-5 h-5 animate-spin text-[#62205f]" style={{ color: accentColor }} />
+            {/* Offline Banner */}
+            {!isOnline && !error && (
+              <div className="p-3 mb-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-xs font-medium flex items-start gap-2.5 leading-5">
+                <WifiOff className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+                <span>
+                  اینترنت دستگاه قطع است؛ کاربرانی که قبلاً با این دستگاه وارد شده‌اند، بلافاصله به‌صورت آفلاین وارد می‌شوند.
+                </span>
+              </div>
+            )}
+
+            {/* Error Banner */}
+            {error && (
+              <div
+                role="alert"
+                className={`p-3 mb-4 rounded-xl border text-xs font-semibold flex items-start gap-2 leading-5 ${
+                  isConnectionError
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                <span className="shrink-0 text-sm leading-5">{isConnectionError ? '📡' : '⚠️'}</span>
+                <span>{error}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {/* Username Field */}
+              <div>
+                <label htmlFor="login-username" className="block text-xs font-bold text-[#341648] mb-1.5">
+                  نام کاربری
+                </label>
+                <div className="relative group">
+                  <input
+                    id="login-username"
+                    type="text"
+                    autoComplete="username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    disabled={isLoggingIn}
+                    placeholder="نام کاربری اختصاصی شما"
+                    className="w-full min-h-[48px] pl-4 pr-11 py-3 bg-[#fcfafd] rounded-xl border border-[#e3d9e8] text-sm font-medium text-[#302735] placeholder:text-gray-400 focus:outline-hidden focus:bg-white focus:border-[#62205f] focus:ring-2 focus:ring-[#62205f]/15 transition-all disabled:opacity-60"
+                    dir="ltr"
+                  />
+                  <User className="w-5 h-5 text-gray-400 group-focus-within:text-[#62205f] transition-colors absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              </div>
+
+              {/* Password Field */}
+              <div>
+                <label htmlFor="login-password" className="block text-xs font-bold text-[#341648] mb-1.5">
+                  رمز عبور
+                </label>
+                <div className="relative group">
+                  <input
+                    id="login-password"
+                    type={showPass ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    disabled={isLoggingIn}
+                    placeholder="••••••••"
+                    className="w-full min-h-[48px] pl-12 pr-11 py-3 bg-[#fcfafd] rounded-xl border border-[#e3d9e8] text-sm font-medium text-[#302735] placeholder:text-gray-400 focus:outline-hidden focus:bg-white focus:border-[#62205f] focus:ring-2 focus:ring-[#62205f]/15 transition-all font-mono disabled:opacity-60"
+                    dir="ltr"
+                  />
+                  <Lock className="w-5 h-5 text-gray-400 group-focus-within:text-[#62205f] transition-colors absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <button
+                    type="button"
+                    onClick={() => setShowPass(!showPass)}
+                    disabled={isLoggingIn}
+                    aria-label={showPass ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'}
+                    className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-gray-400 hover:text-[#62205f] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#62205f]/40 transition-colors absolute left-1 top-1/2 -translate-y-1/2"
+                  >
+                    {showPass ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Remember Username */}
+              <div className="pt-0.5 space-y-1">
+                <label className="inline-flex items-center gap-2.5 text-xs font-medium text-gray-700 select-none cursor-pointer min-h-[32px]">
+                  <input
+                    type="checkbox"
+                    checked={remember}
+                    onChange={(e) => setRemember(e.target.checked)}
+                    disabled={isLoggingIn}
+                    className="w-4 h-4 rounded accent-[#62205f] cursor-pointer"
+                  />
+                  ذخیره نام کاربری در این دستگاه
+                </label>
+                <p className="text-[11px] text-gray-500 leading-5">
+                  رمز عبور ذخیره نمی‌شود؛ پس از اولین ورود، دسترسی آفلاین با اعتبارسنجی امن محلی فعال می‌ماند.
+                </p>
+              </div>
+
+              {/* Live Progress Bar with Exact Percentage & Persian Stage Description */}
+              {isLoggingIn && (
+                <div className="p-3.5 rounded-2xl bg-[#fbf8fc] border border-[#e5d8ea] space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 text-[#341648] font-bold min-w-0">
+                      {isSuccess ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                       ) : (
-                        <Fingerprint className="w-5 h-5 text-[#62205f]" style={{ color: accentColor }} />
+                        <Loader2
+                          className="w-4 h-4 animate-spin text-[#62205f] shrink-0"
+                          style={{ color: accentColor }}
+                        />
                       )}
-                      <span>
-                        {isBiometricBusy
-                          ? 'در انتظار تأیید اثر انگشت...'
-                          : targetBiometricProfile
-                          ? `ورود سریع با اثر انگشت (${targetBiometricProfile.user.name})`
-                          : 'ورود سریع با اثر انگشت'}
-                      </span>
-                    </button>
-                  </>
-                ) : (
-                  <div className="rounded-xl bg-[#fcfaff] border border-[#e5dde8] p-2.5 text-[11px] text-gray-600 flex items-center gap-2">
-                    <Fingerprint className="w-4 h-4 shrink-0 text-[#62205f]" style={{ color: accentColor }} />
-                    <span>
-                      ورود با اثر انگشت فعال است؛ پس از یک‌بار ورود با رمز عبور روی این دستگاه، دکمه اثر انگشت آماده استفاده می‌شود.
+                      <span className="truncate">{loginStage}</span>
+                    </div>
+                    <span className="font-mono tabular-nums font-black text-xs text-[#341648] shrink-0">
+                      {toPersianDigits(loginProgress)}٪
                     </span>
                   </div>
+
+                  <div className="w-full h-2.5 bg-[#ece6f0] rounded-full overflow-hidden p-0.5">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ease-out login-progress-sheen ${
+                        isSuccess
+                          ? 'bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-500'
+                          : 'bg-gradient-to-r from-[#62205f] via-[#a64b9f] to-[#62205f]'
+                      }`}
+                      style={{
+                        width: `${Math.max(8, loginProgress)}%`,
+                        ...(isSuccess ? {} : { backgroundColor: accentColor }),
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Primary Submit CTA */}
+              <button
+                type="submit"
+                disabled={isLoggingIn || isBiometricBusy}
+                className={`login-btn-sheen w-full min-h-[50px] py-3.5 px-6 rounded-xl text-white font-bold text-sm transition-all duration-200 shadow-[0_10px_24px_-10px_rgba(98,32,95,0.65)] mt-1 flex items-center justify-center gap-2 whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#62205f] ${
+                  isLoggingIn ? 'opacity-90 cursor-wait' : 'hover:brightness-110 active:scale-[0.98]'
+                }`}
+                style={{
+                  backgroundColor: isSuccess ? '#059669' : accentColor,
+                }}
+              >
+                {isSuccess ? (
+                  <>
+                    <CheckCircle2 className="w-5 h-5 text-white shrink-0" />
+                    <span>ورود موفق! در حال انتقال به میز کار...</span>
+                  </>
+                ) : isLoggingIn ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin text-white shrink-0" />
+                    <span>در حال ورود ({toPersianDigits(loginProgress)}٪)...</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="w-5 h-5 shrink-0" />
+                    <span>{isOnline ? 'ورود به سامانه' : 'ورود آفلاین به سامانه'}</span>
+                  </>
                 )}
-              </div>
-            )}
-          </form>
+              </button>
+
+              {/* Biometric Quick Login Section */}
+              {biometricEnabled && biometricSupport.supported && (
+                <div className="pt-4 mt-2 border-t border-[#f0eaf3] space-y-2.5">
+                  {enrolledProfiles.length > 0 ? (
+                    <>
+                      {enrolledProfiles.length > 1 && (
+                        <div className="flex flex-wrap gap-1.5" role="group" aria-label="انتخاب حساب برای اثر انگشت">
+                          {enrolledProfiles.map((p) => (
+                            <button
+                              key={p.username}
+                              type="button"
+                              onClick={() => setUsername(p.username)}
+                              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors whitespace-nowrap ${
+                                targetBiometricProfile?.username === p.username
+                                  ? 'bg-[#f6eef9] border-[#62205f]/60 text-[#341648]'
+                                  : 'bg-[#faf8fb] border-[#e7dfec] text-gray-600 hover:border-[#cbb6d4]'
+                              }`}
+                            >
+                              {p.user.name}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleBiometricLogin()}
+                        disabled={isLoggingIn || isBiometricBusy}
+                        className="w-full min-h-[48px] py-3 px-4 rounded-xl border border-[#dfd4e5] hover:border-[#62205f] bg-[#fbf9fc] hover:bg-[#f6eff8] text-[#341648] font-bold text-sm flex items-center justify-center gap-2 transition-all duration-200 active:scale-[0.98] disabled:opacity-60 whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#62205f]/30"
+                      >
+                        {isBiometricBusy ? (
+                          <Loader2
+                            className="w-5 h-5 animate-spin text-[#62205f] shrink-0"
+                            style={{ color: accentColor }}
+                          />
+                        ) : (
+                          <Fingerprint
+                            className="w-5 h-5 text-[#62205f] shrink-0"
+                            style={{ color: accentColor }}
+                          />
+                        )}
+                        <span className="truncate">
+                          {isBiometricBusy
+                            ? 'در انتظار تأیید اثر انگشت...'
+                            : targetBiometricProfile
+                            ? `ورود سریع با اثر انگشت (${targetBiometricProfile.user.name})`
+                            : 'ورود سریع با اثر انگشت'}
+                        </span>
+                      </button>
+                    </>
+                  ) : (
+                    <div className="rounded-xl bg-[#fbf9fc] border border-[#eae1ef] p-3 text-[11px] text-gray-600 flex items-start gap-2.5 leading-5">
+                      <Fingerprint
+                        className="w-4 h-4 shrink-0 text-[#62205f] mt-0.5"
+                        style={{ color: accentColor }}
+                      />
+                      <span>
+                        ورود با اثر انگشت فعال است؛ پس از یک‌بار ورود با رمز عبور روی این دستگاه، دکمه اثر انگشت آماده استفاده می‌شود.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </form>
+          </div>
+
+          {/* Mobile compact pillars separator */}
+          <div className="lg:hidden mt-4 flex items-center justify-center gap-2 text-[11px] text-gray-500 whitespace-nowrap">
+            <span>مدیریت شعب</span>
+            <span aria-hidden="true" className="text-[#bd8618]">·</span>
+            <span>ثبت آفلاین</span>
+            <span aria-hidden="true" className="text-[#bd8618]">·</span>
+            <span>تطبیق بانکی</span>
+          </div>
         </div>
 
-        <p className="mx-auto max-w-sm px-3 text-center text-[9px] leading-4 text-gray-500/90">
-          این نرم‌افزار با تلاش واحد مالی و حسابداری مدرسة القرآن الکریم شهرضا طراحی و توسعه یافته است؛ با هدف سامان‌دهی و تسهیل فرایندهای مالی مجموعه.
-        </p>
-      </div>
+        {/* Quiet Footer Attribution */}
+        <footer className="w-full max-w-[440px] mt-6 lg:mt-0 pt-2 text-center">
+          <p className="text-[10.5px] leading-5 text-gray-500">
+            این نرم‌افزار با تلاش واحد مالی و حسابداری مدرسة القرآن الکریم شهرضا طراحی و توسعه یافته است؛ با هدف سامان‌دهی و تسهیل فرایندهای مالی مجموعه.
+          </p>
+        </footer>
+      </main>
     </div>
   );
 };

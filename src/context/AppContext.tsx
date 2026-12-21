@@ -125,6 +125,7 @@ import {
   retryFailedEntries,
   retryEntry,
   drainOutbox,
+  OUTBOX_BATCH_SIZE,
   bindUnownedEntriesToAccount,
   reorderOutboxEntries,
   type OutboxEntry,
@@ -1979,11 +1980,11 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       }
       drain = await drainOutbox(onOutboxSuccess, currentUser?.username, (p) => {
         onHeartbeat?.();
-        if (!pull) return;
-        const pct = p.total > 0 ? Math.min(58, 20 + Math.round((p.sent / p.total) * 38)) : 35;
+        if (!pull && p.total <= 1) return;
+        const pct = p.total > 0 ? (pull ? Math.min(58, 20 + Math.round((p.sent / p.total) * 38)) : Math.round((p.sent / p.total) * 100)) : 35;
         setSyncProgress(pct);
         setSyncStageText(
-          `ارسال صف در دسته‌های ۱۰۰ تایی (${p.sent.toLocaleString('fa-IR')} از ${p.total.toLocaleString('fa-IR')} مورد ارسال شد)...`
+          `ارسال صف در دسته‌های ${OUTBOX_BATCH_SIZE.toLocaleString('fa-IR')} تایی (${p.sent.toLocaleString('fa-IR')} از ${p.total.toLocaleString('fa-IR')} مورد ارسال شد)...`
         );
       });
       onHeartbeat?.();
@@ -2386,8 +2387,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           });
         }
       }
-      for (let i = 0; i < updateItems.length; i += 40) {
-        const chunk = updateItems.slice(i, i + 40);
+      for (let i = 0; i < updateItems.length; i += OUTBOX_BATCH_SIZE) {
+        const chunk = updateItems.slice(i, i + OUTBOX_BATCH_SIZE);
         try {
           const batchRes: any = await postToAppsScript({ action: 'outbox_batch', items: chunk });
           if (batchRes?.success && Array.isArray(batchRes.results)) {

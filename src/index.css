@@ -41,6 +41,158 @@
   font-family: 'Amiri', 'Scheherazade New', 'Vazirmatn', 'Traditional Arabic', serif;
 }
 
+/* Login screen typographic & ambient motion effects (GPU compositor-only, WebView-safe) */
+@keyframes loginGoldSweep {
+  0% { background-position: 180% 50%; }
+  45%, 100% { background-position: -80% 50%; }
+}
+
+@keyframes loginRevealUp {
+  0% { opacity: 0; transform: translate3d(0, 14px, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes loginDrawLine {
+  0% { opacity: 0; transform: scaleX(0); }
+  100% { opacity: 1; transform: scaleX(1); }
+}
+
+@keyframes loginPhraseIn {
+  0% { opacity: 0; transform: translate3d(0, 8px, 0); }
+  15%, 85% { opacity: 1; transform: translate3d(0, 0, 0); }
+  100% { opacity: 0; transform: translate3d(0, -6px, 0); }
+}
+
+@keyframes loginShamsehRotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes loginFloatSoft {
+  0%, 100% { transform: translate3d(0, 0, 0); opacity: 0.22; }
+  50% { transform: translate3d(0, -10px, 0); opacity: 0.42; }
+}
+
+@keyframes loginBtnSheen {
+  0% { transform: translate3d(130%, 0, 0) skewX(-20deg); }
+  100% { transform: translate3d(-160%, 0, 0) skewX(-20deg); }
+}
+
+@keyframes loginProgressSlide {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes loginLogoGlow {
+  0%, 100% { opacity: 0.45; transform: scale(1); }
+  50% { opacity: 0.78; transform: scale(1.06); }
+}
+
+@keyframes loginTitleAura {
+  0%, 100% { filter: drop-shadow(0 2px 6px rgba(189, 134, 24, 0.16)); }
+  50% { filter: drop-shadow(0 3px 14px rgba(189, 134, 24, 0.34)); }
+}
+
+.login-gold-shimmer {
+  background-image: linear-gradient(
+    110deg,
+    #7f5309 0%,
+    #a97412 30%,
+    #e5bb50 48%,
+    #a97412 66%,
+    #7d5208 100%
+  );
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation:
+    loginGoldSweep 6s cubic-bezier(0.22, 1, 0.36, 1) infinite,
+    loginTitleAura 4.8s ease-in-out infinite;
+}
+
+.login-text-glow-soft {
+  filter: drop-shadow(0 2px 8px rgba(189, 134, 24, 0.18));
+}
+
+.login-reveal {
+  opacity: 0;
+  animation: loginRevealUp 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.login-reveal-d1 { animation-delay: 60ms; }
+.login-reveal-d2 { animation-delay: 140ms; }
+.login-reveal-d3 { animation-delay: 220ms; }
+.login-reveal-d4 { animation-delay: 300ms; }
+
+.login-draw-line {
+  transform-origin: center;
+  animation: loginDrawLine 0.85s cubic-bezier(0.16, 1, 0.3, 1) 240ms both;
+}
+
+.login-phrase-cycle {
+  animation: loginPhraseIn 4.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.login-shamseh-spin {
+  animation: loginShamsehRotate 110s linear infinite;
+}
+
+.login-float-a { animation: loginFloatSoft 8.5s ease-in-out infinite; }
+.login-float-b { animation: loginFloatSoft 11s ease-in-out 2s infinite; }
+.login-float-c { animation: loginFloatSoft 9.5s ease-in-out 4s infinite; }
+
+.login-logo-halo {
+  animation: loginLogoGlow 5s ease-in-out infinite;
+}
+
+.login-btn-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.login-btn-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.26), transparent);
+  transform: translate3d(260%, 0, 0) skewX(-20deg);
+  pointer-events: none;
+}
+
+.login-btn-sheen:hover:not(:disabled)::after {
+  animation: loginBtnSheen 0.85s cubic-bezier(0.16, 1, 0.3, 1) 1;
+}
+
+.login-progress-sheen {
+  background-size: 200% 100%;
+  animation: loginProgressSlide 2.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-gold-shimmer {
+    animation: none;
+    background-position: 35% 50%;
+  }
+  .login-reveal,
+  .login-draw-line,
+  .login-phrase-cycle,
+  .login-shamseh-spin,
+  .login-float-a,
+  .login-float-b,
+  .login-float-c,
+  .login-logo-halo,
+  .login-progress-sheen {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .login-btn-sheen:hover:not(:disabled)::after {
+    animation: none !important;
+  }
+}
+
 /* Custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

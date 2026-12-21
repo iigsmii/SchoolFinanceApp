@@ -327,23 +327,67 @@ const isAuthError = (msg?: string) => /نشست|وارد سامانه|ورود/.
 /** The server's global write lock was busy: transient, must not count as a failed attempt. */
 const isLockError = (r?: { error?: string; message?: string }) => /قفل|lock/i.test(`${r?.error || ''} ${r?.message || ''}`);
 
-/** Bank matches/annotations are tiny and can number in the hundreds: they are sent in batches. */
-const BATCHABLE = new Set(['bank_match', 'bank_annotation']);
-const BATCH_SIZE = 100;
-const FINANCIAL_BATCHABLE = new Set(['tuition_add', 'tuition_update', 'tuition_delete', 'expense_add', 'expense_update', 'expense_delete', 'finance_transaction', 'transaction_delete', 'transaction_delete_request', 'transaction_delete_review', 'transaction_update', 'transaction_review', 'sms_log_add', 'staff_add', 'staff_update', 'staff_delete']);
+/** Unified batch size used across the entire send queue and UI. */
+export const OUTBOX_BATCH_SIZE = 100;
+/** Hard JSON budget per batch so oversized base64 images are sent individually without blocking 100-item batches. */
+const OUTBOX_BATCH_MAX_BYTES = 2_000_000;
+const OUTBOX_ITEM_MAX_BATCH_BYTES = 180_000;
+
+/** Legacy endpoint still supported by older Apps Script deployments for bank matches/annotations. */
+const LEGACY_BANK_BATCHABLE = new Set(['bank_match', 'bank_annotation']);
+
+/** All queue actions eligible for the unified 100-item `outbox_batch` endpoint. */
+export const OUTBOX_BATCHABLE = new Set([
+  // Tuition & financial transactions
+  'tuition_add', 'tuition_update', 'tuition_delete', 'tuition_bulk_debt',
+  'expense_add', 'expense_update', 'expense_delete', 'claim_settle',
+  'finance_transaction', 'transaction_delete', 'transaction_delete_request',
+  'transaction_delete_review', 'transaction_update', 'transaction_review',
+  // Bank reconciliation & accounts
+  'bank_match', 'bank_annotation', 'bank_unmatch', 'bank_untag',
+  'bank_rules_save', 'bank_notify',
+  'bank_account_add', 'bank_account_update', 'bank_account_delete',
+  // Students
+  'student_add', 'student_update', 'student_delete',
+  // Cheques
+  'cheque_add', 'cheque_update', 'cheque_delete',
+  'cheque_review', 'cheque_collection', 'cheque_return',
+  // Staff & payroll
+  'staff_add', 'staff_update', 'staff_delete',
+  'staff_worklog_add', 'staff_worklog_delete',
+  'payroll_add', 'payroll_delete',
+  // Admin, settings, messages, SMS logs
+  'school_add', 'school_update', 'school_delete',
+  'manager_add', 'manager_update', 'manager_delete',
+  'category_add', 'category_update', 'category_delete',
+  'message_add', 'message_delete',
+  'sms_log_add', 'sms_logs_clear',
+]);
+
 export const NON_DUPLICATING_ACTIONS = new Set([
   'tuition_update', 'expense_update', 'transaction_update', 'transaction_review',
   'transaction_delete', 'expense_delete', 'tuition_delete', 'transaction_delete_review',
   'staff_update', 'staff_delete', 'school_update', 'manager_update', 'category_update',
-  'cheque_update', 'bank_account_update', 'sms_log_add',
+  'cheque_update', 'bank_account_update', 'sms_log_add', 'student_update', 'bank_match',
+  'bank_annotation', 'bank_unmatch',
 ]);
-const FINANCIAL_BATCH_SIZE = 100;
-let batchUnsupported = false; // old backend without the bank_batch action
-let financialBatchUnsupported = false; // old backend without the outbox_batch action
+
+let bankBatchUnsupported = false; // old backend without the bank_batch action
+let outboxBatchUnsupported = false; // old backend without the outbox_batch action
+// Actions rejected by an older deployed Apps Script inside outbox_batch (tracked per action so one
+// unsupported action never disables 100-item batching for the rest of the queue).
+const unsupportedInOutboxBatch = new Set<string>();
+
+function approxEntryBytes(e: OutboxEntry): number {
+  const b64 = e.payload?.base64;
+  if (typeof b64 === 'string' && b64.length > 0) return b64.length + 1024;
+  try { return JSON.stringify(e.payload || {}).length; } catch { return 1024; }
+}
 
 /**
- * Sends queued entries in order in batches of 100. Stops at the first network/auth/lock problem so ordering
- * (student before its payments) is preserved. Server-side rejections never block the queue.
+ * Sends queued entries in strict order in unified batches of 100. Stops at the first network/auth/lock
+ * problem so ordering (e.g., student before its payments) is preserved. Server-side rejections never
+ * block the queue.
  */
 export async function drainOutbox(
   onSuccess: (entry: OutboxEntry, result: any) => void | Promise<void>,
@@ -360,14 +404,11 @@ export async function drainOutbox(
     return out;
   }
   draining = true;
-  // After one failed/unsupported batch in this drain, stop re-trying a batch before every single send
-  // (each failed batch is a full wasted round trip, which made the queue look like it goes one by one).
-  let skipFinancialBatch = false;
   try {
     const list = await loadOutbox();
     const ownerOf = (e: OutboxEntry) => String(e.owner_username || '').trim().toLowerCase();
     const totalOwnedPending = list.filter((e) => !e.failed && ownerOf(e) === account).length;
-    const totalBatches = Math.max(1, Math.ceil(totalOwnedPending / FINANCIAL_BATCH_SIZE));
+    const totalBatches = Math.max(1, Math.ceil(totalOwnedPending / OUTBOX_BATCH_SIZE));
     let batchIndex = 0;
     const attemptedThisPass = new Set<OutboxEntry>();
 
@@ -396,12 +437,24 @@ export async function drainOutbox(
       onProgress?.({ sent: out.sent, remaining, total: totalOwnedPending, batchSize, batchIndex, totalBatches });
     };
 
-    // Sends ONE batch (up to 100 items) of "financial" or "bank" entries as a single request.
+    const canUnified = (e: OutboxEntry) =>
+      !outboxBatchUnsupported &&
+      OUTBOX_BATCHABLE.has(e.action) &&
+      !unsupportedInOutboxBatch.has(e.action) &&
+      !e.acknowledged_result &&
+      approxEntryBytes(e) <= OUTBOX_ITEM_MAX_BATCH_BYTES;
+
+    const canLegacyBank = (e: OutboxEntry) =>
+      !bankBatchUnsupported &&
+      LEGACY_BANK_BATCHABLE.has(e.action) &&
+      !e.acknowledged_result &&
+      (outboxBatchUnsupported || unsupportedInOutboxBatch.has(e.action));
+
+    // Sends ONE batch (up to 100 items) as a single HTTP request.
     // Returns 'handled' when the server answered, 'stop' on a transient/global failure, and
-    // 'fallback' when the deployed script does not batch this action set (send them one by one).
-    const flushBatch = async (kind: 'financial' | 'bank', entries: OutboxEntry[]): Promise<'handled' | 'stop' | 'fallback'> => {
+    // 'fallback' when the deployed script does not support the batch endpoint or action set.
+    const flushBatch = async (endpoint: 'outbox_batch' | 'bank_batch', entries: OutboxEntry[]): Promise<'handled' | 'stop' | 'fallback'> => {
       batchIndex += 1;
-      const endpoint = kind === 'financial' ? 'outbox_batch' : 'bank_batch';
       entries.forEach((e) => inFlight.add(e.key));
       let bres: any;
       try { bres = await postToAppsScript({ action: endpoint, items: entries.map((e) => e.payload) }); }
@@ -409,6 +462,7 @@ export async function drainOutbox(
       if (bres?.success && Array.isArray(bres.results) && bres.results.length === entries.length) {
         let batchSent = 0;
         let hasRetry = false;
+        let sawUnsupportedAction = false;
         const acked: Array<{ entry: OutboxEntry; result: any }> = [];
         for (let k = 0; k < entries.length; k++) {
           const e = entries[k];
@@ -420,9 +474,10 @@ export async function drainOutbox(
             hasRetry = true;
             continue; // not processed (transient / server time budget): keep, no penalty
           } else if (r?.action && /پشتیبانی/.test(String(r?.error || ''))) {
-            // The deployed script refuses this action inside a batch: send it alone instead.
-            if (kind === 'financial') skipFinancialBatch = true; else batchUnsupported = true;
-            attemptedThisPass.add(e);
+            // Only mark THIS action unsupported so all other items continue batching at 100.
+            if (endpoint === 'outbox_batch') unsupportedInOutboxBatch.add(String(r.action));
+            else bankBatchUnsupported = true;
+            sawUnsupportedAction = true;
           } else if (r?.needs_review && !NON_DUPLICATING_ACTIONS.has(String(e.action || '').toLowerCase())) {
             e.failed = true;
             e.needs_review = true;
@@ -457,7 +512,7 @@ export async function drainOutbox(
         entries.forEach((e) => inFlight.delete(e.key));
         await persist();
         emitProgress(entries.length);
-        if (hasRetry && batchSent === 0) {
+        if (hasRetry && batchSent === 0 && !sawUnsupportedAction) {
           out.lockBusy = true;
           return 'stop';
         }
@@ -468,11 +523,9 @@ export async function drainOutbox(
       if (isAuthError(bres?.error || bres?.message)) { out.authExpired = true; return 'stop'; }
       if (isLockError(bres)) { out.lockBusy = true; return 'stop'; }
       if (/Unknown action/i.test(String(bres?.error || bres?.message || ''))) {
-        if (kind === 'financial') financialBatchUnsupported = true; else batchUnsupported = true;
-      } else if (kind === 'financial') {
-        skipFinancialBatch = true;
-      } else {
-        batchUnsupported = true;
+        if (endpoint === 'outbox_batch') outboxBatchUnsupported = true; else bankBatchUnsupported = true;
+      } else if (endpoint === 'bank_batch') {
+        bankBatchUnsupported = true;
       }
       return 'fallback';
     };
@@ -486,30 +539,31 @@ export async function drainOutbox(
         continue;
       }
 
-      const canFin = (e: OutboxEntry) => !financialBatchUnsupported && !skipFinancialBatch && FINANCIAL_BATCHABLE.has(e.action) && !e.payload?.base64;
-      const canBank = (e: OutboxEntry) => !batchUnsupported && BATCHABLE.has(e.action);
-
-      if (canFin(entry) || canBank(entry)) {
-        // Collect the contiguous run of still-batchable owned entries, group by endpoint,
-        // and send strict 100-item chunks from the head of the queue so nothing is ever skipped
-        // out of order when a chunk partially hits the server's time budget.
-        const run: OutboxEntry[] = [];
-        for (let k = i; k < list.length; k++) {
+      if (canUnified(entry)) {
+        const chunk: OutboxEntry[] = [];
+        let bytes = 0;
+        for (let k = i; k < list.length && chunk.length < OUTBOX_BATCH_SIZE; k++) {
           const c = list[k];
-          if (c.failed || attemptedThisPass.has(c) || ownerOf(c) !== account || (!canFin(c) && !canBank(c))) break;
-          run.push(c);
+          if (c.failed || attemptedThisPass.has(c) || ownerOf(c) !== account || !canUnified(c)) break;
+          const size = approxEntryBytes(c);
+          if (chunk.length > 0 && bytes + size > OUTBOX_BATCH_MAX_BYTES) break;
+          chunk.push(c);
+          bytes += size;
         }
-        const financial = run.filter(canFin);
-        const bank = run.filter(canBank);
-
-        if (financial.length > 1) {
-          const chunk = financial.slice(0, FINANCIAL_BATCH_SIZE);
-          const status = await flushBatch('financial', chunk);
+        if (chunk.length > 1) {
+          const status = await flushBatch('outbox_batch', chunk);
           if (status === 'stop') break;
           if (status === 'handled') continue;
-        } else if (financial.length === 0 && bank.length > 1) {
-          const chunk = bank.slice(0, BATCH_SIZE);
-          const status = await flushBatch('bank', chunk);
+        }
+      } else if (canLegacyBank(entry)) {
+        const chunk: OutboxEntry[] = [];
+        for (let k = i; k < list.length && chunk.length < OUTBOX_BATCH_SIZE; k++) {
+          const c = list[k];
+          if (c.failed || attemptedThisPass.has(c) || ownerOf(c) !== account || !canLegacyBank(c)) break;
+          chunk.push(c);
+        }
+        if (chunk.length > 1) {
+          const status = await flushBatch('bank_batch', chunk);
           if (status === 'stop') break;
           if (status === 'handled') continue;
         }

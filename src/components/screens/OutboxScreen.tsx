@@ -1,16 +1,31 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp, useSyncProgress } from '../../context/AppContext';
-import type { OutboxEntry } from '../../services/outbox';
+import { OUTBOX_BATCH_SIZE, type OutboxEntry } from '../../services/outbox';
 import { ArrowDown, ArrowRight, ArrowUp, GripVertical, RefreshCw, RotateCcw, CloudUpload, CheckCircle2, Trash2 } from 'lucide-react';
 
 const ACTION_TITLES: Record<string, string> = {
   student_add: 'ثبت دانش‌آموز', student_update: 'ویرایش دانش‌آموز', student_delete: 'حذف دانش‌آموز',
-  tuition_add: 'ثبت شهریه', tuition_payment: 'ثبت پرداخت شهریه', tuition_discount: 'ثبت تخفیف شهریه',
+  tuition_add: 'ثبت شهریه', tuition_update: 'ویرایش شهریه', tuition_delete: 'حذف شهریه',
+  tuition_bulk_debt: 'ثبت گروهی بدهی شهریه', tuition_payment: 'ثبت پرداخت شهریه', tuition_discount: 'ثبت تخفیف شهریه',
   expense_add: 'ثبت هزینه', expense_update: 'ویرایش هزینه', expense_delete: 'حذف هزینه',
-  finance_transaction: 'ثبت تراکنش مالی', cheque_add: 'ثبت چک', cheque_update: 'ویرایش چک',
-  petty_income_add: 'ثبت درآمد تن‌خواه', payroll_add: 'ثبت پرداخت حقوق', bank_match: 'تطبیق بانکی',
-  bank_annotation: 'یادداشت بانکی', worklog_add: 'ثبت کارکرد', manager_add: 'ثبت مدیر',
-  manager_update: 'ویرایش مدیر', school_add: 'ثبت واحد آموزشی', message_add: 'ثبت پیام',
+  claim_settle: 'تسویه طلب مدیر',
+  finance_transaction: 'ثبت تراکنش مالی', transaction_update: 'ویرایش تراکنش', transaction_delete: 'حذف تراکنش',
+  transaction_review: 'بررسی تراکنش', transaction_delete_request: 'درخواست حذف تراکنش', transaction_delete_review: 'بررسی درخواست حذف',
+  cheque_add: 'ثبت چک', cheque_update: 'ویرایش چک', cheque_delete: 'حذف چک',
+  cheque_review: 'بررسی چک', cheque_collection: 'وصول چک', cheque_return: 'عودت چک',
+  petty_income_add: 'ثبت درآمد تن‌خواه',
+  bank_match: 'تطبیق بانکی', bank_unmatch: 'لغو تطبیق بانکی', bank_annotation: 'یادداشت بانکی',
+  bank_reconcile: 'تطبیق خودکار بانک', bank_upload: 'بارگذاری صورتحساب بانک',
+  bank_untag: 'حذف برچسب بانکی', bank_rules_save: 'ذخیره قوانین بانک', bank_notify: 'اعلان بانکی',
+  bank_account_add: 'تعریف حساب بانکی', bank_account_update: 'ویرایش حساب بانکی', bank_account_delete: 'حذف حساب بانکی',
+  staff_add: 'ثبت پرسنل', staff_update: 'ویرایش پرسنل', staff_delete: 'حذف پرسنل',
+  staff_worklog_add: 'ثبت کارکرد پرسنل', staff_worklog_delete: 'حذف کارکرد پرسنل', worklog_add: 'ثبت کارکرد',
+  payroll_add: 'ثبت پرداخت حقوق', payroll_delete: 'حذف پرداخت حقوق',
+  manager_add: 'ثبت مدیر', manager_update: 'ویرایش مدیر', manager_delete: 'حذف مدیر',
+  school_add: 'ثبت واحد آموزشی', school_update: 'ویرایش واحد آموزشی', school_delete: 'حذف واحد آموزشی',
+  category_add: 'ثبت دسته هزینه', category_update: 'ویرایش دسته هزینه', category_delete: 'حذف دسته هزینه',
+  message_add: 'ثبت پیام', message_delete: 'حذف پیام',
+  sms_log_add: 'ثبت گزارش پیامک', sms_logs_clear: 'پاک‌سازی گزارش پیامک',
 };
 
 export const OutboxScreen: React.FC = () => {
@@ -31,7 +46,7 @@ export const OutboxScreen: React.FC = () => {
   const orderRef = useRef<string[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
   const [savingOrder, setSavingOrder] = useState(false);
-  const [visibleLimit, setVisibleLimit] = useState(100);
+  const [visibleLimit, setVisibleLimit] = useState(OUTBOX_BATCH_SIZE);
 
   useEffect(() => {
     const current = mine.map((entry) => entry.key);
@@ -188,7 +203,7 @@ export const OutboxScreen: React.FC = () => {
             <span className="text-xl font-black text-amber-950">{pendingCount.toLocaleString('fa-IR')}</span>
             {pendingCount > 0 && (
               <span className="text-[11px] text-amber-800 font-bold">
-                ({Math.ceil(pendingCount / 100).toLocaleString('fa-IR')} بسته ۱۰۰ تایی)
+                ({Math.ceil(pendingCount / OUTBOX_BATCH_SIZE).toLocaleString('fa-IR')} بسته {OUTBOX_BATCH_SIZE.toLocaleString('fa-IR')} تایی)
               </span>
             )}
           </div>
@@ -293,10 +308,10 @@ export const OutboxScreen: React.FC = () => {
           {orderedEntries.length > visibleLimit && (
             <button
               type="button"
-              onClick={() => setVisibleLimit((n) => n + 100)}
+              onClick={() => setVisibleLimit((n) => n + OUTBOX_BATCH_SIZE)}
               className="w-full rounded-xl border border-purple-200 bg-purple-50 py-2.5 text-xs font-bold text-[#62205f]"
             >
-              نمایش ۱۰۰ مورد بعدی ({(orderedEntries.length - visibleLimit).toLocaleString('fa-IR')} مورد دیگر)
+              نمایش {OUTBOX_BATCH_SIZE.toLocaleString('fa-IR')} مورد بعدی ({(orderedEntries.length - visibleLimit).toLocaleString('fa-IR')} مورد دیگر)
             </button>
           )}
         </div>
