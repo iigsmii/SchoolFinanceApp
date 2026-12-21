@@ -551,10 +551,11 @@ export const StaffScreen: React.FC = () => {
       setStaffError('شماره تلفن همراه باید ۱۱ رقمی و با ۰ شروع شود.');
       return;
     }
-    const hireYear = Number(latinDigits(staffHireYear).replace(/\D/g, ''));
-    if (!Number.isInteger(hireYear) || hireYear < 1382 || hireYear > 1410) {
+    const cleanedHireYear = latinDigits(staffHireYear).replace(/\D/g, '');
+    const hireYear = cleanedHireYear ? Number(cleanedHireYear) : undefined;
+    if (hireYear !== undefined && (!Number.isInteger(hireYear) || hireYear < 1382 || hireYear > 1410)) {
       setFormTab('basic');
-      setStaffError('سال استخدام در مدرسه (۱۳۸۲ تا ۱۴۱۰) را انتخاب کنید.');
+      setStaffError('سال استخدام در مدرسه باید بین ۱۳۸۲ تا ۱۴۱۰ باشد.');
       return;
     }
 
@@ -2110,7 +2111,7 @@ export const StaffScreen: React.FC = () => {
 
                       <div>
                         <label className="block text-xs font-bold text-[#341648] mb-1">
-                          سال استخدام در مدرسه <span className="text-rose-500">*</span>
+                          سال استخدام در مدرسه <span className="text-gray-400 font-normal">(اختیاری)</span>
                         </label>
                         <select
                           value={staffHireYear}
@@ -2119,7 +2120,7 @@ export const StaffScreen: React.FC = () => {
                             !staffHireYear && staffError.includes('استخدام') ? 'border-rose-400 bg-rose-50/40' : 'border-[#e5dde8]'
                           }`}
                         >
-                          <option value="">انتخاب سال (الزامی)</option>
+                          <option value="">انتخاب سال (اختیاری)</option>
                           {Array.from({ length: 29 }, (_, index) => 1382 + index).map((year) => (
                             <option key={year} value={year}>
                               {year.toLocaleString('fa-IR', { useGrouping: false })}
