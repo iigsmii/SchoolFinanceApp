@@ -28,7 +28,8 @@ function normalizeDateToken(text: string): string {
 }
 
 function cleanToken(t: DigitToken): string | null {
-  // a date has its own sanity check (month 1-12, day 1-31), so it may be read a little less certainly
+  // a date has its own sanity check (month 1-12, day 1-31) and is only used when the amount or tracking code was
+  // read too (see scanFromDigitRead), so it may be read a little less certainly
   const dm = /^(\d{2,4})\/(\d{1,2})\/(\d{1,2})$/.exec(t.text.trim());
   const dateLike = !!dm && Number(dm[2]) >= 1 && Number(dm[2]) <= 12 && Number(dm[3]) >= 1 && Number(dm[3]) <= 31;
   if (t.minConf < (dateLike ? 0.6 : MIN_TOKEN_CONF)) return null;

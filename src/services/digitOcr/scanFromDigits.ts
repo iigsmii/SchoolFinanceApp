@@ -56,6 +56,16 @@ function fallbackAmount(read: DigitReceiptRead): number {
 
 /** Turns the digit-reader output into a receipt scan (amount, date, time, tracking code, method...). */
 export function scanFromDigitRead(read: DigitReceiptRead): ReceiptScan {
+  const scan = scanFromDigitReadRaw(read);
+  // A date or time alone, without the amount or the tracking code, is almost always a misread of a slip the reader
+  // cannot handle (e.g. dot-matrix print): fill nothing rather than something wrong.
+  if (!scan.amountRial && !scan.trackingCode) {
+    return { ...scan, jalaliDate: '', time: '', secondaryCode: '', isReceipt: false, confidence: 'low' } as ReceiptScan;
+  }
+  return scan;
+}
+
+function scanFromDigitReadRaw(read: DigitReceiptRead): ReceiptScan {
   let scan = parseReceiptOcrText(read.text);
   if (!scan.amountRial) {
     const amount = fallbackAmount(read);
