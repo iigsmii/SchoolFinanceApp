@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Header } from '../Header';
 import SchoolSelect from '../SchoolSelect';
 import { useApp } from '../../context/AppContext';
+import { useBackClose } from '../../hooks/useBackClose';
 import { Student } from '../../types';
 import {
   formatSmsSentAt,
@@ -29,6 +30,7 @@ export const AnnouncementsScreen: React.FC = () => {
   const [provider, setProvider] = useState<'sim' | 'panel'>('sim');
   const [message, setMessage] = useState('');
   const [confirmed, setConfirmed] = useState(false);
+  useBackClose(confirmed, () => setConfirmed(false));
   const [queue, setQueue] = useState<ReturnType<typeof groupSmsByMessage<{ student: Student; phone: string; who: 'mother' | 'father' }>> | null>(null);
   const [tab, setTab] = useState<'compose' | 'history'>('compose');
   const [notice, setNotice] = useState('');

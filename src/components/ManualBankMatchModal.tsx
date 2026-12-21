@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Link2, X } from 'lucide-react';
 import type { BankTransaction, Transaction } from '../types';
 import { formatRial, jalaliFromGregorian } from '../utils/jalali';
 import { isoDayOf, manualMatchCandidates, shiftIsoDay } from '../utils/manualBankMatch';
+import { useBackClose } from '../hooks/useBackClose';
 
 interface Props {
   transaction: Transaction;
@@ -14,6 +15,7 @@ interface Props {
 
 /** Lists the bank rows of the payment's day (and neighbouring days) so a senior manager can link one by hand. */
 export const ManualBankMatchModal: React.FC<Props> = ({ transaction, bankRows, schoolName, onPick, onClose }) => {
+  useBackClose(true, onClose);
   const [day, setDay] = useState(isoDayOf(transaction.date));
   const [onlySameAmount, setOnlySameAmount] = useState(false);
 

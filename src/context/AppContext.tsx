@@ -775,28 +775,44 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const [dashboardHubTab, setDashboardHubTab] = useState<'finance' | 'bank' | 'people' | 'admin'>('finance');
   const [screenHistory, setScreenHistory] = useState<ScreenType[]>([]);
   const screenHistoryRef = useRef<ScreenType[]>([]);
+  const screenScrollHistoryRef = useRef<number[]>([]);
   const [showExitModal, setShowExitModal] = useState<boolean>(false);
+
+  const restoreScrollPosition = (top: number) => {
+    if (typeof window === 'undefined') return;
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: Math.max(0, top), behavior: 'auto' });
+    });
+  };
 
   const resetNavigationToDashboard = () => {
     screenHistoryRef.current = [];
+    screenScrollHistoryRef.current = [];
     currentScreenRef.current = 'dashboard';
     setScreenHistory([]);
     setCurrentScreenState('dashboard');
     setDashboardHubTab('finance');
     setShowExitModal(false);
+    restoreScrollPosition(0);
   };
 
-  // Central navigation stack: every screen transition records its origin.
+  // Central navigation stack: every screen transition records its origin and scroll position.
   // Refs keep Back deterministic even across async transitions or rapid Android hardware events.
   const setCurrentScreen = (newScreen: ScreenType) => {
     const prev = currentScreenRef.current;
     if (prev === newScreen) return;
+    const prevScroll = typeof window !== 'undefined'
+      ? Math.max(window.scrollY || 0, document.documentElement.scrollTop || 0, document.body.scrollTop || 0)
+      : 0;
     const nextHistory = [...screenHistoryRef.current, prev].slice(-40);
+    const nextScrollHistory = [...screenScrollHistoryRef.current, prevScroll].slice(-40);
     screenHistoryRef.current = nextHistory;
+    screenScrollHistoryRef.current = nextScrollHistory;
     currentScreenRef.current = newScreen;
     setScreenHistory(nextHistory);
     setCurrentScreenState(newScreen);
     setShowExitModal(false);
+    restoreScrollPosition(0);
   };
 
   const goBack = () => {
@@ -804,14 +820,19 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     const history = screenHistoryRef.current;
     if (history.length > 0) {
       const previousScreen = history[history.length - 1];
+      const previousScroll = screenScrollHistoryRef.current[screenScrollHistoryRef.current.length - 1] || 0;
       const nextHistory = history.slice(0, -1);
+      const nextScrollHistory = screenScrollHistoryRef.current.slice(0, -1);
       screenHistoryRef.current = nextHistory;
+      screenScrollHistoryRef.current = nextScrollHistory;
       currentScreenRef.current = previousScreen;
       setScreenHistory(nextHistory);
       setCurrentScreenState(previousScreen);
+      restoreScrollPosition(previousScroll);
     } else if (currentScreenRef.current !== 'dashboard') {
       currentScreenRef.current = 'dashboard';
       setCurrentScreenState('dashboard');
+      restoreScrollPosition(0);
     } else {
       setShowExitModal(true);
     }

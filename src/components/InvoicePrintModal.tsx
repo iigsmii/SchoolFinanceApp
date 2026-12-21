@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -8,6 +8,7 @@ import { jalaliFromGregorian, todayJalali, formatRial } from '../utils/jalali';
 import { calculateStudentTuitionBalance } from '../utils/debt';
 import { Printer, X, PenTool, MessageSquare, LoaderCircle, AlertCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useBackClose } from '../hooks/useBackClose';
 import { SignatureUploader } from './SignatureUploader';
 import { composeSms } from '../services/nativeSms';
 
@@ -111,14 +112,8 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
   const [hadithRandomSeed] = useState(() => Math.random());
   const [securityCode] = useState(() => `SF-${student.id}-${Date.now().toString(36).toUpperCase()}`);
 
-  useEffect(() => {
-    const handleAppBack = () => {
-      if (showSignatureModal) setShowSignatureModal(false);
-      else onClose();
-    };
-    window.addEventListener('app:back', handleAppBack);
-    return () => window.removeEventListener('app:back', handleAppBack);
-  }, [showSignatureModal, onClose]);
+  useBackClose(true, onClose);
+  useBackClose(showSignatureModal, () => setShowSignatureModal(false));
 
   const loadPdfScript = (src: string, test: () => boolean) => new Promise<void>((resolve, reject) => {
     if (test()) { resolve(); return; }

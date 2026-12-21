@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { runTopBackHandler } from './hooks/useBackClose';
+import { runTopBackHandler, useBackClose } from './hooks/useBackClose';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { useApp } from './context/AppContext';
@@ -101,6 +101,8 @@ export const App: React.FC = () => {
     goBackRef.current = goBack;
   }, [goBack]);
 
+  useBackClose(showExitModal, () => setShowExitModal(false));
+
   useEffect(() => {
     void markDeltaBundleHealthy();
   }, []);
@@ -118,32 +120,26 @@ export const App: React.FC = () => {
 
     installBrowserGuard();
     let handlingBack = false;
-    const dispatchBack = () => {
+    const dispatchBack = (fromPopState: boolean) => {
       if (handlingBack) return;
       handlingBack = true;
       try {
-        // The top-most open modal/preview closes first; Back only leaves the screen when none is open.
+        // The top-most open modal/preview/sub-view closes first; Back only leaves the screen when none is open.
         if (runTopBackHandler()) return;
-        // Legacy dialogs that listen for app:back themselves.
-        const overlay = document.querySelector('.invoice-print-root');
-        if (overlay) {
-          window.dispatchEvent(new Event('app:back'));
-          return;
-        }
         goBackRef.current();
       } finally {
-        installBrowserGuard();
+        if (fromPopState) installBrowserGuard();
         queueMicrotask(() => { handlingBack = false; });
       }
     };
 
-    const handlePopState = () => dispatchBack();
+    const handlePopState = () => dispatchBack(true);
     window.addEventListener('popstate', handlePopState);
 
     let listenerHandle: { remove: () => Promise<void> | void } | undefined;
     let disposed = false;
     // App.addListener is backed by the native Android plugin after cap sync.
-    CapacitorApp.addListener('backButton', () => dispatchBack())
+    CapacitorApp.addListener('backButton', () => dispatchBack(false))
       .then((handle) => {
         if (disposed) {
           void handle.remove();

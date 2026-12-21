@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
 import SchoolSelect from '../SchoolSelect';
 import { useApp, useSyncProgress } from '../../context/AppContext';
+import { useBackClose } from '../../hooks/useBackClose';
 import { matchesStudentSearch } from '../../utils/studentSearch';
 import { DashboardClock } from '../DashboardClock';
 import { FailedSyncDialog } from '../FailedSyncDialog';
@@ -152,6 +153,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
 
   const [reauthOpen, setReauthOpen] = useState(false);
+  useBackClose(reauthOpen, () => { if (!reauthBusy) setReauthOpen(false); });
   const [reauthPassword, setReauthPassword] = useState('');
   const [reauthBusy, setReauthBusy] = useState(false);
   const [reauthError, setReauthError] = useState('');
@@ -247,12 +249,12 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
 
   const baseStudents = useMemo(() => {
     if (isSenior) return students;
-    return students.filter((s) => s.school_id === currentUser?.school_id);
+    return students.filter((s) => Number(s.school_id) === Number(currentUser?.school_id));
   }, [students, isSenior, currentUser]);
 
   const financialStudents = useMemo(() => {
-    if (selectedFinancialSchoolId === 0) return baseStudents;
-    return baseStudents.filter((s) => s.school_id === selectedFinancialSchoolId);
+    if (Number(selectedFinancialSchoolId) === 0) return baseStudents;
+    return baseStudents.filter((s) => Number(s.school_id) === Number(selectedFinancialSchoolId));
   }, [baseStudents, selectedFinancialSchoolId]);
 
   const financialStudentIds = useMemo(
@@ -1819,13 +1821,13 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {schools.filter((school) => school.active).map((school) => {
-                      const schoolTransactions = transactions.filter((t) => t.school_id === school.id && t.review_status !== 'rejected');
+                      const schoolTransactions = transactions.filter((t) => Number(t.school_id) === Number(school.id) && t.review_status !== 'rejected');
                       const assigned = schoolTransactions.filter((t) => t.kind === 'شهریه_بدهی').reduce((sum, t) => sum + (t.debit || 0), 0);
                       const collected = schoolTransactions.filter((t) => t.kind === 'شهریه').reduce((sum, t) => sum + (t.credit || 0), 0);
                       const contributions = schoolTransactions.filter((t) => t.kind === 'کمک به مجموعه').reduce((sum, t) => sum + (t.credit || t.amount || 0), 0);
                       const expenses = schoolTransactions.filter((t) => t.kind === 'هزینه').reduce((sum, t) => sum + (t.debit || t.amount || 0), 0);
                       const outstanding = students
-                        .filter((student) => student.school_id === school.id)
+                        .filter((student) => Number(student.school_id) === Number(school.id))
                         .reduce((sum, student) => sum + Math.max(0, getStudentBalance(student.id).balance), 0);
                       const rate = assigned > 0 ? Math.min(100, Math.round((collected / assigned) * 100)) : 100;
                       return (

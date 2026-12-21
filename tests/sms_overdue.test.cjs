@@ -51,7 +51,7 @@ const baseStudent = {
   parsian_code: '67-101',
 };
 
-test('calculateStudentOverdue ages the unpaid balance from the installment due date', () => {
+test('calculateStudentOverdue ages the unpaid balance from the last approved payment date', () => {
   const txs = [
     { id: 1, student_id: 101, school_id: 1, kind: 'شهریه_بدهی', amount: 10000000, debit: 10000000, date: '2026-01-01', description: 'شهریه سالانه', review_status: 'approved' },
     { id: 2, student_id: 101, school_id: 1, kind: 'شهریه', amount: 2000000, credit: 2000000, date: '2026-01-15', description: 'قسط اول', review_status: 'approved' },
@@ -63,9 +63,9 @@ test('calculateStudentOverdue ages the unpaid balance from the installment due d
   const info = calculateStudentOverdue(baseStudent, txs, undefined, '2026-02-11');
   assert.equal(info.balance, 5000000);
   assert.equal(info.overdueAmount, 5000000);
-  assert.equal(info.usedLastPayment, false);
+  assert.equal(info.usedLastPayment, true);
   assert.equal(info.lastPaymentDate, '2026-02-01');
-  assert.equal(info.overdueDays, 41);
+  assert.equal(info.overdueDays, 10);
 });
 
 test('future installments are not overdue even when an earlier small payment exists', () => {

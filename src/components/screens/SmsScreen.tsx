@@ -139,7 +139,7 @@ export const SmsScreen: React.FC = () => {
     return students.filter((s) => {
       if (s.active === false) return false;
       if (selectedSchoolId !== 0 && Number(s.school_id) !== Number(selectedSchoolId)) return false;
-      if (targetGrade !== 'all' && s.grade !== targetGrade) return false;
+      if (targetGrade !== 'all' && String(s.grade || '').trim() !== targetGrade) return false;
       if (targetRecipient === 'mothers' && !isValidMobilePhone(s.mother_phone)) return false;
       if (targetRecipient === 'fathers' && !isValidMobilePhone(s.father_phone || s.phone)) return false;
 

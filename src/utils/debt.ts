@@ -236,7 +236,7 @@ export function calculateStudentOverdue(
     }
   }
 
-  // Keep last-payment metadata for display only; it does not reset an installment's due date.
+  // Measure overdue age from the last approved payment date when present; otherwise fall back to the oldest unpaid debt date.
   const paymentTxs = studentTxs
     .filter((t) => t.kind === 'شهریه' && toTuitionAmount(t.credit ?? t.amount) > 0 && !!String(t.date || '').trim())
     .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
@@ -244,8 +244,8 @@ export function calculateStudentOverdue(
   const lastPaymentDate = paymentTxs.length > 0
     ? String(paymentTxs[paymentTxs.length - 1].date).slice(0, 10)
     : undefined;
-  const usedLastPayment = false;
-  const baseDate = oldestOverdueDate || oldestUnpaidDate;
+  const usedLastPayment = Boolean(lastPaymentDate);
+  const baseDate = lastPaymentDate || oldestOverdueDate || oldestUnpaidDate;
   const baseMs = isoUtcMs(baseDate);
   const diffDays = overdueAmount > 0 && Number.isFinite(todayMs) && Number.isFinite(baseMs)
     ? Math.max(0, Math.floor((todayMs - baseMs) / 86400000))

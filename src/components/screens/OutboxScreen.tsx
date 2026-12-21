@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp, useSyncProgress } from '../../context/AppContext';
 import type { OutboxEntry } from '../../services/outbox';
-import { ArrowDown, ArrowUp, GripVertical, RefreshCw, RotateCcw, CloudUpload, CheckCircle2, ChevronRight, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, GripVertical, RefreshCw, RotateCcw, CloudUpload, CheckCircle2, Trash2 } from 'lucide-react';
 
 const ACTION_TITLES: Record<string, string> = {
   student_add: 'ثبت دانش‌آموز', student_update: 'ویرایش دانش‌آموز', student_delete: 'حذف دانش‌آموز',
@@ -173,7 +173,7 @@ export const OutboxScreen: React.FC = () => {
     <div className="max-w-3xl mx-auto px-3 sm:px-4 py-4 space-y-4" dir="rtl">
       <header className="flex items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2"><button type="button" onClick={goBack} className="rounded-lg border border-gray-200 p-2 min-w-[40px] min-h-[40px] flex items-center justify-center text-gray-600 hover:bg-white" aria-label="بازگشت به صفحه قبل"><ChevronRight className="w-4 h-4" /></button><h1 className="text-lg font-black text-[#341648]">صف ارسال اطلاعات</h1></div>
+          <div className="flex items-center gap-2"><button type="button" onClick={goBack} className="rounded-lg border border-gray-200 p-2 min-w-[40px] min-h-[40px] flex items-center justify-center text-gray-600 hover:bg-white" aria-label="بازگشت به صفحه قبل"><ArrowRight className="w-4 h-4" /></button><h1 className="text-lg font-black text-[#341648]">صف ارسال اطلاعات</h1></div>
           <p className="text-xs text-gray-500 mt-1">فقط تغییرات ثبت‌شده با حساب کاربری شما در این گوشی نمایش داده می‌شود.</p>
         </div>
         <button type="button" onClick={() => void syncWithGoogleSheets()} disabled={syncStatus === 'syncing'} className="shrink-0 flex items-center gap-1.5 rounded-xl bg-[#62205f] text-white px-3 py-2 text-xs font-bold disabled:opacity-50">

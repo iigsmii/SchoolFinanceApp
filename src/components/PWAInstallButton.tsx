@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { useBackClose } from '../hooks/useBackClose';
 import { Download, Smartphone, X } from 'lucide-react';
 
 export const PWAInstallButton: React.FC<{ variant?: 'header' | 'banner' }> = ({ variant = 'header' }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  useBackClose(showIOSGuide, () => setShowIOSGuide(false));
 
   // If already running as an installed PWA, hide the button
   if (isInstalled) {

@@ -115,7 +115,6 @@ export const TransactionsScreen: React.FC = () => {
   const rejectModalIsDeleteRequest = rejectModalTx?.review_status === 'delete_pending';
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [manualMatchTx, setManualMatchTx] = useState<Transaction | null>(null);
-  useBackClose(!!manualMatchTx, () => setManualMatchTx(null));
   const [isContributionModalOpen, setIsContributionModalOpen] = useState(false);
 
   // مدیر ارشد می‌تواند همه مدارس یا یک مدرسه مشخص را ببیند؛ سایر کاربران همیشه فقط مدرسه خودشان را می‌بینند.
