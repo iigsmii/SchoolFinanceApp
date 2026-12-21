@@ -206,10 +206,10 @@ export const LoginScreen: React.FC = () => {
           <div className="inline-flex items-center justify-center mb-2 transition-transform duration-300 hover:scale-105">
             <img src="/app-logo.jpg" alt="لوگوی سامانه" className="w-16 h-16 rounded-2xl object-contain shadow-lg bg-white border border-[#e5dde8]" />
           </div>
-          <h1 className="text-lg sm:text-xl font-extrabold text-[#341648] leading-relaxed">
+          <h1 className="whitespace-nowrap text-[clamp(0.72rem,3.5vw,1.25rem)] font-extrabold tracking-tight text-[#341648] leading-relaxed">
             سامانه‌ی یکپارچه حسابداری مدارس و زیرمجموعه‌های
           </h1>
-          <div className="mt-0.5 text-[1.8rem] sm:text-3xl font-black font-neyrizi leading-tight text-[#bd8618]">
+          <div className="mt-0.5 text-[1.8rem] sm:text-3xl font-black font-neyrizi leading-tight text-[#bd8618]" style={{ wordSpacing: "-0.12em", letterSpacing: "-0.035em" }}>
             مدرسة القرآن الکریم شهرضا
           </div>
         </div>
@@ -415,7 +415,7 @@ export const LoginScreen: React.FC = () => {
           </form>
         </div>
 
-        <p className="mx-auto max-w-sm px-3 text-center text-[9px] leading-4 text-gray-400/90">
+        <p className="mx-auto max-w-sm px-3 text-center text-[9px] leading-4 text-gray-500/90">
           این نرم‌افزار با تلاش واحد مالی و حسابداری مدرسة القرآن الکریم شهرضا طراحی و توسعه یافته است؛ با هدف سامان‌دهی و تسهیل فرایندهای مالی مجموعه.
         </p>
       </div>
