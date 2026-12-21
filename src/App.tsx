@@ -52,6 +52,13 @@ export const App: React.FC = () => {
   const touchStartY = useRef<number | null>(null);
   const pullTriggered = useRef(false);
 
+  const syncRef = useRef(syncWithGoogleSheets);
+  const sheetIdRef = useRef(spreadsheetId);
+  const syncStatusRef = useRef(syncStatus);
+  syncRef.current = syncWithGoogleSheets;
+  sheetIdRef.current = spreadsheetId;
+  syncStatusRef.current = syncStatus;
+
   // Pull down from the top of the page to refresh cloud data and drain pending syncs.
   useEffect(() => {
     const getScrollTop = () => Math.max(
@@ -68,10 +75,10 @@ export const App: React.FC = () => {
       if (touchStartY.current === null || pullTriggered.current) return;
       const distance = event.changedTouches[0].clientY - touchStartY.current;
       touchStartY.current = null;
-      if (distance < 85 || getScrollTop() > 2 || syncStatus === 'syncing') return;
+      if (distance < 85 || getScrollTop() > 2 || syncStatusRef.current === 'syncing') return;
       pullTriggered.current = true;
       setPullRefreshing(true);
-      void syncWithGoogleSheets(spreadsheetId)
+      void syncRef.current(sheetIdRef.current)
         .catch((error) => console.warn('Pull-to-refresh sync failed:', error))
         .finally(() => setPullRefreshing(false));
     };
@@ -84,7 +91,7 @@ export const App: React.FC = () => {
       document.removeEventListener('touchend', onTouchEnd);
       document.removeEventListener('touchcancel', onTouchCancel);
     };
-  }, [syncWithGoogleSheets, spreadsheetId, syncStatus]);
+  }, []);
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
 
@@ -231,11 +238,11 @@ export const App: React.FC = () => {
 
   return (
     <div
-      className="min-h-screen animate-in fade-in zoom-in-[0.98] duration-500 ease-out transition-colors"
+      className="min-h-screen transition-colors"
       style={{ backgroundColor: theme.pageBg }}
     >
       {pullRefreshing && (
-        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[90] rounded-full bg-white/95 shadow-lg border border-slate-200 px-4 py-2 flex items-center gap-2 text-xs font-bold text-slate-700">
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[90] rounded-full bg-white shadow-lg border border-slate-200 px-4 py-2 flex items-center gap-2 text-xs font-bold text-slate-700">
           <span className="w-4 h-4 rounded-full border-2 border-slate-300 border-t-indigo-600 animate-spin" />
           در حال همگام‌سازی و تازه‌سازی...
         </div>
@@ -244,7 +251,7 @@ export const App: React.FC = () => {
 
       {/* Confirmation Modal when user presses Back on Dashboard to Exit App */}
       {showExitModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-in fade-in duration-150">
           <div
             className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border text-center space-y-4"
             style={{ borderColor: theme.borderSubtle }}

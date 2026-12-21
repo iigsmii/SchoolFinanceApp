@@ -53,6 +53,7 @@ export interface SheetLoadResult {
   activityLogs?: any[];
   smsLogs?: SmsLog[];
   announcementSmsLogs?: AnnouncementSmsLog[];
+  claimSettlements?: ClaimSettlement[];
   stats: {
     studentsCount: number;
     transactionsCount: number;
@@ -1051,6 +1052,7 @@ export const loadDataFromAppsScript = async (
     { key: 'smsLogs', action: 'sms_logs', label: 'سابقه پیامک‌ها' },
     { key: 'managers', action: 'managers', label: 'مدیران', seniorOnly: true },
     { key: 'bankAccounts', action: 'bank_accounts', label: 'حساب‌های بانکی', seniorOnly: true },
+    { key: 'claimSettlements', action: 'claim_settlements', label: 'سابقه تسویه طلب' },
   ];
 
   const fetchBankChunked = async (): Promise<{ data?: any[]; auth?: string; net?: { kind: NetErrorKind; message: string }; serverError?: string }> => {
@@ -1405,7 +1407,7 @@ export const loadDataFromAppsScript = async (
       bank_transaction_id: l.bank_transaction_id !== '' && l.bank_transaction_id !== undefined ? Number(l.bank_transaction_id) : undefined,
       registered_by: l.created_by,
       reconciled: truthy(l.reconciled),
-      review_status: isClaimSettlement ? 'approved' : resolveReviewStatus(l),
+      review_status: resolveReviewStatus(l),
       rejection_reason: l.rejection_reason || undefined,
       attachment_url: imgUrl,
     });
@@ -1585,6 +1587,25 @@ export const loadDataFromAppsScript = async (
       notes: a.notes || undefined, created_at: a.created_at || undefined,
     })),
     activityLogs: Array.isArray(rawData.activityLogs) ? rawData.activityLogs : undefined,
+    claimSettlements: Array.isArray(rawData.claimSettlements)
+      ? rawData.claimSettlements.map((cs: any): ClaimSettlement => ({
+          id: cs.id,
+          date: dateFromExcelSerial(cs.date) || String(cs.date || ''),
+          school_id: cs.school_id !== '' && cs.school_id !== undefined ? cs.school_id : undefined,
+          manager_id: cs.manager_id,
+          manager_name: cs.manager_name ? String(cs.manager_name) : undefined,
+          amount: parseSheetAmount(cs.amount),
+          tracking_code: cs.tracking_code ? String(cs.tracking_code) : undefined,
+          expense_ids: Array.isArray(cs.expense_ids)
+            ? cs.expense_ids.map((x: any) => String(x).trim()).filter(Boolean)
+            : String(cs.expense_ids || '').split(',').map((x) => x.trim()).filter(Boolean),
+          note: cs.note ? String(cs.note) : undefined,
+          transaction_id: cs.transaction_id !== undefined && cs.transaction_id !== '' ? Number(cs.transaction_id) : undefined,
+          bank_transaction_id: cs.bank_transaction_id !== undefined && cs.bank_transaction_id !== '' ? Number(cs.bank_transaction_id) : undefined,
+          reconciled: cs.reconciled !== undefined ? truthy(cs.reconciled) : undefined,
+          attachment_url: cs.attachment_url || cs.image_url || undefined,
+        }))
+      : undefined,
     smsLogs: Array.isArray(rawData.smsLogs)
       ? rawData.smsLogs
           .filter((r: any) => String(r.kind || 'tuition') !== 'announcement')

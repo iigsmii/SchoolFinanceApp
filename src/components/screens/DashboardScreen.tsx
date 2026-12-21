@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
 import SchoolSelect from '../SchoolSelect';
-import { useApp } from '../../context/AppContext';
+import { useApp, useSyncProgress } from '../../context/AppContext';
 import { matchesStudentSearch } from '../../utils/studentSearch';
 import { DashboardClock } from '../DashboardClock';
 import { FailedSyncDialog } from '../FailedSyncDialog';
@@ -100,6 +100,24 @@ interface DockItem {
   badgeTone?: 'amber' | 'rose' | 'purple';
 }
 
+const DashboardSyncStrip: React.FC = React.memo(() => {
+  const { syncProgress, syncStageText } = useSyncProgress();
+  return (
+    <div className="rounded-2xl px-3.5 py-2 bg-amber-50 border border-amber-200 space-y-1.5" dir="rtl">
+      <div className="flex items-center justify-between text-[11px] text-amber-900 font-bold">
+        <span>{syncStageText || 'در حال همگام‌سازی داده‌ها...'}</span>
+        <span className="tabular-nums">{toPersianDigits(syncProgress)}٪</span>
+      </div>
+      <div className="w-full h-1.5 bg-amber-200/70 rounded-full overflow-hidden">
+        <div
+          className="h-full bg-amber-600 transition-transform duration-300 origin-right rounded-full"
+          style={{ transform: `scaleX(${Math.max(0.06, Math.min(1, syncProgress / 100))})` }}
+        />
+      </div>
+    </div>
+  );
+});
+
 export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overviewOnly = false }) => {
   const {
     currentUser,
@@ -115,8 +133,6 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
     bankTransactions,
     getStudentBalance,
     syncStatus,
-    syncProgress,
-    syncStageText,
     syncError,
     pendingSyncCount,
     failedSyncItems,
@@ -376,10 +392,16 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
       .sort((a, b) => b.debt - a.debt);
   }, [debtorsList]);
 
-  const gradeFilteredDebtors = selectedDebtorGrade === 'all'
-    ? debtorsList
-    : debtorsList.filter((item) => item.student.grade === selectedDebtorGrade);
-  const displayedDebtors = showAllDebtors ? gradeFilteredDebtors : gradeFilteredDebtors.slice(0, 5);
+  const gradeFilteredDebtors = useMemo(
+    () => (selectedDebtorGrade === 'all'
+      ? debtorsList
+      : debtorsList.filter((item) => item.student.grade === selectedDebtorGrade)),
+    [debtorsList, selectedDebtorGrade]
+  );
+  const displayedDebtors = useMemo(
+    () => (showAllDebtors ? gradeFilteredDebtors : gradeFilteredDebtors.slice(0, 5)),
+    [showAllDebtors, gradeFilteredDebtors]
+  );
 
   const hubTabs: Array<{ id: HubTabId; label: string; items: DockItem[] }> = useMemo(() => {
     const outboxTotal = pendingSyncCount + failedSyncItems.length;
@@ -752,20 +774,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
           </header>
 
           {/* Compact Progress Strip while syncing */}
-          {syncStatus === 'syncing' && (
-            <div className="rounded-2xl px-3.5 py-2 bg-amber-50 border border-amber-200 space-y-1.5" dir="rtl">
-              <div className="flex items-center justify-between text-[11px] text-amber-900 font-bold">
-                <span>{syncStageText || 'در حال همگام‌سازی داده‌ها...'}</span>
-                <span className="tabular-nums">{toPersianDigits(syncProgress)}٪</span>
-              </div>
-              <div className="w-full h-1.5 bg-amber-200/70 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-amber-600 transition-all duration-300 rounded-full"
-                  style={{ width: `${Math.max(6, syncProgress)}%` }}
-                />
-              </div>
-            </div>
-          )}
+          {syncStatus === 'syncing' && <DashboardSyncStrip />}
 
           {/* Toast Notices */}
           {contributionSuccessNotice && (
@@ -1732,7 +1741,7 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                         formatter={(val: any) => [`${formatRial(Number(val) * 1000000)} ریال`, 'مبلغ']}
                         contentStyle={{ borderRadius: '12px', fontSize: '11px', textAlign: 'right', direction: 'rtl' }}
                       />
-                      <Bar dataKey="amount" radius={[6, 6, 0, 0]}>
+                      <Bar dataKey="amount" radius={[6, 6, 0, 0]} isAnimationActive={false}>
                         {financialMetrics.comparisonData.map((entry, index) => (
                           <Cell key={`cell-${index}`} fill={entry.color} />
                         ))}

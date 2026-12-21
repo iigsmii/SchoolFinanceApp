@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useMemo, useSyncExternalStore } from 'react';
 import {
   User,
   School,
@@ -18,6 +18,7 @@ import {
   PayrollPayment,
   BankAccount,
   ManagerFeedback,
+  ClaimSettlement,
 } from '../types';
 import { normalizeSmsPhone } from '../services/nativeSms';
 import {
@@ -103,6 +104,7 @@ import {
   buildPayrollPayload,
   attachmentUploadFields,
   isDataUrl,
+  apiClaimSettlements,
 } from '../services/googleSheets';
 import {
   enqueue,
@@ -234,8 +236,6 @@ interface AppContextType {
   webAppUrl: string;
   setWebAppUrl: (url: string) => void;
   syncStatus: 'idle' | 'syncing' | 'synced' | 'error';
-  syncProgress: number;
-  syncStageText: string;
   syncError: string | null;
   lastSyncTime: string | null;
   connectWithGoogle: () => Promise<boolean>;
@@ -244,6 +244,8 @@ interface AppContextType {
   /** تازه‌سازی سریع فقط بانک و حساب‌های بانکی (بدون همگام‌سازی کامل)؛ هنگام باز شدن صفحه‌های بانک صدا زده می‌شود. */
   refreshBankData: (opts?: { force?: boolean }) => Promise<boolean>;
   refreshStaffData: (opts?: { force?: boolean }) => Promise<boolean>;
+  claimSettlements: ClaimSettlement[];
+  refreshClaimSettlements: (opts?: { force?: boolean }) => Promise<boolean>;
   pendingSyncCount: number;
   outboxEntries: OutboxEntry[];
   reorderMyOutbox: (orderedKeys: string[]) => Promise<boolean>;
@@ -433,6 +435,31 @@ export const DEFAULT_SMS_CONFIG: SmsConfig = {
 
 const AppContext = createContext<AppContextType | null>(null);
 
+// High-frequency sync progress lives outside AppContext so progress ticks never re-render the whole app tree.
+type SyncProgressState = { syncProgress: number; syncStageText: string };
+let syncProgressState: SyncProgressState = { syncProgress: 0, syncStageText: '' };
+const syncProgressListeners = new Set<() => void>();
+const emitSyncProgress = () => {
+  syncProgressListeners.forEach((fn) => fn());
+};
+const setSyncProgress = (pct: number) => {
+  if (syncProgressState.syncProgress === pct) return;
+  syncProgressState = { ...syncProgressState, syncProgress: pct };
+  emitSyncProgress();
+};
+const setSyncStageText = (text: string) => {
+  if (syncProgressState.syncStageText === text) return;
+  syncProgressState = { ...syncProgressState, syncStageText: text };
+  emitSyncProgress();
+};
+const subscribeSyncProgress = (fn: () => void) => {
+  syncProgressListeners.add(fn);
+  return () => { syncProgressListeners.delete(fn); };
+};
+const getSyncProgressSnapshot = () => syncProgressState;
+export const useSyncProgress = (): SyncProgressState =>
+  useSyncExternalStore(subscribeSyncProgress, getSyncProgressSnapshot, getSyncProgressSnapshot);
+
 // ───────── Data tables live in IndexedDB, not localStorage ─────────
 // localStorage is capped at ~5 MB for the whole app; thousands of bank-statement rows, students and
 // transactions exceed it and the save used to fail silently (lists were empty after a restart).
@@ -440,7 +467,7 @@ const AppContext = createContext<AppContextType | null>(null);
 // localStorage copy. AppProvider renders only after they were read, so state starts from stored data.
 const DATA_TABLES = [
   'students', 'schools', 'transactions', 'cheques', 'bank_txs', 'bank_accounts', 'categories', 'users',
-  'staff_members', 'staff_work_logs', 'payroll_payments', 'senior_msgs', 'manager_feedbacks', 'sms_logs', 'announcement_sms_logs', 'activity_logs',
+  'staff_members', 'staff_work_logs', 'payroll_payments', 'claim_settlements', 'senior_msgs', 'manager_feedbacks', 'sms_logs', 'announcement_sms_logs', 'activity_logs',
 ];
 const BIG_KEYS = new Set<string>([...DATA_TABLES, ...DATA_TABLES.map((t) => `synced_ids_${t}`)]);
 const bigCache = new Map<string, any>();
@@ -868,6 +895,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   );
   const [staffWorkLogs, setStaffWorkLogs] = useState<StaffWorkLog[]>(() => loadFromStorage('staff_work_logs', INITIAL_WORK_LOGS));
   const [payrollPayments, setPayrollPayments] = useState<PayrollPayment[]>(() => loadFromStorage('payroll_payments', INITIAL_PAYROLL));
+  const [claimSettlements, setClaimSettlements] = useState<ClaimSettlement[]>(() => loadFromStorage('claim_settlements', []));
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>(() => loadFromStorage('bank_accounts', INITIAL_BANK_ACCOUNTS));
 
   // Google Sheets & Cloud Connection State - Hardcoded to official school cloud
@@ -879,8 +907,6 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const [spreadsheetId, setSpreadsheetIdState] = useState<string>(DEFAULT_SPREADSHEET_ID);
   const [webAppUrl, setWebAppUrlState] = useState<string>(DEFAULT_WEBAPP_URL);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
-  const [syncProgress, setSyncProgress] = useState<number>(0);
-  const [syncStageText, setSyncStageText] = useState<string>('');
   const [syncError, setSyncError] = useState<string | null>(null);
   const [isOfflineSession, setIsOfflineSession] = useState<boolean>(false);
   const [lastSyncTime, setLastSyncTime] = useState<string | null>(() =>
@@ -920,6 +946,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   useEffect(() => saveToStorage('staff_members', stripInlineImages(staffMembers)), [staffMembers]);
   useEffect(() => saveToStorage('staff_work_logs', staffWorkLogs), [staffWorkLogs]);
   useEffect(() => saveToStorage('payroll_payments', stripInlineImages(payrollPayments)), [payrollPayments]);
+  useEffect(() => saveToStorage('claim_settlements', stripInlineImages(claimSettlements)), [claimSettlements]);
 
   const setThemeIndex = (idx: number) => setThemeIndexState(Math.max(0, Math.min(idx, THEME_ACCENTS.length - 1)));
   const setFontScale = (scale: number) => setFontScaleState(Math.max(0.85, Math.min(scale, 1.3)));
@@ -1079,8 +1106,12 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   // server id once the write is confirmed.
   const [outboxInfo, setOutboxInfo] = useState<{ pending: number; failed: Array<{ key: string; action: string; label: string; error: string; payload?: Record<string, any>; entity?: OutboxEntity }>; entries: OutboxEntry[] }>({ pending: 0, failed: [], entries: [] });
 
+  const outboxSigRef = useRef<string>('');
   const refreshOutboxInfo = () => {
     const list = outboxSnapshot();
+    const sig = list.map((e) => `${e.key}:${e.failed ? 1 : 0}:${e.attempts}:${e.needs_review ? 1 : 0}:${e.error || ''}`).join('|');
+    if (sig === outboxSigRef.current) return;
+    outboxSigRef.current = sig;
     setOutboxInfo({
       pending: list.filter((e) => !e.failed).length,
       failed: list.filter((e) => e.failed).map((e) => ({ key: e.key, action: e.action, label: ACTION_LABELS[e.action] || e.action, error: e.error || '', needs_review: Boolean(e.needs_review), payload: e.payload, entity: e.entity })),
@@ -1340,12 +1371,28 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
           : undefined;
         if (entry.action === 'transaction_delete' || (entry.action === 'transaction_delete_review' && entry.payload?.status === 'approved')) {
           setTransactions((p) => p.filter((t) => String(t.id) !== String(ent.id)));
+          const deletedTxId = txServerId(Number(ent.id));
+          setClaimSettlements((prev) => prev.filter((s) => String(s.transaction_id || '') !== String(deletedTxId)));
         } else if (entry.action === 'transaction_delete_review' && entry.payload?.status === 'rejected') {
           setTransactions((p) => p.map((t) => String(t.id) === String(ent.id) ? { ...t, review_status: 'approved', rejection_reason: undefined } : t));
-        } else if (status) {
-          setTransactions((p) => p.map((t) => String(t.id) === String(ent.id)
-            ? { ...t, review_status: status, rejection_reason: status === 'rejected' ? (res?.rejection_reason || entry.payload?.rejection_reason || t.rejection_reason) : undefined }
-            : t));
+        } else {
+          const patch: Record<string, any> = {};
+          if (status) {
+            patch.review_status = status;
+            patch.rejection_reason = status === 'rejected' ? (res?.rejection_reason || entry.payload?.rejection_reason || undefined) : undefined;
+          }
+          if (res?.image_url !== undefined) {
+            patch.attachment_url = res.image_url || undefined;
+          }
+          if (Object.keys(patch).length > 0) {
+            setTransactions((p) => p.map((t) => String(t.id) === String(ent.id) ? { ...t, ...patch } : t));
+            if (res?.image_url !== undefined) {
+              const serverTxId = txServerId(Number(ent.id));
+              setClaimSettlements((prev) =>
+                prev.map((s) => (String(s.transaction_id || '') === String(serverTxId) ? { ...s, attachment_url: res.image_url || undefined } : s))
+              );
+            }
+          }
         }
         break;
       }
@@ -1573,6 +1620,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     if (!anyFailed('staffWorkLogs')) put('staff_work_logs', res.staffWorkLogs, setStaffWorkLogs, { allowEmpty: allowEmptyFor('staffWorkLogs', 'staffWorkLogs') });
     if (!anyFailed('payroll')) put('payroll_payments', res.payroll, setPayrollPayments, { allowEmpty: allowEmptyFor('payroll', 'payroll') });
     if (!anyFailed('bankAccounts')) put('bank_accounts', res.bankAccounts, setBankAccounts, { allowEmpty: allowEmptyFor('bankAccounts', 'bankAccounts') });
+    if (!anyFailed('claimSettlements')) put('claim_settlements', res.claimSettlements, setClaimSettlements, { allowEmpty: allowEmptyFor('claimSettlements', 'claimSettlements') });
     if (!anyFailed('smsLogs')) {
       put('sms_logs', res.smsLogs, setSmsLogs, { allowEmpty: allowEmptyFor('smsLogs', 'smsLogs') });
       put('announcement_sms_logs', res.announcementSmsLogs, setAnnouncementSmsLogs, { allowEmpty: allowEmptyFor('announcementSmsLogs', 'smsLogs') });
@@ -1794,6 +1842,38 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       }
     })();
     staffRefreshLock.current = p;
+    return p;
+  };
+
+  const claimRefreshAt = useRef(0);
+  const claimRefreshLock = useRef<Promise<boolean> | null>(null);
+  const refreshClaimSettlements = async (opts: { force?: boolean } = {}): Promise<boolean> => {
+    if (claimRefreshLock.current) return claimRefreshLock.current;
+    if (!opts.force && Date.now() - claimRefreshAt.current < 15000 && claimSettlements.length > 0) return true;
+    const p = (async () => {
+      try {
+        await bigReady;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+        const data = await apiClaimSettlements();
+        if (!data) return false;
+        const deletedKeys = new Set(
+          outboxSnapshot()
+            .filter((e) => !e.failed && e.action === 'transaction_delete')
+            .map((e) => String(e.payload?.id || ''))
+        );
+        const filtered = deletedKeys.size
+          ? data.filter((s) => !s.transaction_id || !deletedKeys.has(String(s.transaction_id)))
+          : data;
+        setClaimSettlements(filtered);
+        claimRefreshAt.current = Date.now();
+        return true;
+      } catch {
+        return false;
+      } finally {
+        claimRefreshLock.current = null;
+      }
+    })();
+    claimRefreshLock.current = p;
     return p;
   };
 
@@ -2681,7 +2761,36 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       queue('transaction_delete_request', txRowRef(id), { type: 'tx:review', id });
       return;
     }
+    const removeLocalClaimSettlement = (deletedTx: Transaction) => {
+      if (deletedTx.kind !== 'تسویه_مدیر') return;
+      const serverTxId = txServerId(deletedTx.id);
+      const sourceId = deletedTx.source_id !== undefined ? String(deletedTx.source_id) : '';
+      const target = claimSettlements.find(
+        (s) => (sourceId && String(s.id) === sourceId) || (s.transaction_id !== undefined && String(s.transaction_id) === String(serverTxId))
+      );
+      const remaining = claimSettlements.filter((s) => s !== target && (!sourceId || String(s.id) !== sourceId) && (!s.transaction_id || String(s.transaction_id) !== String(serverTxId)));
+      setClaimSettlements(remaining);
+      if (target && target.expense_ids?.length) {
+        const stillCovered = new Set<string>();
+        remaining.forEach((s) => s.expense_ids.forEach((eid) => stillCovered.add(String(eid).trim())));
+        const toRevert = new Set<number>();
+        target.expense_ids.forEach((eid) => {
+          const clean = String(eid).trim();
+          if (clean && !stillCovered.has(clean)) toRevert.add(100000 + Number(clean));
+        });
+        if (toRevert.size > 0) {
+          setTransactions((prev) =>
+            prev.map((t) =>
+              t.kind === 'هزینه' && toRevert.has(Number(t.id)) && t.payment_source === 'own_settled'
+                ? { ...t, payment_source: 'own', payment_method: 'حساب شخصی مدیر (طلب)' }
+                : t
+            )
+          );
+        }
+      }
+    };
     setTransactions((prev) => prev.filter((t) => t.id !== id));
+    removeLocalClaimSettlement(tx);
     logActivity('حذف تراکنش', `حذف تراکنش مالی شناسه ${id}`, 'transaction', id);
     const route = txRoute(id, tx.kind);
     void (async () => {
@@ -2725,6 +2834,33 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         )
         .filter((item) => item.id !== id)
     );
+    if (tx.kind === 'تسویه_مدیر') {
+      const serverTxId = txServerId(tx.id);
+      const sourceId = tx.source_id !== undefined ? String(tx.source_id) : '';
+      const target = claimSettlements.find(
+        (s) => (sourceId && String(s.id) === sourceId) || (s.transaction_id !== undefined && String(s.transaction_id) === String(serverTxId))
+      );
+      const remaining = claimSettlements.filter((s) => s !== target && (!sourceId || String(s.id) !== sourceId) && (!s.transaction_id || String(s.transaction_id) !== String(serverTxId)));
+      setClaimSettlements(remaining);
+      if (target && target.expense_ids?.length) {
+        const stillCovered = new Set<string>();
+        remaining.forEach((s) => s.expense_ids.forEach((eid) => stillCovered.add(String(eid).trim())));
+        const toRevert = new Set<number>();
+        target.expense_ids.forEach((eid) => {
+          const clean = String(eid).trim();
+          if (clean && !stillCovered.has(clean)) toRevert.add(100000 + Number(clean));
+        });
+        if (toRevert.size > 0) {
+          setTransactions((prev) =>
+            prev.map((t) =>
+              t.kind === 'هزینه' && toRevert.has(Number(t.id)) && t.payment_source === 'own_settled'
+                ? { ...t, payment_source: 'own', payment_method: 'حساب شخصی مدیر (طلب)' }
+                : t
+            )
+          );
+        }
+      }
+    }
     logActivity('حذف تراکنش', `حذف تراکنش مالی شناسه ${id}`, 'transaction', id);
     const route = txRoute(id, tx.kind);
     void (async () => {
@@ -2743,11 +2879,14 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
 
   const updateTransaction = (id: number, data: Partial<Transaction>) => {
     const tx = transactions.find((t) => t.id === id);
-    // A content edit (amount, date, description, tracking code, method, category...) sends the
-    // transaction back to the approval queue — also when it was approved or rejected before.
+    const isClaimSettlement = tx?.kind === 'تسویه_مدیر';
+    // A content edit (amount, date, description, tracking code, method, category...) sends non-settlement
+    // transactions back to the approval queue. Claim settlements are edited directly by senior managers.
     const contentKeys: Array<keyof Transaction> = ['amount', 'date', 'school_id', 'description', 'comment', 'tracking_code', 'payment_method', 'payment_source', 'petty_cash_card', 'expense_category_name', 'expense_category_id'];
     const isContentEdit = contentKeys.some((k) => data[k] !== undefined);
-    const requeue: Partial<Transaction> = isContentEdit ? { review_status: 'pending', rejection_reason: undefined } : {};
+    const requeue: Partial<Transaction> = isContentEdit
+      ? (isClaimSettlement ? { review_status: 'approved', rejection_reason: undefined } : { review_status: 'pending', rejection_reason: undefined })
+      : {};
     setTransactions((prev) => prev.map((t) => {
       if (t.id !== id) return t;
       const updated = { ...t, ...data, ...requeue };
@@ -2755,7 +2894,25 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         ? withTransactionAmount(updated, Number(data.amount))
         : updated;
     }));
-    logActivity('ویرایش تراکنش', `ویرایش تراکنش شناسه ${id}${isContentEdit ? ' (بازگشت به صف تأیید)' : ''}`, 'transaction', id);
+    if (tx && isClaimSettlement) {
+      const serverTxId = txServerId(id);
+      const sourceId = tx.source_id !== undefined ? String(tx.source_id) : '';
+      setClaimSettlements((prev) =>
+        prev.map((s) => {
+          const hit = (sourceId && String(s.id) === sourceId) || (s.transaction_id !== undefined && String(s.transaction_id) === String(serverTxId));
+          if (!hit) return s;
+          return {
+            ...s,
+            ...(data.amount !== undefined ? { amount: Number(data.amount) } : {}),
+            ...(data.date !== undefined ? { date: data.date } : {}),
+            ...(data.tracking_code !== undefined ? { tracking_code: data.tracking_code } : {}),
+            ...(data.description !== undefined ? { note: data.description } : data.comment !== undefined ? { note: data.comment } : {}),
+            ...(data.attachment_url !== undefined ? { attachment_url: data.attachment_url || undefined } : {}),
+          };
+        })
+      );
+    }
+    logActivity('ویرایش تراکنش', `ویرایش تراکنش شناسه ${id}${isContentEdit && !isClaimSettlement ? ' (بازگشت به صف تأیید)' : ''}`, 'transaction', id);
     if (!tx) return;
     const route = txRoute(id, tx.kind);
     const changes: Record<string, any> = {};
@@ -2769,6 +2926,14 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       if (data.payment_method !== undefined) changes.payment_method = data.payment_method;
       if (data.discount_reason !== undefined) changes.discount_reason = data.discount_reason;
       if (data.attachment_url !== undefined) changes.attachment_url = data.attachment_url;
+    }
+    if (route.base === 'ledger' && data.attachment_url !== undefined) {
+      if (isDataUrl(data.attachment_url)) {
+        Object.assign(changes, attachmentUploadFields(data.attachment_url, `${isClaimSettlement ? 'claim_settlement' : 'tx'}_${txServerId(id)}_${Date.now()}`));
+      } else if (data.attachment_url === '') {
+        changes.attachment_url = '';
+        changes.clear_attachment = true;
+      }
     }
     if (route.base === 'expense') {
       const srcValue = data.payment_source !== undefined ? data.payment_source : data.payment_method;
@@ -4756,8 +4921,6 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         webAppUrl,
         setWebAppUrl,
         syncStatus,
-        syncProgress,
-        syncStageText,
         syncError,
         lastSyncTime,
         connectWithGoogle,
@@ -4765,6 +4928,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         syncWithGoogleSheets,
         refreshBankData,
         refreshStaffData,
+        claimSettlements,
+        refreshClaimSettlements,
         pendingSyncCount: outboxInfo.pending,
         outboxEntries: outboxInfo.entries,
         reorderMyOutbox,

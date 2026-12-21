@@ -1,29 +1,19 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ClaimSettlement } from '../types';
-import { apiClaimSettlements } from '../services/googleSheets';
+import { useCallback, useState } from 'react';
+import { useApp } from '../context/AppContext';
 
-/** سابقه‌ی تسویه‌ی طلب مدیران از سرور (برای مدیر ارشد همه، برای مدیر فقط موارد خودش). */
-export function useClaimSettlements(enabled: boolean = true) {
-  const [settlements, setSettlements] = useState<ClaimSettlement[]>([]);
+/** سابقه‌ی تسویه‌ی طلب مدیران از حافظه‌ی محلی دستگاه (IndexedDB)؛ بروزرسانی از سرور فقط هنگام همگام‌سازی یا درخواست دستی. */
+export function useClaimSettlements(_enabled: boolean = true) {
+  const { claimSettlements, refreshClaimSettlements } = useApp();
   const [error, setError] = useState('');
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (force: boolean = true) => {
     try {
-      const data = await apiClaimSettlements();
-      if (data) {
-        setSettlements(data);
-        setError('');
-      } else {
-        setError('دریافت سابقه تسویه‌ها ممکن نشد.');
-      }
+      const ok = await refreshClaimSettlements({ force });
+      setError(ok ? '' : 'بروزرسانی سابقه تسویه‌ها از سرور ممکن نشد؛ نسخه ذخیره‌شده نمایش داده می‌شود.');
     } catch {
-      setError('دریافت سابقه تسویه‌ها ممکن نشد.');
+      setError('بروزرسانی سابقه تسویه‌ها از سرور ممکن نشد؛ نسخه ذخیره‌شده نمایش داده می‌شود.');
     }
-  }, []);
+  }, [refreshClaimSettlements]);
 
-  useEffect(() => {
-    if (enabled) void reload();
-  }, [enabled, reload]);
-
-  return { settlements, error, reload };
+  return { settlements: claimSettlements, error, reload };
 }

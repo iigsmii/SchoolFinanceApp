@@ -6,7 +6,7 @@ import { needsResolve, resolveAttachment } from '../services/attachments';
  * Data URLs and ordinary URLs are shown as-is; Drive URLs are downloaded (and cached) through
  * the authenticated backend.
  */
-export const AttachmentImg: React.FC<React.ImgHTMLAttributes<HTMLImageElement>> = ({ src, className, alt, ...rest }) => {
+export const AttachmentImg: React.FC<React.ImgHTMLAttributes<HTMLImageElement>> = React.memo(({ src, className, alt, loading = 'lazy', decoding = 'async', ...rest }) => {
   const direct = !!src && !needsResolve(src);
   const [resolved, setResolved] = useState<string>(direct ? String(src) : '');
   const [failed, setFailed] = useState(false);
@@ -33,5 +33,5 @@ export const AttachmentImg: React.FC<React.ImgHTMLAttributes<HTMLImageElement>> 
       </span>
     );
   }
-  return <img {...rest} src={resolved} alt={alt} className={className} />;
-};
+  return <img {...rest} src={resolved} alt={alt} loading={loading} decoding={decoding} className={className} />;
+});

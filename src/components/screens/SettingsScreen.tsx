@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, useSyncProgress } from '../../context/AppContext';
 import { Header } from '../Header';
 import {
   Palette,
@@ -66,8 +66,6 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
     webAppUrl,
     setWebAppUrl,
     syncStatus,
-    syncProgress,
-    syncStageText,
     syncError,
     lastSyncTime,
     syncWithGoogleSheets,
@@ -75,6 +73,7 @@ export const SettingsScreen: React.FC<{ googleOnly?: boolean }> = ({ googleOnly 
     biometricEnabled,
     setBiometricEnabled,
   } = useApp();
+  const { syncProgress, syncStageText } = useSyncProgress();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);

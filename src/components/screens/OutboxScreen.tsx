@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useApp, useSyncProgress } from '../../context/AppContext';
 import type { OutboxEntry } from '../../services/outbox';
 import { ArrowDown, ArrowUp, GripVertical, RefreshCw, RotateCcw, CloudUpload, CheckCircle2, ChevronRight, Trash2 } from 'lucide-react';
 
@@ -16,9 +16,9 @@ const ACTION_TITLES: Record<string, string> = {
 export const OutboxScreen: React.FC = () => {
   const {
     currentUser, schools, goBack, outboxEntries, reorderMyOutbox,
-    removeMyOutboxEntry, retryFailedSyncOne, syncWithGoogleSheets, syncStatus,
-    syncProgress, syncStageText, syncError,
+    removeMyOutboxEntry, retryFailedSyncOne, syncWithGoogleSheets, syncStatus, syncError,
   } = useApp();
+  const { syncProgress, syncStageText } = useSyncProgress();
   const username = String(currentUser?.username || '').trim().toLowerCase();
   const mine = useMemo(
     () => outboxEntries.filter((entry) => String(entry.owner_username || '').trim().toLowerCase() === username),

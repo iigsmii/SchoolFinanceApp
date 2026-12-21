@@ -89,15 +89,26 @@ export async function loadOutbox(): Promise<OutboxEntry[]> {
 
 async function persist(): Promise<void> {
   await loadOutbox();
-  const snapshot = JSON.stringify(cache || []);
+  const idbSnapshot = (cache || []).map((e) => ({
+    ...e,
+    payload: e.payload ? { ...e.payload } : e.payload,
+  }));
   const write = persistTail.then(async () => {
     let saved = false;
-    try { saved = await idbSet(KEY, JSON.parse(snapshot)); } catch { saved = false; }
-    if (!saved && typeof localStorage !== 'undefined') {
-      try { localStorage.setItem(KEY, snapshot); saved = true; } catch { saved = false; }
-    } else if (saved && typeof localStorage !== 'undefined') {
-      // Keep a compact recovery copy for devices without IndexedDB on a later launch.
-      try { localStorage.setItem(KEY, snapshot); } catch { /* IndexedDB remains authoritative */ }
+    try { saved = await idbSet(KEY, idbSnapshot); } catch { saved = false; }
+    if (typeof localStorage !== 'undefined') {
+      if (!saved) {
+        try { localStorage.setItem(KEY, JSON.stringify(idbSnapshot)); saved = true; } catch { saved = false; }
+      } else {
+        // Keep a compact recovery copy for small queues without blocking the UI on multi-MB base64 payloads.
+        const approxSmall = idbSnapshot.length <= 200 && idbSnapshot.every((e) => !e.payload?.base64);
+        if (approxSmall) {
+          try {
+            const raw = JSON.stringify(idbSnapshot);
+            if (raw.length < 200_000) localStorage.setItem(KEY, raw);
+          } catch { /* IndexedDB remains authoritative */ }
+        }
+      }
     }
     if (!saved) throw new Error('صف همگام‌سازی در ذخیره‌سازی پایدار ثبت نشد؛ عملیات محلی ذخیره نشد.');
     listeners.forEach((fn) => { try { fn(); } catch { /* ignore listener errors */ } });
@@ -398,22 +409,13 @@ export async function drainOutbox(
       if (bres?.success && Array.isArray(bres.results) && bres.results.length === entries.length) {
         let batchSent = 0;
         let hasRetry = false;
+        const acked: Array<{ entry: OutboxEntry; result: any }> = [];
         for (let k = 0; k < entries.length; k++) {
           const e = entries[k];
           const r = bres.results[k];
           if (r?.success) {
             e.acknowledged_result = r;
-            await persist();
-            await queueDeferredDelete(e, r, list);
-            await queueDeferredUpdate(e, list);
-            try {
-              await onSuccess(e, r);
-              const at = list.findIndex((item) => item.key === e.key);
-              if (at >= 0) list.splice(at, 1);
-              delete e.acknowledged_result;
-            } catch (err) { console.warn('outbox onSuccess handler failed; acknowledgment retained for recovery', err); }
-            out.sent++;
-            batchSent++;
+            acked.push({ entry: e, result: r });
           } else if (r?.network || r?.retry) {
             hasRetry = true;
             continue; // not processed (transient / server time budget): keep, no penalty
@@ -434,6 +436,22 @@ export async function drainOutbox(
             }
             attemptedThisPass.add(e);
             if (e.attempts >= 3) { e.failed = true; out.failed++; }
+          }
+        }
+        if (acked.length > 0) {
+          // Persist durable acknowledgments once for the whole batch before running local callbacks.
+          await persist();
+          for (const { entry: e, result: r } of acked) {
+            await queueDeferredDelete(e, r, list);
+            await queueDeferredUpdate(e, list);
+            try {
+              await onSuccess(e, r);
+              const at = list.findIndex((item) => item.key === e.key);
+              if (at >= 0) list.splice(at, 1);
+              delete e.acknowledged_result;
+            } catch (err) { console.warn('outbox onSuccess handler failed; acknowledgment retained for recovery', err); }
+            out.sent++;
+            batchSent++;
           }
         }
         entries.forEach((e) => inFlight.delete(e.key));

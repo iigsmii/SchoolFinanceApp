@@ -3,34 +3,42 @@ import { useApp } from '../../context/AppContext';
 import { Header } from '../Header';
 import { JalaliDatePicker } from '../JalaliDatePicker';
 import { useBackClose } from '../../hooks/useBackClose';
-import { postToAppsScript } from '../../services/googleSheets';
+import { postToAppsScript, attachmentUploadFields } from '../../services/googleSheets';
 import { useClaimSettlements } from '../../hooks/useClaimSettlements';
 import { ClaimSettlement } from '../../types';
 import { formatRial, jalaliFromGregorian, jalaliToIso, todayJalali, latinDigits } from '../../utils/jalali';
 import { isUnsettledOwnPocketSource } from '../../utils/claims';
-import { Wallet, CheckCircle, Clock, Users, ChevronDown, ChevronUp, X, Banknote, History } from 'lucide-react';
+import { setNavHint } from '../../utils/alerts';
+import { ReceiptImageUploader } from '../ReceiptImageUploader';
+import { AttachmentImg } from '../AttachmentImg';
+import { AttachmentViewer } from '../AttachmentViewer';
+import { Wallet, CheckCircle, Clock, Users, ChevronDown, ChevronUp, X, Banknote, History, RefreshCw, Eye, Pencil } from 'lucide-react';
 
 // شناسه‌ی هزینه در سرور = شناسه‌ی تراکنش سمت برنامه منهای ۱۰۰٬۰۰۰
 const expenseServerId = (txId: number) => (txId >= 100000 && txId < 200000000 ? txId - 100000 : txId);
 
 export const MyClaimScreen: React.FC = () => {
-  const { transactions, currentUser, users, accentColor, syncWithGoogleSheets } = useApp();
+  const { transactions, currentUser, users, accentColor, syncWithGoogleSheets, setCurrentScreen } = useApp();
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
 
   const { settlements, error: settlementsError, reload: loadSettlements } = useClaimSettlements();
+  const [refreshingHistory, setRefreshingHistory] = useState(false);
   const [expandedManager, setExpandedManager] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [settleManagerId, setSettleManagerId] = useState<string | null>(null);
   const [payDate, setPayDate] = useState(todayJalali());
   const [payTracking, setPayTracking] = useState('');
   const [payNote, setPayNote] = useState('');
+  const [payAttachment, setPayAttachment] = useState('');
   const [payError, setPayError] = useState('');
   const [paying, setPaying] = useState(false);
   const [notice, setNotice] = useState('');
+  const [previewAttachment, setPreviewAttachment] = useState<{ url: string; title: string } | null>(null);
 
   useBackClose(settleManagerId !== null, () => {
     if (!paying) setSettleManagerId(null);
   });
+  useBackClose(previewAttachment !== null, () => setPreviewAttachment(null));
 
   // هزینه‌هایی که مدیر از جیب خودش پرداخت کرده و هنوز تسویه نشده‌اند
   const claimTxs = useMemo(
@@ -85,6 +93,7 @@ export const MyClaimScreen: React.FC = () => {
     setPayDate(todayJalali());
     setPayTracking('');
     setPayNote('');
+    setPayAttachment('');
     setPayError('');
     setSettleManagerId(managerId);
   };
@@ -128,6 +137,7 @@ export const MyClaimScreen: React.FC = () => {
         date: jalaliToIso(payDate),
         tracking_code: tracking,
         note: payNote.trim(),
+        ...attachmentUploadFields(payAttachment, `claim_settlement_${settleGroup.managerId}_${Date.now()}`),
       });
       if (!res.success) {
         setPayError(res.error || (res.network ? 'ارتباط با سرور برقرار نشد. اینترنت را بررسی کنید و دوباره تلاش کنید.' : 'تسویه انجام نشد.'));
@@ -135,7 +145,7 @@ export const MyClaimScreen: React.FC = () => {
       }
       setSettleManagerId(null);
       setNotice(`تسویه ${settleGroup.name} به مبلغ ${formatRial(selectedTotal)} ریال ثبت شد.`);
-      await Promise.all([syncWithGoogleSheets(), loadSettlements()]);
+      await Promise.all([syncWithGoogleSheets(), loadSettlements(true)]);
     } catch (err) {
       setPayError(String(err));
     } finally {
@@ -277,8 +287,23 @@ export const MyClaimScreen: React.FC = () => {
 
         {/* Settlement history */}
         <div className="space-y-3">
-          <div className="text-xs text-gray-500 font-semibold flex items-center gap-1.5">
-            <History className="w-4 h-4" /> سابقه تسویه‌ها ({visibleSettlements.length}):
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs text-gray-500 font-semibold flex items-center gap-1.5">
+              <History className="w-4 h-4" /> سابقه تسویه‌ها ({visibleSettlements.length}):
+            </div>
+            <button
+              type="button"
+              disabled={refreshingHistory}
+              onClick={async () => {
+                setRefreshingHistory(true);
+                try { await loadSettlements(true); } finally { setRefreshingHistory(false); }
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-[#e5dde8] bg-white text-[11px] font-bold text-[#341648] hover:bg-gray-50 disabled:opacity-50"
+              title="دریافت آخرین نسخه سابقه تسویه‌ها از سرور"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshingHistory ? 'animate-spin' : ''}`} />
+              <span>بروزرسانی</span>
+            </button>
           </div>
           {settlementsError && (
             <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2">{settlementsError}</div>
@@ -288,21 +313,64 @@ export const MyClaimScreen: React.FC = () => {
               هنوز تسویه‌ای ثبت نشده است.
             </div>
           ) : (
-            visibleSettlements.map((s) => (
-              <div key={s.id} className="bg-white rounded-2xl p-4 border border-emerald-200 flex flex-col sm:flex-row justify-between gap-2">
-                <div className="text-xs text-gray-600 space-y-0.5">
-                  <div className="font-bold text-sm text-[#341648] flex items-center gap-1.5">
-                    <CheckCircle className="w-4 h-4 text-emerald-600" />
-                    {s.manager_name || managerName(s.manager_id)}
+            visibleSettlements.map((s) => {
+              const linkedTx = transactions.find(
+                (t) =>
+                  t.kind === 'تسویه_مدیر' &&
+                  ((t.source_id !== undefined && String(t.source_id) === String(s.id)) ||
+                    (s.transaction_id !== undefined && t.id === 200000000 + Number(s.transaction_id)))
+              );
+              const attUrl = s.attachment_url || linkedTx?.attachment_url;
+              return (
+                <div key={s.id} className="bg-white rounded-2xl p-4 border border-emerald-200 flex flex-col gap-3">
+                  <div className="flex flex-col sm:flex-row justify-between gap-2">
+                    <div className="text-xs text-gray-600 space-y-0.5 min-w-0">
+                      <div className="font-bold text-sm text-[#341648] flex items-center gap-1.5">
+                        <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>{s.manager_name || managerName(s.manager_id)}</span>
+                      </div>
+                      <div>
+                        تاریخ: {jalaliFromGregorian(s.date)} | پیگیری: <span className="font-mono">{s.tracking_code || '—'}</span> | {s.expense_ids.length} هزینه
+                      </div>
+                      {s.note && <div>توضیح: {s.note}</div>}
+                    </div>
+                    <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                      <div className="font-black font-mono text-emerald-700">{formatRial(s.amount)} ریال</div>
+                    </div>
                   </div>
-                  <div>
-                    تاریخ: {jalaliFromGregorian(s.date)} | پیگیری: <span className="font-mono">{s.tracking_code || '—'}</span> | {s.expense_ids.length} هزینه
-                  </div>
-                  {s.note && <div>توضیح: {s.note}</div>}
+                  {(attUrl || (isSenior && linkedTx)) && (
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-emerald-100 flex-wrap">
+                      {attUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewAttachment({ url: attUrl, title: `رسید تسویه ${s.manager_name || managerName(s.manager_id)}` })}
+                          className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-bold hover:bg-indigo-100"
+                        >
+                          <AttachmentImg src={attUrl} alt="رسید تسویه" className="w-7 h-7 rounded-lg object-cover border border-indigo-200 bg-white" />
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>مشاهده رسید</span>
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-gray-400">بدون تصویر رسید</span>
+                      )}
+                      {isSenior && linkedTx && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNavHint('transactions', `transaction:${linkedTx.id}`);
+                            setCurrentScreen('transactions');
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-bold hover:bg-amber-100"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>ویرایش / افزودن عکس</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div className="font-black font-mono text-emerald-700 self-end sm:self-center">{formatRial(s.amount)} ریال</div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </main>
@@ -377,6 +445,26 @@ export const MyClaimScreen: React.FC = () => {
                 />
               </div>
 
+              <ReceiptImageUploader
+                label="تصویر رسید پرداخت به مدیر (اختیاری)"
+                value={payAttachment}
+                onChange={setPayAttachment}
+                required={false}
+                emptyTitle="عکس رسید انتقال به مدیر را پیوست کنید"
+                onScanResult={(scan) => {
+                  const filled: string[] = [];
+                  if (scan.jalaliDate) {
+                    setPayDate(scan.jalaliDate);
+                    filled.push('تاریخ');
+                  }
+                  if (scan.trackingCode && !payTracking.trim()) {
+                    setPayTracking(latinDigits(scan.trackingCode));
+                    filled.push('کد پیگیری');
+                  }
+                  return { filled, warnings: [] };
+                }}
+              />
+
               {payError && (
                 <div className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">{payError}</div>
               )}
@@ -409,6 +497,10 @@ export const MyClaimScreen: React.FC = () => {
           </form>
         </div>
       )}
+      <AttachmentViewer
+        attachment={previewAttachment}
+        onClose={() => setPreviewAttachment(null)}
+      />
     </div>
   );
 };

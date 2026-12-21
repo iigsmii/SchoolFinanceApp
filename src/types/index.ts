@@ -457,4 +457,5 @@ export interface ClaimSettlement {
   transaction_id?: number;
   bank_transaction_id?: number;
   reconciled?: boolean;
+  attachment_url?: string;
 }

@@ -24,7 +24,7 @@ const CFG = {
 };
 
 const HEADERS = {
-  ClaimSettlements: ['id','date','school_id','manager_id','manager_name','amount','tracking_code','expense_ids','note','created_by','created_at'],
+  ClaimSettlements: ['id','date','school_id','manager_id','manager_name','amount','tracking_code','expense_ids','note','created_by','created_at','image_url'],
   Requests: ['id','user_id','action','payload_hash','status','result','created_at'],
   Managers: ['id','name','username','password','school_id','role','active','created_at','petty_cash_card','petty_cash_bank','petty_cash_shaba','petty_cash_limit','petty_cash_balance','gender'],
   Schools: ['id','name','code','active','created_at','petty_cash_card','type','moeen_code','expense_kol_code','income_moeen_code','tafsili_code'],
@@ -2001,9 +2001,30 @@ function transactionUpdate_(b) {
     const src=findRow_('Expenses',sourceId);
     if(!src) throw new Error('رکورد اصلی هزینه یافت نشد.');
     updateRow_('Expenses',src.row,[src.obj.id,date,src.obj.school_id,src.obj.category,amount,description,b.tracking_code!==undefined?String(b.tracking_code):src.obj.tracking_code,src.obj.image_url,src.obj.created_by,src.obj.created_at,src.obj.reconciled,src.obj.approved,src.obj.payment_source||'bank']);
-  } else if(['cash_receipt','cash_payment','cheque_receipt','cheque_payment','complex_contribution'].indexOf(kind)>=0) {
-    patchRow_('Transactions',hit.row,{date:date,amount:amount,description:description,tracking_code:b.tracking_code!==undefined?String(b.tracking_code):hit.obj.tracking_code,approved:false,review_status:'pending',rejection_reason:''});
-    return {success:true,review_status:'pending'};
+  } else if(['cash_receipt','cash_payment','cheque_receipt','cheque_payment','complex_contribution','claim_settlement'].indexOf(kind)>=0) {
+    if(kind==='claim_settlement' && !isSenior_(u)) throw new Error('فقط مدیر ارشد مجاز به ویرایش سند تسویه طلب مدیر است.');
+    const tracking=b.tracking_code!==undefined?String(b.tracking_code):hit.obj.tracking_code;
+    let nextImage=String(hit.obj.image_url||'');
+    if(b.base64){
+      const img=saveAttachmentIfAny_(b,kind,sourceId||hit.obj.id,u.id);
+      if(img&&img.url) nextImage=img.url;
+    } else if(b.clear_attachment===true || b.clear_attachment==='true' || b.attachment_url===''){
+      nextImage='';
+    }
+    const isClaimSettle=kind==='claim_settlement';
+    const nextStatus=isClaimSettle?'approved':'pending';
+    const nextApproved=isClaimSettle?true:false;
+    patchRow_('Transactions',hit.row,{date:date,amount:amount,description:description,tracking_code:tracking,image_url:nextImage,approved:nextApproved,review_status:nextStatus,rejection_reason:''});
+    if(isClaimSettle && sourceId!==undefined && String(sourceId)!==''){
+      const cs=findRow_('ClaimSettlements',sourceId);
+      if(cs){
+        const csPatch={date:date,amount:amount,tracking_code:tracking,image_url:nextImage};
+        if(b.note!==undefined) csPatch.note=String(b.note||'');
+        else if(b.description!==undefined || b.comment!==undefined) csPatch.note=description;
+        patchRow_('ClaimSettlements',cs.row,csPatch);
+      }
+    }
+    return {success:true,review_status:nextStatus,image_url:nextImage};
   } else throw new Error('ویرایش این نوع تراکنش پشتیبانی نمی‌شود.');
   updateRow_('Transactions',hit.row,[hit.obj.id,date,hit.obj.school_id,kind,amount,description,b.tracking_code!==undefined?String(b.tracking_code):hit.obj.tracking_code,hit.obj.image_url,hit.obj.created_by,hit.obj.created_at,hit.obj.reconciled,hit.obj.approved,sourceId,hit.obj.payment_source||'bank']);
   if(kind==='payment') requeueSource_('Tuition',findRow_('Tuition',sourceId).row,sourceId,['payment']);
@@ -2077,8 +2098,41 @@ function transactionDelete_(b) {
   if(kind==='payment'&&String(sourceId||'')!=='') assertNotChequePayment_(sourceId);
   if(kind==='expense') softDeleteBySource_('Expenses',sourceId,sr);
   if(kind==='payment'||kind==='debt') softDeleteBySource_('Tuition',sourceId,sr);
+  if(kind==='claim_settlement') voidClaimSettlementBySource_(sourceId);
   voidRecord_('Transactions',hit.row);
   return {success:true};
+}
+
+function voidClaimSettlementBySource_(sourceId){
+  if(sourceId===undefined || sourceId===null || String(sourceId).trim()==='') return;
+  const sid=String(sourceId).trim();
+  const cs=findRow_('ClaimSettlements',sid);
+  if(!cs) return;
+  const expIds=String(cs.obj.expense_ids||'').split(',').map(x=>String(x).trim()).filter(Boolean);
+  voidRecord_('ClaimSettlements',cs.row);
+  if(!expIds.length) return;
+  // Only revert expenses back to unsettled (own) if no other active settlement still covers them.
+  const stillCovered={};
+  rows_('ClaimSettlements').forEach(x=>{
+    if(String(x.obj.id)===sid) return;
+    String(x.obj.expense_ids||'').split(',').forEach(eid=>{
+      const clean=String(eid).trim();
+      if(clean) stillCovered[clean]=true;
+    });
+  });
+  const toRevert={};
+  expIds.forEach(eid=>{ if(!stillCovered[eid]) toRevert[eid]=true; });
+  if(!Object.keys(toRevert).length) return;
+  rows_('Expenses').forEach(x=>{
+    if(toRevert[String(x.obj.id)] && String(x.obj.payment_source||'')==='own_settled'){
+      patchRow_('Expenses',x.row,{payment_source:'own'});
+    }
+  });
+  rows_('Transactions').forEach(x=>{
+    if(String(x.obj.kind)==='expense' && toRevert[String(x.obj.source_id)] && String(x.obj.payment_source||'')==='own_settled'){
+      patchRow_('Transactions',x.row,{payment_source:'own'});
+    }
+  });
 }
 
 /* ---------- BANK ---------- */
@@ -2862,7 +2916,7 @@ function ensureClaimSettlementLedgerRows_(){
     var schoolList=Object.keys(sidMap).filter(Boolean);
     var mgrName=String(cs.manager_name||(mgrById[String(cs.manager_id)]&&mgrById[String(cs.manager_id)].name)||('مدیر '+cs.manager_id));
     var desc='تسویه حساب با مدیر: '+mgrName+(schoolList.length>1?' (چند مدرسه)':'');
-    newRows.push([nextLid++,date_(cs.date),schoolList[0]||'1','claim_settlement',Number(cs.amount)||0,desc,String(cs.tracking_code||''),'',cs.created_by||1,cs.created_at||now_(),false,true,cs.id,'bank','approved','','',schoolList.join(','),'']);
+    newRows.push([nextLid++,date_(cs.date),schoolList[0]||'1','claim_settlement',Number(cs.amount)||0,desc,String(cs.tracking_code||''),String(cs.image_url||''),cs.created_by||1,cs.created_at||now_(),false,true,cs.id,'bank','approved','','',schoolList.join(','),'']);
   });
   if(newRows.length){
     appendRowsByHeaders_('Transactions',newRows);
@@ -4450,7 +4504,8 @@ function syncPayload_(b){
       payroll:(payroll_(b)||{}).data||[],
       bankAccounts:isSenior_(u)?((bankAccounts_(b)||{}).data||[]):[],
       activityLogs:isSenior_(u)?((activityLogs_(Object.assign({},b,{all:true}))||{}).data||[]):[],
-      smsLogs:(smsLogs_(b)||{}).data||[]
+      smsLogs:(smsLogs_(b)||{}).data||[],
+      claimSettlements:(claimSettlements_(b)||{}).data||[]
     };
     if(!(b&&b.omit_dup_bank)) payload.bankTransactions=bankData;
     return payload;
@@ -5257,20 +5312,49 @@ function claimSettle_(b){
   const mgrName=mgr?String(mgr.obj.name||''):('مدیر '+managerId);
   const id=nextId_('ClaimSettlements');
   const createdStr=now_();
-  appendObj_('ClaimSettlements',{id:id,date:payDate,school_id:schoolList.length===1?schoolList[0]:'',manager_id:managerId,manager_name:mgrName,amount:total,tracking_code:tracking,expense_ids:ids.join(','),note:String(b.note||''),created_by:u.id,created_at:createdStr});
+  let imageUrl='';
+  if(b.base64){
+    const img=saveAttachmentIfAny_(b,'claim_settlement',id,u.id);
+    if(img&&img.url) imageUrl=img.url;
+  }
+  appendObj_('ClaimSettlements',{id:id,date:payDate,school_id:schoolList.length===1?schoolList[0]:'',manager_id:managerId,manager_name:mgrName,amount:total,tracking_code:tracking,expense_ids:ids.join(','),note:String(b.note||''),created_by:u.id,created_at:createdStr,image_url:imageUrl});
   const ledgerId=nextId_('Transactions');
   const settleDesc='تسویه حساب با مدیر: '+mgrName+(schoolList.length>1?' (چند مدرسه)':'');
-  appendObj_('Transactions',{id:ledgerId,date:payDate,school_id:schoolList[0]||String(u.school_id||'1'),kind:'claim_settlement',amount:total,description:settleDesc,tracking_code:tracking,image_url:'',created_by:u.id,created_at:createdStr,reconciled:false,approved:true,source_id:id,payment_source:'bank',review_status:'approved',rejection_reason:'',petty_cash_card:'',linked_account_name:schoolList.join(','),bank_transaction_id:''});
+  appendObj_('Transactions',{id:ledgerId,date:payDate,school_id:schoolList[0]||String(u.school_id||'1'),kind:'claim_settlement',amount:total,description:settleDesc,tracking_code:tracking,image_url:imageUrl,created_by:u.id,created_at:createdStr,reconciled:false,approved:true,source_id:id,payment_source:'bank',review_status:'approved',rejection_reason:'',petty_cash_card:'',linked_account_name:schoolList.join(','),bank_transaction_id:''});
   SpreadsheetApp.flush();
-  return {success:true,id:id,transaction_id:ledgerId,total:total,count:picked.length};
+  return {success:true,id:id,transaction_id:ledgerId,total:total,count:picked.length,image_url:imageUrl};
 }
 
 function claimSettlements_(b){
   const u=auth_(b);
   let data=rows_('ClaimSettlements').map(x=>x.obj);
   if(!isSenior_(u)) data=data.filter(x=>String(x.manager_id)===String(u.id));
+  const ledgerBySource={};
+  rows_('Transactions').forEach(x=>{
+    const o=x.obj;
+    if(String(o.kind)==='claim_settlement' && String(o.source_id||'')!==''){
+      ledgerBySource[String(o.source_id)]=o;
+    }
+  });
   data.sort((a,c)=>String(c.date).localeCompare(String(a.date))||(Number(c.id)-Number(a.id)));
-  return {success:true,data:data.map(x=>({id:x.id,date:x.date,school_id:x.school_id,manager_id:x.manager_id,manager_name:x.manager_name,amount:Number(x.amount)||0,tracking_code:x.tracking_code,expense_ids:String(x.expense_ids||'').split(',').filter(Boolean),note:x.note||''}))};
+  return {success:true,data:data.map(x=>{
+    const l=ledgerBySource[String(x.id)]||null;
+    return {
+      id:x.id,
+      date:x.date,
+      school_id:x.school_id,
+      manager_id:x.manager_id,
+      manager_name:x.manager_name,
+      amount:Number(x.amount)||0,
+      tracking_code:x.tracking_code,
+      expense_ids:String(x.expense_ids||'').split(',').filter(Boolean),
+      note:x.note||'',
+      transaction_id:l?Number(l.id)||undefined:undefined,
+      bank_transaction_id:l&&l.bank_transaction_id!==''&&l.bank_transaction_id!==undefined?Number(l.bank_transaction_id):undefined,
+      reconciled:l?truthy_(l.reconciled):undefined,
+      attachment_url:String(x.image_url||(l&&l.image_url)||'')||undefined
+    };
+  })};
 }
 
 /* ---------- SUMMARY ---------- */

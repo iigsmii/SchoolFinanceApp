@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
@@ -115,33 +115,37 @@ export const ChequesScreen: React.FC<{ initialMode?: 'review' | 'list' }> = ({
   const [previewAttachment, setPreviewAttachment] = useState<string | null>(null);
   useBackClose(!!previewAttachment, () => setPreviewAttachment(null));
 
-  const pendingCheques = cheques.filter((c) => c.status === 'pending');
-  const userCheques = isSenior
-    ? cheques
-    : cheques.filter((c) => c.school_id === currentUser?.school_id);
+  const pendingCheques = useMemo(() => cheques.filter((c) => c.status === 'pending'), [cheques]);
+  const userCheques = useMemo(
+    () => (isSenior ? cheques : cheques.filter((c) => c.school_id === currentUser?.school_id)),
+    [cheques, isSenior, currentUser?.school_id]
+  );
 
   // ---- چرخه‌ی سرحساب و وصول (فقط مدیر ارشد) ----
-  const today = todayGregorian();
+  const today = useMemo(() => todayGregorian(), []);
   type CollectFilter = 'todo' | 'on_account' | 'cleared' | 'done';
   const [collectFilter, setCollectFilter] = useState<CollectFilter>('todo');
   const [collectDialog, setCollectDialog] = useState<{ cheque: Cheque; accountId: number; dateJalali: string } | null>(null);
   const [collectBusy, setCollectBusy] = useState(false);
   useBackClose(collectDialog !== null, () => { if (!collectBusy) setCollectDialog(null); });
   const [collectNotice, setCollectNotice] = useState<{ text: string; ok: boolean } | null>(null);
-  const activeBankAccounts = bankAccounts.filter((a) => a.is_active !== false);
-  const collectStages: Record<CollectFilter, ChequeStage[]> = {
+  const activeBankAccounts = useMemo(() => bankAccounts.filter((a) => a.is_active !== false), [bankAccounts]);
+  const collectStages: Record<CollectFilter, ChequeStage[]> = useMemo(() => ({
     todo: ['to_deposit', 'on_account'],
     on_account: ['on_account'],
     cleared: ['cleared'],
     done: ['reconciled', 'not_cleared', 'returned'],
-  };
+  }), []);
   const stageOf = (c: Cheque) => chequeStage(c);
-  const stageCounts = userCheques.reduce<Record<string, number>>((acc, c) => {
-    const st = stageOf(c);
+  const stageCounts = useMemo(() => userCheques.reduce<Record<string, number>>((acc, c) => {
+    const st = chequeStage(c);
     acc[st] = (acc[st] || 0) + 1;
     return acc;
-  }, {});
-  const dueActionCount = userCheques.filter((c) => stageOf(c) === 'on_account' && daysToDue(c.due_date, today) <= 0).length;
+  }, {}), [userCheques]);
+  const dueActionCount = useMemo(
+    () => userCheques.filter((c) => chequeStage(c) === 'on_account' && daysToDue(c.due_date, today) <= 0).length,
+    [userCheques, today]
+  );
 
   const runCollection = async (c: Cheque, step: 'on_account' | 'undo_on_account' | 'cleared' | 'not_cleared', opts: { bank_account_id?: number; date?: string } = {}) => {
     if (collectBusy) return;
@@ -168,26 +172,36 @@ export const ChequesScreen: React.FC<{ initialMode?: 'review' | 'list' }> = ({
     void runCollection(collectDialog.cheque, 'on_account', { bank_account_id: collectDialog.accountId, date: iso || undefined });
   };
 
-  const filteredCheques = userCheques.filter((c) => {
-    if (activeTab === 'collect' && !collectStages[collectFilter].includes(stageOf(c))) return false;
-    if (filterType === 'all') return true;
-    if (filterType === 'sayad') return !c.cheque_type || c.cheque_type === 'sayad';
-    if (filterType === 'non_sayad') return c.cheque_type === 'non_sayad';
-    if (filterType === 'gharzolhasane') return c.cheque_type === 'gharzolhasane';
-    if (filterType === 'guarantee') return c.cheque_type === 'guarantee' || c.cheque_purpose === 'guarantee';
-    return true;
-  }).sort((a, b) => (activeTab === 'collect' ? String(a.due_date).localeCompare(String(b.due_date)) : 0));
+  const filteredCheques = useMemo(() => {
+    const list = userCheques.filter((c) => {
+      if (activeTab === 'collect' && !collectStages[collectFilter].includes(chequeStage(c))) return false;
+      if (filterType === 'all') return true;
+      if (filterType === 'sayad') return !c.cheque_type || c.cheque_type === 'sayad';
+      if (filterType === 'non_sayad') return c.cheque_type === 'non_sayad';
+      if (filterType === 'gharzolhasane') return c.cheque_type === 'gharzolhasane';
+      if (filterType === 'guarantee') return c.cheque_type === 'guarantee' || c.cheque_purpose === 'guarantee';
+      return true;
+    });
+    if (activeTab === 'collect') {
+      list.sort((a, b) => {
+        const ad = String(a.due_date || '');
+        const bd = String(b.due_date || '');
+        return ad === bd ? 0 : ad > bd ? 1 : -1;
+      });
+    }
+    return list;
+  }, [userCheques, activeTab, collectStages, collectFilter, filterType]);
 
   // Due date warnings (cheques maturing within 10 days)
-  const now = new Date();
-  const in10Days = new Date();
-  in10Days.setDate(now.getDate() + 10);
-
-  const alerts = userCheques.filter((c) => {
-    if (c.status !== 'approved' && c.status !== 'pending') return false;
-    const d = new Date(c.due_date);
-    return d <= in10Days;
-  });
+  const alerts = useMemo(() => {
+    const in10Days = new Date();
+    in10Days.setDate(in10Days.getDate() + 10);
+    return userCheques.filter((c) => {
+      if (c.status !== 'approved' && c.status !== 'pending') return false;
+      const d = new Date(c.due_date);
+      return d <= in10Days;
+    });
+  }, [userCheques]);
 
   const handleReviewAction = (id: number, action: 'receive' | 'favor' | 'reject') => {
     const res = reviewCheque(id, action);

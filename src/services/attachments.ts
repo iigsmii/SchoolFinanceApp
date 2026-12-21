@@ -36,16 +36,23 @@ export function markerFor(dataUrl: string): string {
 
 /** Returns a copy of `items` safe for localStorage (no inline images). */
 export function stripInlineImages<T extends { attachment_url?: string; photo_url?: string }>(items: T[]): T[] {
-  return items.map((it) => {
+  let out: T[] | null = null;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
     const attInline = isDataUrl(it.attachment_url);
     const photoInline = isDataUrl(it.photo_url);
-    if (!attInline && !photoInline) return it;
-    return {
+    if (!attInline && !photoInline) {
+      if (out) out.push(it);
+      continue;
+    }
+    if (!out) out = items.slice(0, i);
+    out.push({
       ...it,
       ...(attInline ? { attachment_url: markerFor(String(it.attachment_url)) } : {}),
       ...(photoInline ? { photo_url: markerFor(String(it.photo_url)) } : {}),
-    };
-  });
+    });
+  }
+  return out || items;
 }
 
 export async function primeAttachmentCache(remoteUrl: string, dataUrl: string): Promise<void> {

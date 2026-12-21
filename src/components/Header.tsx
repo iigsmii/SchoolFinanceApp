@@ -1,6 +1,6 @@
 import React from 'react';
 import appLogo from '../assets/images/quran_school_finance_logo_1792312844966.jpg';
-import { useApp } from '../context/AppContext';
+import { useApp, useSyncProgress } from '../context/AppContext';
 import { ArrowRight, UserCircle, Settings, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { FailedSyncDialog } from './FailedSyncDialog';
@@ -16,14 +16,12 @@ interface HeaderProps {
   onBack?: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ title, showBack = true, onBack }) => {
+export const Header: React.FC<HeaderProps> = React.memo(({ title, showBack = true, onBack }) => {
   const {
     currentUser,
     setCurrentScreen,
     accentColor,
     syncStatus,
-    syncProgress,
-    syncStageText,
     lastSyncTime,
     syncWithGoogleSheets,
     goBack,
@@ -37,6 +35,7 @@ export const Header: React.FC<HeaderProps> = ({ title, showBack = true, onBack }
     bankTransactions,
     cheques,
   } = useApp();
+  const { syncProgress, syncStageText } = useSyncProgress();
   const [openFailedKey, setOpenFailedKey] = React.useState<string | null>(null);
   const [showAllFailed, setShowAllFailed] = React.useState(false);
   const openFailed = openFailedKey ? failedSyncItems.find((i) => i.key === openFailedKey) : undefined;
@@ -48,9 +47,9 @@ export const Header: React.FC<HeaderProps> = ({ title, showBack = true, onBack }
 
   return (
     <header
-      className="sticky top-0 z-30 backdrop-blur-md px-4 py-3 transition-colors relative"
+      className="sticky top-0 z-30 px-4 py-3 transition-colors relative"
       style={{
-        backgroundColor: `${theme.pageBg}f2`,
+        backgroundColor: theme.pageBg,
         borderBottomWidth: 1,
         borderColor: theme.borderSubtle,
       }}
@@ -209,4 +208,4 @@ export const Header: React.FC<HeaderProps> = ({ title, showBack = true, onBack }
       {openFailed && <FailedSyncDialog item={openFailed} onClose={() => setOpenFailedKey(null)} />}
     </header>
   );
-};
+});

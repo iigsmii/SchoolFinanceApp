@@ -42,14 +42,42 @@ export const canReturnCheque = (c: Cheque): boolean => {
   return !['cleared', 'reconciled', 'returned'].includes(st) && !c.bank_reconciled;
 };
 
+interface ChequeLookupIndex {
+  byTuitionId: Map<number, Cheque>;
+  bySayad: Map<string, Cheque[]>;
+}
+const chequeIndexCache = new WeakMap<Cheque[], ChequeLookupIndex>();
+
+function getChequeIndex(cheques: Cheque[]): ChequeLookupIndex {
+  let idx = chequeIndexCache.get(cheques);
+  if (idx) return idx;
+  const byTuitionId = new Map<number, Cheque>();
+  const bySayad = new Map<string, Cheque[]>();
+  for (let i = 0; i < cheques.length; i++) {
+    const c = cheques[i];
+    if (c.tuition_id && !byTuitionId.has(c.tuition_id)) byTuitionId.set(c.tuition_id, c);
+    if (c.sayad_id) {
+      const key = `${c.sayad_id}|${c.school_id}|${Number(c.amount)}`;
+      let arr = bySayad.get(key);
+      if (!arr) { arr = []; bySayad.set(key, arr); }
+      arr.push(c);
+    }
+  }
+  idx = { byTuitionId, bySayad };
+  chequeIndexCache.set(cheques, idx);
+  return idx;
+}
+
 /** چکی که این تراکنش دفتری از آن ساخته شده است (شناسه‌ی تراکنش پرداخت = شناسه‌ی شهریه‌ی چک). */
 export function chequeForTransaction(tx: Pick<Transaction, 'id' | 'payment_method' | 'tracking_code' | 'school_id' | 'amount'>, cheques: Cheque[]): Cheque | undefined {
-  const byId = cheques.find((c) => c.tuition_id && c.tuition_id === tx.id);
+  if (!cheques.length) return undefined;
+  const idx = getChequeIndex(cheques);
+  const byId = idx.byTuitionId.get(tx.id);
   if (byId) return byId;
   if (tx.payment_method !== 'چک') return undefined;
   const code = String(tx.tracking_code || '').trim();
   if (!code) return undefined;
-  return cheques.find((c) => c.sayad_id === code && c.school_id === tx.school_id && Number(c.amount) === Number(tx.amount));
+  return idx.bySayad.get(`${code}|${tx.school_id}|${Number(tx.amount)}`)?.[0];
 }
 
 /** تراکنش چکیِ هنوز وصل‌نشده نباید با صورتحساب بانک تطبیق داده شود. */

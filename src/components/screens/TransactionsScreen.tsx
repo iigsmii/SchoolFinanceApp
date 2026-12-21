@@ -42,6 +42,7 @@ import { AttachmentViewer } from '../AttachmentViewer';
 import { VoiceTransactionModal } from '../VoiceTransactionModal';
 import { ComplexContributionModal } from '../ComplexContributionModal';
 import { ManualBankMatchModal } from '../ManualBankMatchModal';
+import { ReceiptImageUploader } from '../ReceiptImageUploader';
 import { duplicatePaymentGroups } from '../../utils/duplicateReference';
 
 const formatPaymentMethodLabel = (method?: string, source?: string): string => {
@@ -95,6 +96,7 @@ export const TransactionsScreen: React.FC = () => {
   const [editDateJalali, setEditDateJalali] = useState(todayJalali());
   const [editTracking, setEditTracking] = useState('');
   const [editDescription, setEditDescription] = useState('');
+  const [editAttachment, setEditAttachment] = useState('');
   const [editError, setEditError] = useState('');
   const TRANSACTION_PAGE_SIZE = 50;
 
@@ -143,12 +145,18 @@ export const TransactionsScreen: React.FC = () => {
     return { bankById: byId, reconciledBankByTxId: byTx };
   }, [bankTransactions]);
 
+  const schoolNameById = useMemo(() => {
+    const map = new Map<number, string>();
+    schools.forEach((sc) => map.set(Number(sc.id), sc.name));
+    return map;
+  }, [schools]);
+
   // Only the senior manager loads the full bank list, so only they get a reason (other users would see a wrong "not in the statement").
   const unmatchedExplainer = useMemo(
     () => (isSenior && bankTransactions.length > 0
-      ? buildUnmatchedExplainer(bankTransactions, transactions, cheques, (id) => schools.find((sc) => Number(sc.id) === id)?.name || '')
+      ? buildUnmatchedExplainer(bankTransactions, transactions, cheques, (id) => schoolNameById.get(id) || '')
       : null),
-    [isSenior, bankTransactions, transactions, cheques, schools],
+    [isSenior, bankTransactions, transactions, cheques, schoolNameById],
   );
 
   const resolveLinkedReconciledBank = (t: Transaction): BankTransaction | undefined => {
@@ -250,10 +258,12 @@ export const TransactionsScreen: React.FC = () => {
         if (Number(b.id) === Number(focusTransactionId)) return 1;
       }
       // Newest first: by transaction date, then by id (ids grow with creation time) as the tie-breaker.
-      const byDate = String(b.date || '').localeCompare(String(a.date || ''));
-      return byDate !== 0 ? byDate : Number(b.id) - Number(a.id);
+      const ad = String(a.date || '');
+      const bd = String(b.date || '');
+      if (bd !== ad) return bd > ad ? 1 : -1;
+      return Number(b.id) - Number(a.id);
     });
-  }, [scopedTxs, filterAccount, filterKind, filterStatus, deferredQuery, focusTransactionId, bankById, reconciledBankByTxId]);
+  }, [scopedTxs, filterAccount, filterKind, filterStatus, deferredQuery, focusTransactionId, bankById, reconciledBankByTxId, cheques]);
 
   useEffect(() => {
     setTransactionPage((page) => safeTransactionPage(page, filtered.length, TRANSACTION_PAGE_SIZE));
@@ -416,7 +426,8 @@ export const TransactionsScreen: React.FC = () => {
 
   /** آیا این سند از این صفحه قابل ویرایش است؟ در غیر این صورت دلیلش را برمی‌گرداند. */
   const editability = (t: Transaction): { ok: boolean; reason?: string } => {
-    if (!['شهریه', 'تخفیف_شهریه', 'هزینه', 'دریافت متفرقه', 'کمک به مجموعه'].includes(String(t.kind))) return { ok: false };
+    if (!['شهریه', 'تخفیف_شهریه', 'هزینه', 'دریافت متفرقه', 'کمک به مجموعه', 'تسویه_مدیر'].includes(String(t.kind))) return { ok: false };
+    if (t.kind === 'تسویه_مدیر' && !isSenior) return { ok: false };
     const mine = isSenior || String(t.registered_by ?? '') === String(currentUser?.id ?? '');
     if (!mine) return { ok: false };
     if ((t.review_status || 'approved') === 'delete_pending') return { ok: false, reason: 'درخواست حذف این سند در انتظار تصمیم مدیر ارشد است.' };
@@ -447,6 +458,7 @@ export const TransactionsScreen: React.FC = () => {
     setEditDateJalali(tx.date ? jalaliFromGregorian(String(tx.date).slice(0, 10)) : todayJalali());
     setEditTracking(latinDigits(String(tx.tracking_code || '')));
     setEditDescription(String(tx.description || tx.comment || ''));
+    setEditAttachment(String(tx.attachment_url || ''));
     setEditError('');
   };
 
@@ -456,14 +468,21 @@ export const TransactionsScreen: React.FC = () => {
     const iso = jalaliToIso(editDateJalali);
     if (amount <= 0) { setEditError('مبلغ را به ریال و درست وارد کنید.'); return; }
     if (!iso) { setEditError('تاریخ را انتخاب کنید.'); return; }
-    // updateTransaction already sends the record back to the senior's approval queue (locally and on the server).
+    const isClaimSettle = editingTx.kind === 'تسویه_مدیر';
+    const prevAttachment = String(editingTx.attachment_url || '');
+    const attachmentChanged = editAttachment !== prevAttachment;
     updateTransaction(editingTx.id, {
       amount,
-      ...(editingTx.kind === 'دریافت متفرقه' || editingTx.kind === 'کمک به مجموعه' ? { debit: 0, credit: amount } : {}),
+      ...(editingTx.kind === 'دریافت متفرقه' || editingTx.kind === 'کمک به مجموعه'
+        ? { debit: 0, credit: amount }
+        : isClaimSettle
+        ? { debit: amount, credit: 0 }
+        : {}),
       date: iso,
       tracking_code: latinDigits(editTracking).trim(),
       description: editDescription.trim(),
       comment: editDescription.trim(),
+      ...(attachmentChanged ? { attachment_url: editAttachment } : {}),
     });
     setEditingTx(null);
   };
@@ -1159,9 +1178,16 @@ export const TransactionsScreen: React.FC = () => {
 
       {editingTx && (() => {
         const st = editingTx.review_status || 'approved';
-        const title = editingTx.kind === 'هزینه' ? 'ویرایش هزینه' : editingTx.kind === 'شهریه' ? 'ویرایش پرداخت شهریه' : 'ویرایش سند';
+        const isClaimSettle = editingTx.kind === 'تسویه_مدیر';
+        const title = editingTx.kind === 'هزینه'
+          ? 'ویرایش هزینه'
+          : editingTx.kind === 'شهریه'
+          ? 'ویرایش پرداخت شهریه'
+          : isClaimSettle
+          ? 'ویرایش تسویه طلب مدیر'
+          : 'ویرایش سند';
         return (
-          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setEditingTx(null)}>
+          <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setEditingTx(null)}>
             <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#e5dde8] max-h-[92vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
               <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#efe8f1]" style={{ background: `linear-gradient(135deg, ${accentColor}14, transparent)` }}>
                 <div className="flex items-center gap-3 min-w-0">
@@ -1179,15 +1205,21 @@ export const TransactionsScreen: React.FC = () => {
               </div>
 
               <div className="overflow-y-auto px-5 py-4 space-y-4">
-                <div className={`rounded-2xl border p-3 text-[11px] leading-6 flex items-start gap-2 ${st === 'rejected' ? 'bg-rose-50 border-rose-200 text-rose-900' : st === 'approved' ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-sky-50 border-sky-200 text-sky-900'}`}>
+                <div className={`rounded-2xl border p-3 text-[11px] leading-6 flex items-start gap-2 ${isClaimSettle ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : st === 'rejected' ? 'bg-rose-50 border-rose-200 text-rose-900' : st === 'approved' ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-sky-50 border-sky-200 text-sky-900'}`}>
                   <Info className="w-4 h-4 shrink-0 mt-1" />
                   <div>
-                    {st === 'rejected' && editingTx.rejection_reason && <div className="font-bold">دلیل رد: {editingTx.rejection_reason}</div>}
-                    {st === 'approved'
-                      ? 'این سند تأیید شده است. با ذخیره‌ی ویرایش، دوباره به صف تأیید مدیر ارشد می‌رود و تا تأیید مجدد، نهایی حساب نمی‌شود.'
-                      : st === 'rejected'
-                      ? 'پس از اصلاح و ذخیره، سند دوباره برای تأیید مدیر ارشد ارسال می‌شود.'
-                      : 'سند هنوز در انتظار تأیید است؛ تغییرات ذخیره می‌شود و بررسی ادامه دارد.'}
+                    {isClaimSettle
+                      ? 'تغییرات مبلغ، تاریخ، شماره پیگیری، توضیح و تصویر رسید هم در دفتر تراکنش‌ها و هم در سابقه تسویه طلب تنخواه ذخیره و همگام می‌شود.'
+                      : (
+                        <>
+                          {st === 'rejected' && editingTx.rejection_reason && <div className="font-bold">دلیل رد: {editingTx.rejection_reason}</div>}
+                          {st === 'approved'
+                            ? 'این سند تأیید شده است. با ذخیره‌ی ویرایش، دوباره به صف تأیید مدیر ارشد می‌رود و تا تأیید مجدد، نهایی حساب نمی‌شود.'
+                            : st === 'rejected'
+                            ? 'پس از اصلاح و ذخیره، سند دوباره برای تأیید مدیر ارشد ارسال می‌شود.'
+                            : 'سند هنوز در انتظار تأیید است؛ تغییرات ذخیره می‌شود و بررسی ادامه دارد.'}
+                        </>
+                      )}
                   </div>
                 </div>
 
@@ -1215,12 +1247,36 @@ export const TransactionsScreen: React.FC = () => {
                   <textarea value={editDescription} onChange={(e) => setEditDescription(e.target.value)} rows={3}
                     className="w-full px-4 py-3 bg-[#fdfcfd] rounded-xl border border-[#e5dde8] text-sm" />
                 </div>
+
+                <ReceiptImageUploader
+                  label="تصویر رسید / فیش پرداخت (اختیاری)"
+                  value={editAttachment}
+                  onChange={setEditAttachment}
+                  required={false}
+                  emptyTitle="افزودن یا تغییر عکس رسید پرداخت"
+                  onScanResult={(scan) => {
+                    const filled: string[] = [];
+                    if (scan.amountRial && !latinDigits(editAmount).replace(/\D/g, '')) {
+                      setEditAmount(Number(scan.amountRial).toLocaleString('en-US'));
+                      filled.push('مبلغ');
+                    }
+                    if (scan.jalaliDate) {
+                      setEditDateJalali(scan.jalaliDate);
+                      filled.push('تاریخ');
+                    }
+                    if (scan.trackingCode && !editTracking.trim()) {
+                      setEditTracking(latinDigits(scan.trackingCode));
+                      filled.push('کد پیگیری');
+                    }
+                    return { filled, warnings: [] };
+                  }}
+                />
               </div>
 
               <div className="flex items-center gap-3 px-5 py-4 border-t border-[#efe8f1] bg-white">
-                <button type="button" onClick={handleSaveTx} className="flex-1 py-3 rounded-xl text-white font-bold text-sm shadow-md active:scale-95 transition-all flex items-center justify-center gap-2" style={{ backgroundColor: accentColor }}>
+                <button type="button" onClick={handleSaveTx} className="flex-1 py-3 rounded-xl text-white font-bold text-sm shadow-md active:scale-95 transition-colors flex items-center justify-center gap-2" style={{ backgroundColor: accentColor }}>
                   <Check className="w-4 h-4" />
-                  <span>ذخیره و ارسال برای تأیید</span>
+                  <span>{isClaimSettle ? 'ذخیره تغییرات' : 'ذخیره و ارسال برای تأیید'}</span>
                 </button>
                 <button type="button" onClick={() => setEditingTx(null)} className="py-3 px-5 rounded-xl text-gray-700 bg-gray-100 hover:bg-gray-200 text-sm font-semibold">انصراف</button>
               </div>

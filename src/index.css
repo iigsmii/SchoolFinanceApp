@@ -18,6 +18,23 @@
     direction: rtl;
     text-align: right;
   }
+
+  button,
+  a,
+  [role="button"],
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+}
+
+/* Disable full-frame backdrop blur readbacks that cause heavy scroll/modal jank on Android WebView */
+.backdrop-blur-xs,
+.backdrop-blur-sm,
+.backdrop-blur-md {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 .font-neyrizi {
