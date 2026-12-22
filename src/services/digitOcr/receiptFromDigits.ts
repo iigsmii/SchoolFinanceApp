@@ -1,5 +1,6 @@
 import type { GrayImage } from './glyphs';
 import { readDigitLinesConsensus, type DigitLine, type DigitToken } from './digitReader';
+import { readDotMatrixSlip, type DotMatrixRead } from './dotMatrix';
 
 export type LabelReader = (crop: GrayImage) => Promise<string>;
 
@@ -8,6 +9,8 @@ export interface DigitReceiptRead {
   text: string;
   lines: Array<{ label: string; tokens: string[] }>;
   durationMs: number;
+  /** Set when the fixed-pitch dot-matrix reader read the slip: its fields are used as they are. */
+  dotMatrix?: DotMatrixRead;
 }
 
 const MIN_TOKEN_CONF = 0.7;
@@ -105,6 +108,18 @@ export async function readReceiptDigits(
   opts: { maxLabelLines?: number } = {}
 ): Promise<DigitReceiptRead> {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  // fixed-pitch dot-matrix slips (Bank Sepah) have their own cell-by-cell reader
+  const dot = readDotMatrixSlip(img);
+  if (dot) {
+    const dl: Array<{ label: string; tokens: string[] }> = [];
+    if (dot.date) dl.push({ label: 'تاریخ', tokens: [dot.time ? `${dot.date} ${dot.time}` : dot.date] });
+    if (dot.tracking) dl.push({ label: 'کد پیگیری', tokens: [dot.tracking] });
+    if (dot.retrieval) dl.push({ label: 'شماره بازیابی', tokens: [dot.retrieval] });
+    if (dot.amountRial) dl.push({ label: 'مبلغ', tokens: [dot.amountRial.toLocaleString('en-US')] });
+    const dtext = dl.map((l) => `${l.label}: ${l.tokens.join(' ')}`).join('\n');
+    const dt1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return { text: dtext, lines: dl, durationMs: Math.round(dt1 - t0), dotMatrix: dot };
+  }
   const digitLines: DigitLine[] = readDigitLinesConsensus(img);
   const lines: Array<{ label: string; tokens: string[] }> = [];
   let labelBudget = opts.maxLabelLines ?? 12;

@@ -1,6 +1,7 @@
 import { parseReceiptOcrText } from '../../utils/receiptOcrParser';
 import type { ReceiptScan } from '../../utils/receiptScan';
 import type { DigitReceiptRead } from './receiptFromDigits';
+import type { DotMatrixRead } from './dotMatrix';
 
 const TRACKING_LABEL_RE = /(پیگیری|رهگیری|ارجاع|بازیابی|\brrn\b)/i;
 const BLOCKED_LABEL_RE = /(شبا|\bIR\b|کارت|حساب|سپرده|پایانه|پذیرنده|تلفن|امداد|موبایل)/i;
@@ -56,6 +57,7 @@ function fallbackAmount(read: DigitReceiptRead): number {
 
 /** Turns the digit-reader output into a receipt scan (amount, date, time, tracking code, method...). */
 export function scanFromDigitRead(read: DigitReceiptRead): ReceiptScan {
+  if (read.dotMatrix) return scanFromDotMatrix(read.dotMatrix);
   const scan = scanFromDigitReadRaw(read);
   // A date or time alone, without the amount or the tracking code, is almost always a misread of a slip the reader
   // cannot handle (e.g. dot-matrix print): fill nothing rather than something wrong.
@@ -79,4 +81,27 @@ function scanFromDigitReadRaw(read: DigitReceiptRead): ReceiptScan {
     }
   }
   return scan;
+}
+
+/**
+ * A slip read by the dot-matrix reader. The short follow-up code is what the bank statement lists as the tracking
+ * code; the long retrieval reference is kept as the secondary code (it ends with the same six digits).
+ */
+function scanFromDotMatrix(dot: DotMatrixRead): ReceiptScan {
+  const tracking = dot.tracking || dot.retrieval;
+  const secondary = dot.tracking && dot.retrieval ? dot.retrieval : '';
+  const time = dot.time ? `${dot.time}:00` : '';
+  const strong = (dot.amountRial ? 1 : 0) + (tracking ? 1 : 0) + (dot.date ? 1 : 0);
+  return {
+    isReceipt: true,
+    failed: false,
+    amountRial: dot.amountRial,
+    jalaliDate: dot.date,
+    time,
+    trackingCode: tracking,
+    secondaryCode: secondary,
+    method: '',
+    terminal: '',
+    confidence: strong >= 3 ? 'high' : 'medium',
+  };
 }
