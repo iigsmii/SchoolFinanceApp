@@ -455,15 +455,28 @@ async function startServer() {
         type: Type.NUMBER,
         description: 'Total headcount from "تعداد نفرات" on Page 1.',
       },
+      summary_employee_7_pct: {
+        type: Type.NUMBER,
+        description: 'Employee share total from "حق بیمه سهم بیمه شده (7%)" at bottom of Page 1 in RIAL.',
+      },
+      summary_employer_20_pct: {
+        type: Type.NUMBER,
+        description: 'Employer share total from "حق بیمه سهم کارفرما (20%)" at bottom of Page 1 in RIAL.',
+      },
+      summary_unemployment_3_pct: {
+        type: Type.NUMBER,
+        description: 'Unemployment share total from "حق بیمه بیکاری (3%)" at bottom of Page 1 in RIAL.',
+      },
       total_paid_rial: {
         type: Type.NUMBER,
-        description: 'Total payable lump-sum insurance amount from "جمع (۳۰٪)" on Page 1 strictly in RIAL.',
+        description: 'Total payable lump-sum insurance amount from "جمع (30%)" at bottom of Page 1 strictly in RIAL.',
       },
       rows: {
         type: Type.ARRAY,
         items: {
           type: Type.OBJECT,
           properties: {
+            row_number: { type: Type.NUMBER, description: 'Exact row index from the rightmost "ردیف" column (1, 2, 3, ...).' },
             full_name: { type: Type.STRING, description: 'Employee full name in clean Persian.' },
             national_id: { type: Type.STRING, description: '10-digit national ID (ASCII digits, preserve leading zeros).' },
             insurance_code: { type: Type.STRING, description: 'Insurance number (ASCII digits, preserve leading zeros).' },
@@ -471,10 +484,10 @@ async function startServer() {
             wage_rial: { type: Type.NUMBER, description: 'Total wage + included benefits ("جمع کل دستمزد و مزایا") in RIAL.' },
             employee_share_rial: { type: Type.NUMBER, description: 'Employee share (7%, exact value of the "حق بیمه" column) in RIAL.' },
             employer_share_rial: { type: Type.NUMBER, description: 'Employer share (20% of wage_rial) in RIAL.' },
-            unemployment_rial: { type: Type.NUMBER, description: 'Unemployment insurance (3% of wage_rial) in RIAL.' },
-            total_rial: { type: Type.NUMBER, description: 'Total 30% insurance for this employee (employee + employer + unemployment) in RIAL.' },
+            unemployment_rial: { type: Type.NUMBER, description: 'Unemployment insurance (total_rial - employee_share_rial - employer_share_rial, ~3% of wage_rial) in RIAL.' },
+            total_rial: { type: Type.NUMBER, description: 'Total 30% insurance for this employee (Math.round(wage_rial * 0.30)) in RIAL.' },
           },
-          required: ['full_name', 'total_rial'],
+          required: ['row_number', 'full_name', 'wage_rial', 'total_rial'],
         },
       },
     },
@@ -533,19 +546,24 @@ async function startServer() {
 
     const systemInstruction = [
       'You are an expert Iranian payroll accountant reading official Social Security Organization (سازمان تأمین اجتماعی - "رسید بیمه شدگان لیست اینترنتی") PDFs.',
-      'Extract Page 1 header metadata and EVERY SINGLE employee row across ALL subsequent pages (do not skip any row on the last page!).',
+      'Extract Page 1 header metadata and EVERY SINGLE employee row across ALL subsequent pages (Pages 2, 3, ..., N — do not skip any row on the first or last table page!).',
       'Rules (CRITICAL):',
       '1. All monetary amounts are strictly in RIAL (ریال). Never multiply or divide by 10.',
-      '2. On Page 1 extract: period_text ("ماه" + "سال", e.g. "مهر ۱۴۰۵"), tracking_code ("کد پیگیری لیست"), receipt_date_jalali ("تاریخ"), expected_count ("تعداد نفرات"), and total_paid_rial ("جمع (۳۰٪)").',
-      '3. On employee table pages (columns RTL: ردیف | کد ملی | نام و نام خانوادگی | شماره بیمه | شغل | کارکرد | دستمزد روزانه | دستمزد ماهانه | حق بیمه | مزایای ماهانه مشمول | جمع کل دستمزد و مزایا):',
+      '2. PAGE 1 IS ONLY A COVER/SUMMARY RECEIPT: NEVER include Page 1 text (such as "کاربر ارسال کننده" / submitter name or "نام کارگاه") as an employee row!',
+      '   - From Page 1 extract ONLY: period_text ("ماه" + "سال", e.g. "مهر ۱۴۰۵"), tracking_code ("کد پیگیری لیست"), receipt_date_jalali ("تاریخ"), expected_count ("تعداد نفرات"), summary_employee_7_pct ("حق بیمه سهم بیمه شده (7%)"), summary_employer_20_pct ("حق بیمه سهم کارفرما (20%)"), summary_unemployment_3_pct ("حق بیمه بیکاری (3%)"), and total_paid_rial ("جمع (30%)").',
+      '   - Note that the 4 summary numbers at the bottom of Page 1 sit directly BELOW their labels (no commas). Verify that 3% + 7% + 20% === 30%!',
+      '3. ROW 1 ("ردیف 1") IS ALWAYS THE VERY FIRST ROW AT THE TOP OF PAGE 2! Continue consecutively through the last row on the last page so rows.length === expected_count.',
+      '4. On employee table pages (columns RTL: ردیف | کد ملی | نام و نام خانوادگی | شماره بیمه | شغل | کارکرد | دستمزد روزانه | دستمزد ماهانه | حق بیمه | مزایای ماهانه مشمول | جمع کل دستمزد و مزایا):',
       '   - VERY IMPORTANT: The "حق بیمه" column is ONLY the 7% employee share (سهم بیمه شده)!',
-      '   - Set wage_rial = "جمع کل دستمزد و مزایا".',
+      '   - Set row_number = exact integer from the rightmost "ردیف" column (1, 2, 3, ...).',
+      '   - Set wage_rial = "جمع کل دستمزد و مزایا" (leftmost column). Verify monthly_wage + benefits === wage_rial.',
       '   - Set employee_share_rial = "حق بیمه" column (7%).',
+      '   - Set total_rial = Math.round(wage_rial * 0.30).',
       '   - Set employer_share_rial = Math.round(wage_rial * 0.20).',
-      '   - Set unemployment_rial = Math.round(wage_rial * 0.03).',
-      '   - Set total_rial = employee_share_rial + employer_share_rial + unemployment_rial (30% total, whose sum across all rows matches Page 1 "جمع (۳۰٪)").',
-      '4. Preserve leading zeros on national_id (10 ASCII digits) and insurance_code (10 ASCII digits).',
-      '5. Use the provided staff list only to correct minor Persian spelling/OCR typos when clearly the same person.',
+      '   - Set unemployment_rial = total_rial - employee_share_rial - employer_share_rial.',
+      '   - Cross-check: sum of all employees\' wage_rial matches Page 1 "جمع دستمزد و مزایای ماهانه مشمول" and sum of all total_rial matches Page 1 "جمع (30%)"!',
+      '5. Preserve leading zeros on national_id (10 ASCII digits) and insurance_code (10 ASCII digits). Never confuse insurance_code with a wage!',
+      '6. Use the provided staff list only to correct minor Persian spelling/OCR typos when clearly the same person.',
     ].join('\n');
 
     try {

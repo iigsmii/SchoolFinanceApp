@@ -507,6 +507,7 @@ export interface InsuranceSchoolSplit {
 
 export interface InsurancePdfRow {
   row_id: string;
+  row_number?: number;
   full_name: string;
   national_id?: string;
   insurance_code?: string;

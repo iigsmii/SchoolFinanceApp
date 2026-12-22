@@ -510,7 +510,22 @@ export const InsurancePdfModal: React.FC<InsurancePdfModalProps> = ({
                 <span>بیکاری (۳٪): <strong className="tabular-nums">{formatRial(parseResult.summaryUnemployment3Pct)} ریال</strong></span>
               ) : null}
               {parseResult.summaryTotal30Pct ? (
-                <span className="font-black">جمع کل ۳۰٪: <span className="tabular-nums">{formatRial(parseResult.summaryTotal30Pct)} ریال</span></span>
+                <span className="font-black">
+                  جمع کل ۳۰٪: <span className="tabular-nums">{formatRial(parseResult.summaryTotal30Pct)} ریال</span>
+                  {rateBasis === 'full_30' && rows.length > 0 && (
+                    <span
+                      className={`mr-1.5 font-bold ${
+                        Math.abs(rowsSum - parseResult.summaryTotal30Pct) <= 500
+                          ? 'text-emerald-700'
+                          : 'text-rose-700'
+                      }`}
+                    >
+                      {Math.abs(rowsSum - parseResult.summaryTotal30Pct) <= 500
+                        ? '(تطبیق دقیق)'
+                        : `(جمع ردیف‌ها: ${formatRial(rowsSum)})`}
+                    </span>
+                  )}
+                </span>
               ) : null}
             </div>
           )}
@@ -698,7 +713,7 @@ export const InsurancePdfModal: React.FC<InsurancePdfModalProps> = ({
             </div>
           ) : (
             <div className="space-y-2">
-              {rows.map((r) => {
+              {rows.map((r, rowIndex) => {
                 const badge = MATCH_BADGE[r.match_confidence || 'none'];
                 const isMultiSplit = Boolean(r.splits && r.splits.length > 0);
                 const splitSum = isMultiSplit ? r.splits!.reduce((s, sp) => s + Number(sp.amount || 0), 0) : r.total_rial;
@@ -720,6 +735,9 @@ export const InsurancePdfModal: React.FC<InsurancePdfModalProps> = ({
                         />
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 text-[10px] font-bold tabular-nums shrink-0">
+                              {toPersianDigits(r.row_number || rowIndex + 1)}
+                            </span>
                             <span className="font-bold text-[#341648] truncate">{r.full_name}</span>
                             <span className={`px-1.5 py-0.5 rounded border text-[9.5px] font-bold ${badge.cls}`}>
                               {badge.label}
