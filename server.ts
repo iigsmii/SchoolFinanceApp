@@ -436,6 +436,149 @@ async function startServer() {
     }
   });
 
+  const INSURANCE_PDF_RESPONSE_SCHEMA = {
+    type: Type.OBJECT,
+    properties: {
+      period_text: {
+        type: Type.STRING,
+        description: 'Persian Jalali month and year of the list from Page 1 (e.g. "مهر ۱۴۰۵").',
+      },
+      tracking_code: {
+        type: Type.STRING,
+        description: 'Tracking code from "کد پیگیری لیست" on Page 1 (ASCII digits only).',
+      },
+      receipt_date_jalali: {
+        type: Type.STRING,
+        description: 'Receipt date from "تاریخ" on Page 1 formatted as YYYY/MM/DD ASCII digits.',
+      },
+      expected_count: {
+        type: Type.NUMBER,
+        description: 'Total headcount from "تعداد نفرات" on Page 1.',
+      },
+      total_paid_rial: {
+        type: Type.NUMBER,
+        description: 'Total payable lump-sum insurance amount from "جمع (۳۰٪)" on Page 1 strictly in RIAL.',
+      },
+      rows: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            full_name: { type: Type.STRING, description: 'Employee full name in clean Persian.' },
+            national_id: { type: Type.STRING, description: '10-digit national ID (ASCII digits, preserve leading zeros).' },
+            insurance_code: { type: Type.STRING, description: 'Insurance number (ASCII digits, preserve leading zeros).' },
+            days_worked: { type: Type.NUMBER, description: 'Days worked ("کارکرد", 1-31).' },
+            wage_rial: { type: Type.NUMBER, description: 'Total wage + included benefits ("جمع کل دستمزد و مزایا") in RIAL.' },
+            employee_share_rial: { type: Type.NUMBER, description: 'Employee share (7%, exact value of the "حق بیمه" column) in RIAL.' },
+            employer_share_rial: { type: Type.NUMBER, description: 'Employer share (20% of wage_rial) in RIAL.' },
+            unemployment_rial: { type: Type.NUMBER, description: 'Unemployment insurance (3% of wage_rial) in RIAL.' },
+            total_rial: { type: Type.NUMBER, description: 'Total 30% insurance for this employee (employee + employer + unemployment) in RIAL.' },
+          },
+          required: ['full_name', 'total_rial'],
+        },
+      },
+    },
+    required: ['rows', 'total_paid_rial'],
+  };
+
+  app.post('/api/ai/parse-insurance-pdf', (req: Request, res: Response, next: NextFunction) => {
+    if (!consumeAiRateLimit(req.ip || 'unknown')) {
+      res.status(429).json({ error: 'تعداد درخواست‌ها بیش از حد مجاز است؛ یک دقیقه بعد دوباره تلاش کنید.' });
+      return;
+    }
+    next();
+  }, express.json({ limit: '16mb' }), async (req: Request, res: Response) => {
+    const bearer = req.get('Authorization') || '';
+    const token = /^Bearer\s+(.+)$/i.exec(bearer)?.[1]?.trim() || '';
+    if (!token || token.length > 4096) {
+      res.status(401).json({ error: 'برای تحلیل فایل PDF باید ابتدا آنلاین وارد سامانه شوید.' });
+      return;
+    }
+    if (!(await validateAppSession(token))) {
+      res.status(401).json({ error: 'نشست ورود معتبر نیست یا منقضی شده است؛ دوباره آنلاین وارد شوید.' });
+      return;
+    }
+
+    const body = (req.body || {}) as { pdfBase64?: string; fileName?: string; staff?: unknown };
+    const rawPdf = typeof body.pdfBase64 === 'string' ? body.pdfBase64.trim() : '';
+    const pdfBase64 = rawPdf.replace(/^data:[^;]+;base64,/i, '');
+    if (!pdfBase64) {
+      res.status(400).json({ error: 'فایل PDF ارسال نشده است.' });
+      return;
+    }
+    if (pdfBase64.length > 15_000_000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(pdfBase64)) {
+      res.status(413).json({ error: 'حجم یا قالب فایل PDF نامعتبر است.' });
+      return;
+    }
+
+    const ai = getAiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'کلید سرور هوش مصنوعی تنظیم نشده است؛ از تحلیل آفلاین فایل یا ورود دستی استفاده کنید.',
+        code: 'MISSING_GEMINI_API_KEY',
+      });
+      return;
+    }
+
+    const staffList = sanitizeContextList<{ id: number; name: string; national_id?: string; insurance_code?: string }>(
+      body.staff,
+      300,
+      {
+        id: { type: 'number' },
+        name: { type: 'string', max: 120 },
+        national_id: { type: 'string', max: 16 },
+        insurance_code: { type: 'string', max: 20 },
+      }
+    );
+
+    const systemInstruction = [
+      'You are an expert Iranian payroll accountant reading official Social Security Organization (سازمان تأمین اجتماعی - "رسید بیمه شدگان لیست اینترنتی") PDFs.',
+      'Extract Page 1 header metadata and EVERY SINGLE employee row across ALL subsequent pages (do not skip any row on the last page!).',
+      'Rules (CRITICAL):',
+      '1. All monetary amounts are strictly in RIAL (ریال). Never multiply or divide by 10.',
+      '2. On Page 1 extract: period_text ("ماه" + "سال", e.g. "مهر ۱۴۰۵"), tracking_code ("کد پیگیری لیست"), receipt_date_jalali ("تاریخ"), expected_count ("تعداد نفرات"), and total_paid_rial ("جمع (۳۰٪)").',
+      '3. On employee table pages (columns RTL: ردیف | کد ملی | نام و نام خانوادگی | شماره بیمه | شغل | کارکرد | دستمزد روزانه | دستمزد ماهانه | حق بیمه | مزایای ماهانه مشمول | جمع کل دستمزد و مزایا):',
+      '   - VERY IMPORTANT: The "حق بیمه" column is ONLY the 7% employee share (سهم بیمه شده)!',
+      '   - Set wage_rial = "جمع کل دستمزد و مزایا".',
+      '   - Set employee_share_rial = "حق بیمه" column (7%).',
+      '   - Set employer_share_rial = Math.round(wage_rial * 0.20).',
+      '   - Set unemployment_rial = Math.round(wage_rial * 0.03).',
+      '   - Set total_rial = employee_share_rial + employer_share_rial + unemployment_rial (30% total, whose sum across all rows matches Page 1 "جمع (۳۰٪)").',
+      '4. Preserve leading zeros on national_id (10 ASCII digits) and insurance_code (10 ASCII digits).',
+      '5. Use the provided staff list only to correct minor Persian spelling/OCR typos when clearly the same person.',
+    ].join('\n');
+
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [
+          { inlineData: { data: pdfBase64, mimeType: 'application/pdf' } },
+          { text: `فهرست پرسنل فعلی جهت تطبیق املای نام و کد ملی:\n${JSON.stringify(staffList)}` },
+        ],
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: INSURANCE_PDF_RESPONSE_SCHEMA,
+        },
+      });
+
+      const rawJson = (response.text || '').trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'پاسخ خالی از سرویس تحلیل PDF دریافت شد.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson);
+      res.json({ success: true, source: 'gemini', parsed });
+    } catch (err: unknown) {
+      const status = typeof (err as { status?: number })?.status === 'number' ? (err as { status: number }).status : 502;
+      console.error('[AI Parse Insurance PDF Error]', status, err instanceof Error ? err.name : 'UnknownError');
+      res.status(status >= 400 && status < 600 ? status : 502).json({
+        error: 'تحلیل فایل PDF بیمه ناموفق بود.',
+      });
+    }
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

@@ -52,10 +52,12 @@ import {
   User as UserIcon,
   MessageSquare,
   Cake,
+  FileUp,
 } from 'lucide-react';
 import { StaffExcelModal } from '../StaffExcelModal';
 import { SignatureUploader } from '../SignatureUploader';
 import { StaffOccasionSmsModal, type AudienceFilter } from '../StaffOccasionSmsModal';
+import { InsurancePdfModal } from '../InsurancePdfModal';
 import { openAttachment } from '../../services/attachments';
 
 const MONTH_NAMES = [
@@ -169,6 +171,7 @@ export const StaffScreen: React.FC = () => {
   const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
   useBackClose(isStaffModalOpen, () => setIsStaffModalOpen(false));
   const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
+  const [isInsurancePdfOpen, setIsInsurancePdfOpen] = useState(false);
   const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
   const [formTab, setFormTab] = useState<FormTab>('basic');
   const [staffError, setStaffError] = useState('');
@@ -357,6 +360,26 @@ export const StaffScreen: React.FC = () => {
       }),
     [payrollPayments, isSenior, managerSchoolIds, selectedSchoolId, selectedMonth]
   );
+
+  // Per-school insurance summary for the active period
+  const schoolInsuranceSummary = useMemo(() => {
+    const map = new Map<number, { school_id: number; school_name: string; amount: number; count: number }>();
+    for (const p of filteredPayments) {
+      if (p.payment_type !== 'insurance') continue;
+      const sid = Number(p.school_id || 0);
+      if (!sid) continue;
+      const existing = map.get(sid) || {
+        school_id: sid,
+        school_name: p.school_name || schools.find((s) => s.id === sid)?.name || `مدرسه ${sid}`,
+        amount: 0,
+        count: 0,
+      };
+      existing.amount += Number(p.net_paid_amount || 0);
+      existing.count += 1;
+      map.set(sid, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => b.amount - a.amount);
+  }, [filteredPayments, schools]);
 
   const handleImportStaff = (imported: Omit<StaffMember, 'id'>[]) => {
     let addedCount = 0;
@@ -1631,7 +1654,7 @@ export const StaffScreen: React.FC = () => {
               </div>
 
               {isSenior && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => handleOpenPayment(undefined, 'salary')}
@@ -1648,9 +1671,47 @@ export const StaffScreen: React.FC = () => {
                     <ShieldCheck className="w-4 h-4" />
                     <span>ثبت پرداخت بیمه</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsInsurancePdfOpen(true)}
+                    className="px-3.5 py-2.5 rounded-xl bg-[#62205f] hover:brightness-110 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs"
+                  >
+                    <FileUp className="w-4 h-4" />
+                    <span>آپلود PDF بیمه و سرشکن</span>
+                  </button>
                 </div>
               )}
             </div>
+
+            {schoolInsuranceSummary.length > 0 && (
+              <div className="bg-white rounded-3xl p-4 border border-[#e5dde8] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-black text-[#341648] flex items-center gap-1.5">
+                    <Building2 className="w-4 h-4 text-indigo-700" />
+                    <span>سرشکن بیمه ثبت‌شده به تفکیک مدارس ({selectedMonth})</span>
+                  </h4>
+                  <span className="text-xs font-black text-indigo-900 tabular-nums">
+                    جمع کل: {formatRial(schoolInsuranceSummary.reduce((s, x) => s + x.amount, 0))} ریال
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {schoolInsuranceSummary.map((sc) => (
+                    <div
+                      key={sc.school_id}
+                      className="rounded-xl border border-indigo-100 bg-indigo-50/40 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#341648] truncate">{sc.school_name}</div>
+                        <div className="text-[10.5px] text-gray-500 tabular-nums">{toPersianDigits(sc.count)} نفر</div>
+                      </div>
+                      <span className="font-black text-indigo-900 tabular-nums shrink-0">
+                        {formatRial(sc.amount)} ریال
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="bg-white rounded-3xl border border-[#e5dde8] shadow-xs overflow-hidden">
               {filteredPayments.length === 0 ? (
@@ -1758,6 +1819,14 @@ export const StaffScreen: React.FC = () => {
           </div>
         )}
       </main>
+
+      <InsurancePdfModal
+        open={isInsurancePdfOpen}
+        onClose={() => setIsInsurancePdfOpen(false)}
+        defaultMonth={selectedMonth}
+        monthOptions={MONTH_NAMES}
+        onSaved={(summaryText) => setNotice({ type: 'success', text: summaryText })}
+      />
 
       {/* Staff Profile Detail Modal */}
       {viewingStaff && (

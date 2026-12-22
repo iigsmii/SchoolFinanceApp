@@ -264,7 +264,7 @@ function doPost(e) {
     if (action === 'sync' || action === 'all') return json_(syncPayload_(body));
 
     // POST carries tokens in its body, but read-only actions do not need a write lock.
-    const reads={alerts_register:alertsRegister_,alerts_unregister:alertsUnregister_,alerts_summary:alertsSummary_,sync_stamp:syncStamp_,claim_settlements:claimSettlements_,cheques_all:chequesAll_,staff_worklogs:staffWorkLogs_,payroll:payroll_,bank_accounts:bankAccounts_,schools:schools_,staff:staff_,students:students_,tuition:tuition_,expenses:expenses_,transactions:transactions_,bank:bank_,bank_review:bankReview_,bank_rules_get:bankRulesGet_,bank_todo:bankTodo_,my_petty_cash_cards:myPettyCashCards_,categories:categories_,messages:messages_,managers:managers_,cheques:cheques_,cheque_list:chequeList_,cheque_alerts:chequeAlerts_,summary:summary_,my_claim:myClaim_,app_version:appVersion_,activity_logs:activityLogs_,sms_logs:smsLogs_,attachment_read:attachmentRead_};
+    const reads={alerts_register:alertsRegister_,alerts_unregister:alertsUnregister_,alerts_summary:alertsSummary_,sync_stamp:syncStamp_,claim_settlements:claimSettlements_,cheques_all:chequesAll_,staff_worklogs:staffWorkLogs_,payroll:payroll_,bank_accounts:bankAccounts_,schools:schools_,staff:staff_,students:students_,tuition:tuition_,expenses:expenses_,transactions:transactions_,bank:bank_,bank_review:bankReview_,bank_rules_get:bankRulesGet_,treasury_movements_get:treasuryMovementsGet_,insurance_batches_get:insuranceBatchesGet_,bank_todo:bankTodo_,my_petty_cash_cards:myPettyCashCards_,categories:categories_,messages:messages_,managers:managers_,cheques:cheques_,cheque_list:chequeList_,cheque_alerts:chequeAlerts_,summary:summary_,my_claim:myClaim_,app_version:appVersion_,activity_logs:activityLogs_,sms_logs:smsLogs_,attachment_read:attachmentRead_};
     if(reads[action])return json_(reads[action](body));
     lock.waitLock(30000);locked=true;writeLockHeld_=true;
     ensureStructure_();
@@ -332,6 +332,8 @@ function doPost(e) {
       case 'bank_purge': result=bankPurge_(body); break;
       case 'bank_notify': result=bankNotify_(body); break;
       case 'bank_rules_save': result=bankRulesSave_(body); break;
+      case 'treasury_movements_save': result=treasuryMovementsSave_(body); break;
+      case 'insurance_batches_save': result=insuranceBatchesSave_(body); break;
       case 'bank_annotation': result=bankAnnotationSave_(body); break;
       case 'transaction_review': result=transactionReview_(body); break;
       case 'categories': result=categories_(body); break;
@@ -3755,6 +3757,34 @@ function bankRulesSave_(b){
   SpreadsheetApp.flush();
   return {success:true,message:'قواعد تطبیق در Google Sheets ذخیره شد.',rules:normalized};
 }
+
+function settingsJsonGet_(key,b){
+  auth_(b,['senior','admin']);
+  const hit=rows_('Settings').find(x=>String(x.obj.key||'')===key);
+  if(!hit)return {success:true,items:[],configured:false};
+  try{
+    const parsed=JSON.parse(String(hit.obj.value||'[]'));
+    return {success:true,items:Array.isArray(parsed)?parsed:[],configured:true};
+  }catch(_){
+    return {success:true,items:[],configured:false};
+  }
+}
+function settingsJsonSave_(key,b,maxItems){
+  auth_(b,['senior','admin']);
+  const items=Array.isArray(b.items)?b.items.slice(0,maxItems):null;
+  if(!items)throw new Error('ساختار داده‌های ارسالی نامعتبر است.');
+  const serialized=JSON.stringify(items);
+  if(serialized.length>45000)throw new Error('حجم داده‌ها از سقف ذخیره‌سازی شیت بیشتر است.');
+  const hit=rows_('Settings').find(x=>String(x.obj.key||'')===key);
+  if(hit){sheet_('Settings').getRange(hit.row,2).setValue(serialized);sheet_('Settings').getRange(hit.row,3).setValue(now_());}
+  else sheet_('Settings').appendRow([key,serialized,now_()]);
+  SpreadsheetApp.flush();
+  return {success:true,count:items.length};
+}
+function treasuryMovementsGet_(b){return settingsJsonGet_('treasury_movements',b);}
+function treasuryMovementsSave_(b){return settingsJsonSave_('treasury_movements',b,400);}
+function insuranceBatchesGet_(b){return settingsJsonGet_('insurance_batches',b);}
+function insuranceBatchesSave_(b){return settingsJsonSave_('insurance_batches',b,60);}
 
 /* ---------- BANK: registered POS terminals, un-tagging, manager notifications ----------
  * A bank row is attached to a school ONLY through something the user registered: a POS terminal number

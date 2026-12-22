@@ -401,7 +401,7 @@ interface AppContextType {
   pushMissingStaffToSheet?: () => Promise<number>;
   addStaffWorkLog: (log: Omit<StaffWorkLog, 'id'>) => StaffWorkLog;
   deleteStaffWorkLog: (id: number) => void;
-  addPayrollPayment: (payment: Omit<PayrollPayment, 'id' | 'created_at'>) => PayrollPayment;
+  addPayrollPayment: (payment: Omit<PayrollPayment, 'id' | 'created_at'>, options?: { skipExpense?: boolean }) => PayrollPayment;
   deletePayrollPayment: (id: number) => void;
   calculateStaffPayroll: (staffId: number, monthName: string) => StaffPayrollSummary;
 
@@ -4798,7 +4798,10 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     return computeStaffPayroll(staff, staffWorkLogs, monthName);
   };
 
-  const addPayrollPayment = (paymentData: Omit<PayrollPayment, 'id' | 'created_at'>): PayrollPayment => {
+  const addPayrollPayment = (
+    paymentData: Omit<PayrollPayment, 'id' | 'created_at'>,
+    options?: { skipExpense?: boolean }
+  ): PayrollPayment => {
     const newId = nextTempId();
     const staff = staffMembers.find((s) => s.id === paymentData.staff_id);
     const school = schools.find((sc) => sc.id === paymentData.school_id);
@@ -4812,33 +4815,35 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     setPayrollPayments((prev) => [newPayment, ...prev]);
     queue('payroll_add', buildPayrollPayload(newPayment), { type: 'payroll', id: newId });
 
-    // ثبت خودکار هر پرداخت پرسنلی در سرفصل مستقل هزینه‌های همان مدرسه
-    const expenseCategoryName = paymentData.payment_type === 'salary'
-      ? 'حقوق کارکنان'
-      : paymentData.payment_type === 'insurance'
-      ? 'بیمه کارکنان'
-      : paymentData.payment_type === 'advance'
-      ? 'مساعده کارکنان'
-      : 'مزایا و پاداش کارکنان';
-    const expenseTitle = paymentData.payment_type === 'salary'
-      ? `پرداخت حقوق ${newPayment.month_name} - ${newPayment.staff_name}`
-      : paymentData.payment_type === 'insurance'
-      ? `پرداخت حق بیمه تامین اجتماعی ${newPayment.month_name} - ${newPayment.staff_name}`
-      : paymentData.payment_type === 'advance'
-      ? `پرداخت مساعده ${newPayment.month_name} - ${newPayment.staff_name}`
-      : `پرداخت مزایا/پاداش ${newPayment.month_name} - ${newPayment.staff_name}`;
+    // ثبت خودکار هر پرداخت پرسنلی در سرفصل مستقل هزینه‌های همان مدرسه (مگر در سرشکن تجمیعی بیمه که سند هر مدرسه یکجا ثبت می‌شود)
+    if (!options?.skipExpense) {
+      const expenseCategoryName = paymentData.payment_type === 'salary'
+        ? 'حقوق کارکنان'
+        : paymentData.payment_type === 'insurance'
+        ? 'بیمه کارکنان'
+        : paymentData.payment_type === 'advance'
+        ? 'مساعده کارکنان'
+        : 'مزایا و پاداش کارکنان';
+      const expenseTitle = paymentData.payment_type === 'salary'
+        ? `پرداخت حقوق ${newPayment.month_name} - ${newPayment.staff_name}`
+        : paymentData.payment_type === 'insurance'
+        ? `پرداخت حق بیمه تامین اجتماعی ${newPayment.month_name} - ${newPayment.staff_name}`
+        : paymentData.payment_type === 'advance'
+        ? `پرداخت مساعده ${newPayment.month_name} - ${newPayment.staff_name}`
+        : `پرداخت مزایا/پاداش ${newPayment.month_name} - ${newPayment.staff_name}`;
 
-    addExpense({
-      category_id: '4',
-      category_name: expenseCategoryName,
-      amount: newPayment.net_paid_amount,
-      date: newPayment.payment_date,
-      tracking_code: newPayment.tracking_code || `PAY-${Date.now()}`,
-      payment_source: newPayment.source,
-      comment: `${expenseTitle} (پیگیری: ${newPayment.tracking_code})`,
-      school_id: newPayment.school_id,
-      attachment_url: newPayment.attachment_url,
-    });
+      addExpense({
+        category_id: '4',
+        category_name: expenseCategoryName,
+        amount: newPayment.net_paid_amount,
+        date: newPayment.payment_date,
+        tracking_code: newPayment.tracking_code || `PAY-${Date.now()}`,
+        payment_source: newPayment.source,
+        comment: `${expenseTitle} (پیگیری: ${newPayment.tracking_code})`,
+        school_id: newPayment.school_id,
+        attachment_url: newPayment.attachment_url,
+      });
+    }
 
     logActivity(
       paymentData.payment_type === 'salary' ? 'پرداخت حقوق معلم/پرسنل' : 'پرداخت بیمه پرسنل',

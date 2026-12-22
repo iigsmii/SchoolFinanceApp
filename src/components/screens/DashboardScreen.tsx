@@ -506,6 +506,14 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                   tileBgClass: 'bg-teal-50',
                 },
                 {
+                  id: 'transfers_loans',
+                  label: 'انتقال و قرض',
+                  subtitle: 'جابه‌جایی بین بانکی و قرض‌ها',
+                  icon: ArrowLeftRight,
+                  iconClass: 'text-amber-700',
+                  tileBgClass: 'bg-amber-50',
+                },
+                {
                   id: 'export',
                   label: 'خروجی پارسیان',
                   subtitle: 'فایل اکسل سند حسابداری',

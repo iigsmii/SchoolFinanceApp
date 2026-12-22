@@ -27,6 +27,7 @@ import { AnnouncementsScreen } from './components/screens/AnnouncementsScreen';
 import { StaffScreen } from './components/screens/StaffScreen';
 import { ParsianExportScreen } from './components/screens/ParsianExportScreen';
 import { BankAccountsScreen } from './components/screens/BankAccountsScreen';
+import { TransfersLoansScreen } from './components/screens/TransfersLoansScreen';
 import { FeedbackScreen } from './components/screens/FeedbackScreen';
 import { PWAUpdatePrompt } from './components/PWAUpdatePrompt';
 import { AppUpdatePrompt } from './components/AppUpdatePrompt';
@@ -200,6 +201,8 @@ export const App: React.FC = () => {
         return <BankTodoScreen />;
       case 'bank_accounts':
         return isSenior ? <BankAccountsScreen /> : <DashboardScreen />;
+      case 'transfers_loans':
+        return isSenior ? <TransfersLoansScreen /> : <DashboardScreen />;
       case 'managers':
         return <ManagersScreen />;
       case 'schools':

@@ -2461,6 +2461,22 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                 </button>
               </div>
 
+              {isSenior && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rowId = resolveRow.id;
+                    setResolveRow(null);
+                    setNavHint('transfers_loans', `bank_tx:${rowId}`);
+                    setCurrentScreen('transfers_loans');
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-900 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                >
+                  <ArrowRightLeft className="w-4 h-4 text-indigo-700" />
+                  <span>ثبت به‌عنوان انتقال بین بانکی یا قرض (بدون تأثیر در هزینه/درآمد)</span>
+                </button>
+              )}
+
               {resolveModalError && (
                 <div className="rounded-xl bg-rose-50 text-rose-800 text-xs font-bold border border-rose-200 overflow-hidden">
                   {resolveErrorTargetTxId ? (

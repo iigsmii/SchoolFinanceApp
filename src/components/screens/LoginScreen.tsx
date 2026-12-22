@@ -300,48 +300,41 @@ export const LoginScreen: React.FC = () => {
   return (
     <div
       dir="rtl"
-      className={`min-h-[100dvh] w-full bg-[#f8f5f9] text-[#302735] flex flex-col lg:grid lg:grid-cols-12 transition-all duration-500 ease-out ${
+      className={`relative min-h-[100dvh] w-full bg-[#f8f5f9] text-[#302735] flex flex-col justify-center lg:justify-normal lg:grid lg:grid-cols-12 transition-all duration-500 ease-out ${
         isExiting ? 'opacity-0 scale-[0.985] -translate-y-2' : 'opacity-100 scale-100 translate-y-0'
       }`}
     >
-      {/* Right Hero Showcase (RTL primary brand panel on clean #f8f5f9 canvas) */}
-      <aside className="relative overflow-hidden lg:col-span-6 xl:col-span-7 text-[#341648] flex flex-col justify-between px-6 py-6 sm:px-10 sm:py-8 lg:px-14 lg:py-12">
-        {/* Subtle Persian Geometric Lattice & Soft Gold Motes */}
+      {/* Full-canvas clipped ambient geometry (prevents mid-screen seam clipping on mobile) */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
         <ShamsehGeometry
           strokeWidth={1.2}
-          className="login-shamseh-spin pointer-events-none absolute -top-20 -left-20 w-[240px] h-[240px] sm:w-[320px] sm:h-[320px] lg:w-[420px] lg:h-[420px] text-[#b37b10]/45"
+          className="login-shamseh-spin absolute -top-16 -left-16 w-[210px] h-[210px] sm:w-[290px] sm:h-[290px] lg:-top-20 lg:left-[36%] xl:left-[34%] lg:w-[420px] lg:h-[420px] text-[#b37b10]/45"
         />
-        <ShamsehGeometry className="pointer-events-none hidden lg:block absolute -bottom-32 -right-24 w-[360px] h-[360px] text-[#62205f]/10" />
-        <span
-          aria-hidden="true"
-          className="login-float-a pointer-events-none absolute top-[22%] right-[16%] w-1.5 h-1.5 rotate-45 bg-[#bd8618]/45"
-        />
-        <span
-          aria-hidden="true"
-          className="login-float-b pointer-events-none hidden sm:block absolute top-[58%] left-[18%] w-2 h-2 rotate-45 bg-[#bd8618]/35"
-        />
-        <span
-          aria-hidden="true"
-          className="login-float-c pointer-events-none hidden lg:block absolute bottom-[22%] right-[28%] w-1 h-1 rotate-45 bg-[#62205f]/35"
-        />
+        <ShamsehGeometry className="hidden lg:block absolute -bottom-32 -right-24 w-[360px] h-[360px] text-[#62205f]/10" />
+        <span className="login-float-a absolute top-[12%] right-[14%] lg:top-[22%] lg:right-[16%] w-1.5 h-1.5 rotate-45 bg-[#bd8618]/45" />
+        <span className="login-float-b hidden sm:block absolute top-[58%] left-[18%] lg:left-[58%] w-2 h-2 rotate-45 bg-[#bd8618]/35" />
+        <span className="login-float-c hidden lg:block absolute bottom-[22%] right-[28%] w-1 h-1 rotate-45 bg-[#62205f]/35" />
+      </div>
 
+      {/* Right Hero Showcase (RTL primary brand panel on clean #f8f5f9 canvas) */}
+      <aside className="relative z-10 lg:col-span-6 xl:col-span-7 text-[#341648] flex flex-col justify-between px-5 pt-4 pb-2 sm:px-8 sm:pt-6 sm:pb-3 lg:px-14 lg:py-12">
         {/* Center Brand & Calligraphic Shimmer Title */}
-        <div className="relative z-10 my-4 lg:my-auto py-2 lg:py-8 text-center lg:text-right max-w-2xl lg:max-w-xl mx-auto lg:mx-0">
-          <div className="relative inline-flex items-center justify-center mb-4 lg:mb-6 login-reveal login-reveal-d1">
+        <div className="my-0 lg:my-auto py-0 lg:py-8 text-center lg:text-right max-w-2xl lg:max-w-xl mx-auto lg:mx-0">
+          <div className="relative inline-flex items-center justify-center mb-2.5 sm:mb-3 lg:mb-6 login-reveal login-reveal-d1">
             <div
               aria-hidden="true"
-              className="login-logo-halo absolute -inset-2.5 rounded-[24px] border border-[#bd8618]/40 bg-[#bd8618]/8"
+              className="login-logo-halo absolute -inset-1.5 sm:-inset-2 lg:-inset-2.5 rounded-[18px] lg:rounded-[24px] border border-[#bd8618]/40 bg-[#bd8618]/8"
             />
-            <div className="relative">{logoElement('w-16 h-16 sm:w-20 sm:h-20 lg:w-24 lg:h-24')}</div>
+            <div className="relative">{logoElement('w-12 h-12 sm:w-16 sm:h-16 lg:w-24 lg:h-24')}</div>
           </div>
 
-          <p className="login-reveal login-reveal-d1 text-sm sm:text-base lg:text-lg font-bold text-[#341648]/90 leading-relaxed tracking-wide">
+          <p className="login-reveal login-reveal-d1 text-xs sm:text-sm lg:text-lg font-bold text-[#341648]/90 leading-snug lg:leading-relaxed tracking-wide">
             سامانه‌ی یکپارچه حسابداری مدارس و زیرمجموعه‌های
           </p>
 
           <div className="login-reveal login-reveal-d2">
             <h1
-              className="login-gold-shimmer mt-1.5 sm:mt-2 font-neyrizi font-normal leading-[1.35] text-[clamp(2rem,6vw,3.5rem)]"
+              className="login-gold-shimmer mt-0.5 sm:mt-1 lg:mt-2 font-neyrizi font-normal leading-[1.25] lg:leading-[1.35] text-[clamp(1.65rem,6.8vw,3.5rem)]"
               style={{ wordSpacing: '-0.06em', letterSpacing: '-0.01em', textWrap: 'balance' }}
             >
               مدرسة القرآن الکریم شهرضا
@@ -349,17 +342,17 @@ export const LoginScreen: React.FC = () => {
           </div>
 
           {/* Ornamental Center-Out Gold Hairline */}
-          <div className="login-draw-line my-4 lg:my-5 flex items-center justify-center lg:justify-start gap-2.5" aria-hidden="true">
-            <span className="h-px w-16 sm:w-24 bg-gradient-to-l from-[#bd8618]/85 to-transparent" />
+          <div className="login-draw-line my-2 sm:my-3 lg:my-5 flex items-center justify-center lg:justify-start gap-2.5" aria-hidden="true">
+            <span className="h-px w-14 sm:w-20 lg:w-24 bg-gradient-to-l from-[#bd8618]/85 to-transparent" />
             <span className="w-1.5 h-1.5 rotate-45 bg-[#bd8618]" />
-            <span className="h-px w-16 sm:w-24 bg-gradient-to-r from-[#bd8618]/85 to-transparent" />
+            <span className="h-px w-14 sm:w-20 lg:w-24 bg-gradient-to-r from-[#bd8618]/85 to-transparent" />
           </div>
 
           {/* Rotating Institutional Subtitle */}
-          <div className="min-h-[2.2rem] sm:min-h-[2rem] flex items-center justify-center lg:justify-start">
+          <div className="min-h-[1.35rem] sm:min-h-[1.7rem] lg:min-h-[2rem] flex items-center justify-center lg:justify-start">
             <p
               key={phraseIndex}
-              className="login-phrase-cycle text-xs sm:text-sm lg:text-[15px] font-medium text-[#5c4864] leading-relaxed"
+              className="login-phrase-cycle text-[11px] sm:text-sm lg:text-[15px] font-medium text-[#5c4864] leading-snug lg:leading-relaxed"
             >
               {SHOWCASE_PHRASES[phraseIndex]}
             </p>
@@ -367,7 +360,7 @@ export const LoginScreen: React.FC = () => {
         </div>
 
         {/* Desktop Quiet Pillars (unboxed editorial layout, hairline dividers) */}
-        <div className="relative z-10 hidden lg:grid grid-cols-3 gap-6 pt-6 border-t border-[#e5dde8] login-reveal login-reveal-d4">
+        <div className="hidden lg:grid grid-cols-3 gap-6 pt-6 border-t border-[#e5dde8] login-reveal login-reveal-d4">
           {SHOWCASE_PILLARS.map((pillar) => (
             <div key={pillar.index} className="space-y-1.5">
               <div className="flex items-baseline gap-2">
@@ -381,21 +374,21 @@ export const LoginScreen: React.FC = () => {
       </aside>
 
       {/* Left Login Form Studio */}
-      <main className="lg:col-span-6 xl:col-span-5 flex flex-col justify-between items-center px-4 py-6 sm:px-8 sm:py-10 lg:px-12 lg:py-12">
+      <main className="relative z-10 lg:col-span-6 xl:col-span-5 flex flex-col justify-start lg:justify-between items-center px-4 pt-2 pb-3 sm:px-8 sm:py-6 lg:px-12 lg:py-12">
         <div className="hidden lg:block w-full max-w-[440px]" aria-hidden="true" />
 
         <div className="w-full max-w-[440px] login-reveal login-reveal-d2">
-          <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-[0_18px_50px_-24px_rgba(52,22,72,0.28)] border border-[#e7dfec]">
+          <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 lg:p-8 shadow-[0_18px_50px_-24px_rgba(52,22,72,0.28)] border border-[#e7dfec]">
             {/* Greeting & Heading */}
-            <div className="mb-6 pb-4 border-b border-[#efe9f2] flex items-start justify-between gap-3">
+            <div className="mb-3.5 pb-2.5 lg:mb-6 lg:pb-4 border-b border-[#efe9f2] flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-medium text-[#7b5882] mb-1">
+                <p className="text-[11px] lg:text-xs font-medium text-[#7b5882] mb-0.5 lg:mb-1">
                   {greeting}، خوش آمدید
                 </p>
-                <h2 className="text-xl sm:text-2xl font-black text-[#341648] tracking-tight">
+                <h2 className="text-lg sm:text-xl lg:text-2xl font-black text-[#341648] tracking-tight">
                   ورود به حساب کاربری
                 </h2>
-                <p className="text-xs text-gray-500 mt-1.5 leading-5">
+                <p className="text-[11px] lg:text-xs text-gray-500 mt-0.5 lg:mt-1.5 leading-4 lg:leading-5">
                   نام کاربری و رمز عبور اختصاصی خود را برای دسترسی به میز کار وارد کنید.
                 </p>
               </div>
@@ -408,7 +401,7 @@ export const LoginScreen: React.FC = () => {
 
             {/* Offline Banner */}
             {!isOnline && !error && (
-              <div className="p-3 mb-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-xs font-medium flex items-start gap-2.5 leading-5">
+              <div className="p-2.5 mb-2.5 lg:p-3 lg:mb-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-[11px] lg:text-xs font-medium flex items-start gap-2 leading-4 lg:leading-5">
                 <WifiOff className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
                 <span>
                   اینترنت دستگاه قطع است؛ کاربرانی که قبلاً با این دستگاه وارد شده‌اند، بلافاصله به‌صورت آفلاین وارد می‌شوند.
@@ -420,7 +413,7 @@ export const LoginScreen: React.FC = () => {
             {error && (
               <div
                 role="alert"
-                className={`p-3 mb-4 rounded-xl border text-xs font-semibold flex items-start gap-2 leading-5 ${
+                className={`p-2.5 mb-2.5 lg:p-3 lg:mb-4 rounded-xl border text-[11px] lg:text-xs font-semibold flex items-start gap-2 leading-4 lg:leading-5 ${
                   isConnectionError
                     ? 'bg-amber-50 border-amber-200 text-amber-900'
                     : 'bg-rose-50 border-rose-200 text-rose-800'
@@ -431,10 +424,10 @@ export const LoginScreen: React.FC = () => {
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} className="space-y-2.5 sm:space-y-3 lg:space-y-4">
               {/* Username Field */}
               <div>
-                <label htmlFor="login-username" className="block text-xs font-bold text-[#341648] mb-1.5">
+                <label htmlFor="login-username" className="block text-xs font-bold text-[#341648] mb-1 lg:mb-1.5">
                   نام کاربری
                 </label>
                 <div className="relative group">
@@ -446,16 +439,16 @@ export const LoginScreen: React.FC = () => {
                     onChange={(e) => setUsername(e.target.value)}
                     disabled={isLoggingIn}
                     placeholder="نام کاربری اختصاصی شما"
-                    className="w-full min-h-[48px] pl-4 pr-11 py-3 bg-[#fcfafd] rounded-xl border border-[#e3d9e8] text-sm font-medium text-[#302735] placeholder:text-gray-400 focus:outline-hidden focus:bg-white focus:border-[#62205f] focus:ring-2 focus:ring-[#62205f]/15 transition-all disabled:opacity-60"
+                    className="w-full min-h-[44px] lg:min-h-[48px] pl-4 pr-10 lg:pr-11 py-2 lg:py-3 bg-[#fcfafd] rounded-xl border border-[#e3d9e8] text-sm font-medium text-[#302735] placeholder:text-gray-400 focus:outline-hidden focus:bg-white focus:border-[#62205f] focus:ring-2 focus:ring-[#62205f]/15 transition-all disabled:opacity-60"
                     dir="ltr"
                   />
-                  <User className="w-5 h-5 text-gray-400 group-focus-within:text-[#62205f] transition-colors absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <User className="w-[18px] h-[18px] lg:w-5 lg:h-5 text-gray-400 group-focus-within:text-[#62205f] transition-colors absolute right-3 lg:right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
               </div>
 
               {/* Password Field */}
               <div>
-                <label htmlFor="login-password" className="block text-xs font-bold text-[#341648] mb-1.5">
+                <label htmlFor="login-password" className="block text-xs font-bold text-[#341648] mb-1 lg:mb-1.5">
                   رمز عبور
                 </label>
                 <div className="relative group">
@@ -467,25 +460,25 @@ export const LoginScreen: React.FC = () => {
                     onChange={(e) => setPassword(e.target.value)}
                     disabled={isLoggingIn}
                     placeholder="••••••••"
-                    className="w-full min-h-[48px] pl-12 pr-11 py-3 bg-[#fcfafd] rounded-xl border border-[#e3d9e8] text-sm font-medium text-[#302735] placeholder:text-gray-400 focus:outline-hidden focus:bg-white focus:border-[#62205f] focus:ring-2 focus:ring-[#62205f]/15 transition-all font-mono disabled:opacity-60"
+                    className="w-full min-h-[44px] lg:min-h-[48px] pl-11 pr-10 lg:pl-12 lg:pr-11 py-2 lg:py-3 bg-[#fcfafd] rounded-xl border border-[#e3d9e8] text-sm font-medium text-[#302735] placeholder:text-gray-400 focus:outline-hidden focus:bg-white focus:border-[#62205f] focus:ring-2 focus:ring-[#62205f]/15 transition-all font-mono disabled:opacity-60"
                     dir="ltr"
                   />
-                  <Lock className="w-5 h-5 text-gray-400 group-focus-within:text-[#62205f] transition-colors absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Lock className="w-[18px] h-[18px] lg:w-5 lg:h-5 text-gray-400 group-focus-within:text-[#62205f] transition-colors absolute right-3 lg:right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <button
                     type="button"
                     onClick={() => setShowPass(!showPass)}
                     disabled={isLoggingIn}
                     aria-label={showPass ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'}
-                    className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-gray-400 hover:text-[#62205f] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#62205f]/40 transition-colors absolute left-1 top-1/2 -translate-y-1/2"
+                    className="min-w-[40px] min-h-[40px] lg:min-w-[44px] lg:min-h-[44px] flex items-center justify-center rounded-lg text-gray-400 hover:text-[#62205f] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#62205f]/40 transition-colors absolute left-1 top-1/2 -translate-y-1/2"
                   >
-                    {showPass ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                    {showPass ? <EyeOff className="w-[18px] h-[18px] lg:w-5 lg:h-5" /> : <Eye className="w-[18px] h-[18px] lg:w-5 lg:h-5" />}
                   </button>
                 </div>
               </div>
 
               {/* Remember Username */}
-              <div className="pt-0.5 space-y-1">
-                <label className="inline-flex items-center gap-2.5 text-xs font-medium text-gray-700 select-none cursor-pointer min-h-[32px]">
+              <div className="pt-0 space-y-0.5 lg:pt-0.5 lg:space-y-1">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-gray-700 select-none cursor-pointer min-h-[26px] lg:min-h-[32px]">
                   <input
                     type="checkbox"
                     checked={remember}
@@ -495,14 +488,14 @@ export const LoginScreen: React.FC = () => {
                   />
                   ذخیره نام کاربری در این دستگاه
                 </label>
-                <p className="text-[11px] text-gray-500 leading-5">
+                <p className="text-[10px] lg:text-[11px] text-gray-500 leading-4 lg:leading-5">
                   رمز عبور ذخیره نمی‌شود؛ پس از اولین ورود، دسترسی آفلاین با اعتبارسنجی امن محلی فعال می‌ماند.
                 </p>
               </div>
 
               {/* Live Progress Bar with Exact Percentage & Persian Stage Description */}
               {isLoggingIn && (
-                <div className="p-3.5 rounded-2xl bg-[#fbf8fc] border border-[#e5d8ea] space-y-2">
+                <div className="p-2.5 lg:p-3.5 rounded-2xl bg-[#fbf8fc] border border-[#e5d8ea] space-y-1.5 lg:space-y-2">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2 text-[#341648] font-bold min-w-0">
                       {isSuccess ? (
@@ -540,7 +533,7 @@ export const LoginScreen: React.FC = () => {
               <button
                 type="submit"
                 disabled={isLoggingIn || isBiometricBusy}
-                className={`login-btn-sheen w-full min-h-[50px] py-3.5 px-6 rounded-xl text-white font-bold text-sm transition-all duration-200 shadow-[0_10px_24px_-10px_rgba(98,32,95,0.65)] mt-1 flex items-center justify-center gap-2 whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#62205f] ${
+                className={`login-btn-sheen w-full min-h-[44px] lg:min-h-[50px] py-2.5 lg:py-3.5 px-6 rounded-xl text-white font-bold text-sm transition-all duration-200 shadow-[0_10px_24px_-10px_rgba(98,32,95,0.65)] mt-0.5 lg:mt-1 flex items-center justify-center gap-2 whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#62205f] ${
                   isLoggingIn ? 'opacity-90 cursor-wait' : 'hover:brightness-110 active:scale-[0.98]'
                 }`}
                 style={{
@@ -567,7 +560,7 @@ export const LoginScreen: React.FC = () => {
 
               {/* Biometric Quick Login Section */}
               {biometricEnabled && biometricSupport.supported && (
-                <div className="pt-4 mt-2 border-t border-[#f0eaf3] space-y-2.5">
+                <div className="pt-2.5 mt-1 lg:pt-4 lg:mt-2 border-t border-[#f0eaf3] space-y-2 lg:space-y-2.5">
                   {enrolledProfiles.length > 0 ? (
                     <>
                       {enrolledProfiles.length > 1 && (
@@ -577,7 +570,7 @@ export const LoginScreen: React.FC = () => {
                               key={p.username}
                               type="button"
                               onClick={() => setUsername(p.username)}
-                              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors whitespace-nowrap ${
+                              className={`min-h-[34px] lg:min-h-[36px] px-3 py-1 lg:py-1.5 rounded-lg text-xs font-bold border transition-colors whitespace-nowrap ${
                                 targetBiometricProfile?.username === p.username
                                   ? 'bg-[#f6eef9] border-[#62205f]/60 text-[#341648]'
                                   : 'bg-[#faf8fb] border-[#e7dfec] text-gray-600 hover:border-[#cbb6d4]'
@@ -592,16 +585,16 @@ export const LoginScreen: React.FC = () => {
                         type="button"
                         onClick={() => void handleBiometricLogin()}
                         disabled={isLoggingIn || isBiometricBusy}
-                        className="w-full min-h-[48px] py-3 px-4 rounded-xl border border-[#dfd4e5] hover:border-[#62205f] bg-[#fbf9fc] hover:bg-[#f6eff8] text-[#341648] font-bold text-sm flex items-center justify-center gap-2 transition-all duration-200 active:scale-[0.98] disabled:opacity-60 whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#62205f]/30"
+                        className="w-full min-h-[42px] lg:min-h-[48px] py-2 lg:py-3 px-4 rounded-xl border border-[#dfd4e5] hover:border-[#62205f] bg-[#fbf9fc] hover:bg-[#f6eff8] text-[#341648] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all duration-200 active:scale-[0.98] disabled:opacity-60 whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#62205f]/30"
                       >
                         {isBiometricBusy ? (
                           <Loader2
-                            className="w-5 h-5 animate-spin text-[#62205f] shrink-0"
+                            className="w-[18px] h-[18px] lg:w-5 lg:h-5 animate-spin text-[#62205f] shrink-0"
                             style={{ color: accentColor }}
                           />
                         ) : (
                           <Fingerprint
-                            className="w-5 h-5 text-[#62205f] shrink-0"
+                            className="w-[18px] h-[18px] lg:w-5 lg:h-5 text-[#62205f] shrink-0"
                             style={{ color: accentColor }}
                           />
                         )}
@@ -615,7 +608,7 @@ export const LoginScreen: React.FC = () => {
                       </button>
                     </>
                   ) : (
-                    <div className="rounded-xl bg-[#fbf9fc] border border-[#eae1ef] p-3 text-[11px] text-gray-600 flex items-start gap-2.5 leading-5">
+                    <div className="rounded-xl bg-[#fbf9fc] border border-[#eae1ef] p-2.5 lg:p-3 text-[10.5px] lg:text-[11px] text-gray-600 flex items-start gap-2 leading-4 lg:leading-5">
                       <Fingerprint
                         className="w-4 h-4 shrink-0 text-[#62205f] mt-0.5"
                         style={{ color: accentColor }}
@@ -631,7 +624,7 @@ export const LoginScreen: React.FC = () => {
           </div>
 
           {/* Mobile compact pillars separator */}
-          <div className="lg:hidden mt-4 flex items-center justify-center gap-2 text-[11px] text-gray-500 whitespace-nowrap">
+          <div className="lg:hidden mt-2.5 flex items-center justify-center gap-2 text-[10.5px] text-gray-500 whitespace-nowrap">
             <span>مدیریت شعب</span>
             <span aria-hidden="true" className="text-[#bd8618]">·</span>
             <span>ثبت آفلاین</span>
@@ -641,8 +634,8 @@ export const LoginScreen: React.FC = () => {
         </div>
 
         {/* Quiet Footer Attribution */}
-        <footer className="w-full max-w-[440px] mt-6 lg:mt-0 pt-2 text-center">
-          <p className="text-[10.5px] leading-5 text-gray-500">
+        <footer className="w-full max-w-[440px] mt-2.5 lg:mt-0 pt-0 lg:pt-2 text-center">
+          <p className="text-[10px] lg:text-[10.5px] leading-4 lg:leading-5 text-gray-500">
             این نرم‌افزار با تلاش واحد مالی و حسابداری مدرسة القرآن الکریم شهرضا طراحی و توسعه یافته است؛ با هدف سامان‌دهی و تسهیل فرایندهای مالی مجموعه.
           </p>
         </footer>

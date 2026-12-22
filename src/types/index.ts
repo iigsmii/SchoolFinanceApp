@@ -373,6 +373,7 @@ export type ScreenType =
   | 'sms_reminders'
   | 'announcements'
   | 'staff'
+  | 'transfers_loans'
   | 'feedback';
 
 export interface BankAccount {
@@ -459,3 +460,84 @@ export interface ClaimSettlement {
   reconciled?: boolean;
   attachment_url?: string;
 }
+
+// ===== انتقال بین بانکی و قرض‌دهی / بازپرداخت (فقط مدیر ارشد) =====
+export type TreasuryMovementType =
+  | 'transfer'           // جابه‌جایی بین دو حساب بانکی مجموعه
+  | 'loan_given'         // قرض پرداخت‌شده به شخص/مجموعه (طلب ما)
+  | 'loan_repaid'        // بازپرداخت قرض دریافت‌شده (کاهش طلب ما)
+  | 'loan_received'      // قرض دریافت‌شده از شخص/مجموعه (بدهی ما)
+  | 'loan_debt_repaid';  // بازپرداخت قرض دریافتی (کاهش بدهی ما)
+
+export interface TreasuryMovement {
+  id: string;
+  type: TreasuryMovementType;
+  date: string; // ISO yyyy-MM-dd
+  amount: number; // ریال (همیشه مثبت)
+  tracking_code?: string;
+  note?: string;
+  // برای انتقال بین بانکی
+  from_bank_account_id?: number;
+  from_bank_account_name?: string;
+  to_bank_account_id?: number;
+  to_bank_account_name?: string;
+  // برای قرض‌دهی / بازپرداخت
+  counterparty_name?: string;
+  counterparty_phone?: string;
+  bank_account_id?: number;
+  bank_account_name?: string;
+  parent_loan_id?: string; // لینک بازپرداخت به قرض اصلی
+  due_date?: string; // سررسید بازپرداخت (اختیاری)
+  // پیوند به ردیف‌های صورتحساب بانک (بدون ایجاد درآمد/هزینه واقعی)
+  from_bank_tx_id?: number;
+  to_bank_tx_id?: number;
+  bank_tx_id?: number;
+  created_by_name?: string;
+  created_at: string;
+  updated_at?: string;
+}
+
+// ===== آپلود PDF بیمه تأمین اجتماعی و سرشکن به تفکیک هر مدرسه و کارمند =====
+export interface InsuranceSchoolSplit {
+  school_id: number;
+  school_name?: string;
+  amount: number; // سهم این مدرسه به ریال
+  percent?: number;
+}
+
+export interface InsurancePdfRow {
+  row_id: string;
+  full_name: string;
+  national_id?: string;
+  insurance_code?: string;
+  days_worked?: number;
+  wage_rial?: number;
+  employee_share_rial: number; // سهم بیمه شده (۷٪)
+  employer_share_rial: number; // سهم کارفرما (۲۰٪)
+  unemployment_rial: number;   // بیمه بیکاری (۳٪)
+  total_rial: number;          // جمع بیمه این کارمند (ریال)
+  // اتصال به پرسنل و مدارس
+  staff_id?: number;
+  staff_name?: string;
+  match_confidence?: 'national_id' | 'insurance_code' | 'name' | 'manual' | 'none';
+  school_id?: number;
+  splits?: InsuranceSchoolSplit[]; // برای پرسنل چندمدرسه‌ای
+  included: boolean;
+}
+
+export interface InsurancePdfBatch {
+  id: string;
+  month_name: string;
+  payment_date: string; // ISO
+  tracking_code: string;
+  source: 'bank' | 'own';
+  file_name?: string;
+  pdf_total_rial: number;       // جمع کل استخراج‌شده از PDF
+  actual_paid_rial: number;     // مبلغ واقعی پرداخت‌شده یکجا (فیش)
+  expense_mode: 'per_school' | 'per_staff'; // یک سند هزینه تجمیعی به ازای هر مدرسه یا سند جداگانه هر کارمند
+  rows: InsurancePdfRow[];
+  school_totals: Array<{ school_id: number; school_name: string; amount: number; count: number }>;
+  created_by_name?: string;
+  created_at: string;
+}
+
