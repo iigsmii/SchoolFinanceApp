@@ -4822,8 +4822,25 @@ function payrollDelete_(b){
   const u=auth_(b);
   const hit=findRow_('PayrollPayments',b.id); if(!hit) throw new Error('پرداخت یافت نشد.');
   if(!isSenior_(u)&&!userCanAccessSchool_(u,hit.obj.school_id)) throw new Error('دسترسی مجاز نیست.');
+  // Insurance: the school-level expense (one row per list and school, tracking "<list>-S<school>") is shared by
+  // every staff row of that list. It is voided only when the last active row of that list in that school goes.
+  const insExp=String(hit.obj.payment_type)==='insurance'?insuranceExpenseRowsFor_(hit.obj,b.id):[];
+  if(insExp.some(x=>truthy_(x.obj.reconciled))) throw new Error('هزینهٔ بیمهٔ این لیست با صورتحساب بانک تطبیق شده است؛ ابتدا تطبیق بانکی را لغو کنید.');
   patchRow_('PayrollPayments',hit.row,{active:false});
+  if(insExp.length && !insuranceListStillUsed_(hit.obj,b.id)){
+    insExp.forEach(x=>{ voidRecord_('Expenses',x.row); softDeleteTransaction_(x.obj.id,'expense',true); });
+  }
   return {success:true};
+}
+function insuranceExpenseRowsFor_(p,excludeId){
+  const track=String(p.tracking_code||'').trim(), sid=String(p.school_id||'').trim();
+  if(!track||!sid) return [];
+  const expTrack=track+'-S'+sid;
+  return rows_('Expenses').filter(x=>String(x.obj.tracking_code||'').trim()===expTrack&&String(x.obj.category||'')==='بیمه کارکنان'&&!truthy_(x.obj.voided));
+}
+function insuranceListStillUsed_(p,excludeId){
+  const track=String(p.tracking_code||'').trim(), sid=String(p.school_id||'').trim();
+  return rows_('PayrollPayments').some(x=>String(x.obj.id)!==String(excludeId)&&String(x.obj.payment_type)==='insurance'&&String(x.obj.tracking_code||'').trim()===track&&String(x.obj.school_id||'').trim()===sid&&truthy_(x.obj.active));
 }
 
 /* ---------- BANK ACCOUNTS (definitions) ---------- */
