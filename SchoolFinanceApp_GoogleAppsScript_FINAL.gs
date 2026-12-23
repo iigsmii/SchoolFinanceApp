@@ -1603,9 +1603,6 @@ function tuitionAdd_(b) {
     if(!bankHit) throw new Error('ردیف بانکی انتخاب‌شده یافت نشد؛ ابتدا اطلاعات را همگام‌سازی کنید.');
     const bankObj=bankHit.obj;
     if(bankAmount_(bankObj.amount)!==bankAmount_(amount)) throw new Error('مبلغ شهریه با مبلغ ردیف صورتحساب بانک برابر نیست.');
-    if(String(bankObj.school_id||'').trim()!==''&&String(bankObj.school_id||'').trim()!=='0'&&String(bankObj.school_id)!==String(schoolId)){
-      if(!senior) throw new Error('مدرسه ردیف بانکی با مدرسه دانش‌آموز یکسان نیست.');
-    }
     const bankDetail=rows_('BankDetails').find(x=>String(x.obj.bank_id)===bankId);
     const direction=String(bankDetail&&bankDetail.obj.direction||'unknown');
     if(direction==='withdrawal') throw new Error('ردیف برداشت بانکی را نمی‌توان به‌عنوان پرداخت شهریه ثبت کرد.');
@@ -1765,7 +1762,6 @@ function expenseAdd_(b) {
     if(!bankHit) throw new Error('ردیف بانکی مربوط به این هزینه پیدا نشد؛ ابتدا صورتحساب را همگام‌سازی کنید.');
     const bankObj=bankHit.obj;
     if(bankAmount_(bankObj.amount)!==bankAmount_(amount)) throw new Error('مبلغ هزینه با ردیف صورتحساب بانک برابر نیست.');
-    if(String(bankObj.school_id||'').trim()!==''&&String(bankObj.school_id||'').trim()!=='0'&&String(bankObj.school_id)!==String(schoolId)&&!isSenior_(u)) throw new Error('مدرسه ردیف بانکی با مدرسه هزینه یکسان نیست.');
     const bankDetail=rows_('BankDetails').find(x=>String(x.obj.bank_id)===bankId);
     const direction=String(bankDetail&&bankDetail.obj.direction||'unknown');
     if(direction==='deposit'||direction==='pos_sale') throw new Error('ردیف واریزی یا فروش پایانه را نمی‌توان به هزینه متصل کرد.');
@@ -1897,8 +1893,6 @@ function financeTransactionAdd_(b) {
     if(!bankHit) throw new Error('ردیف بانکی انتخاب‌شده یافت نشد؛ ابتدا اطلاعات را همگام‌سازی کنید.');
     const bankObj=bankHit.obj;
     if(bankAmount_(bankObj.amount)!==bankAmount_(amount)) throw new Error('مبلغ کمک با مبلغ ردیف صورتحساب بانک برابر نیست.');
-    if(schoolId>0&&String(bankObj.school_id||'').trim()!==''&&String(bankObj.school_id||'').trim()!=='0'&&String(bankObj.school_id)!==String(schoolId)&&!senior)
-      throw new Error('مدرسه ردیف بانکی با مدرسه انتخابی یکسان نیست.');
     const bankDetail=rows_('BankDetails').find(x=>String(x.obj.bank_id)===bankId);
     const direction=String(bankDetail&&bankDetail.obj.direction||'unknown');
     if((isContribution||kind==='cash_receipt'||kind==='cheque_receipt')&&direction==='withdrawal')
