@@ -1,0 +1,142 @@
+{
+  "schema": 1,
+  "version": "2.17.681",
+  "native_min_version": "2.17.0",
+  "generated_at": "2026-12-23T10:37:30.194Z",
+  "file_count": 33,
+  "total_bytes": 22340593,
+  "files": {
+    "app-logo.jpg": {
+      "sha256": "291e92e24a5b2a7aab36fe84137521c4fda6060d4bbe2a1c3dd25973faa5354f",
+      "size": 117414
+    },
+    "apple-touch-icon.png": {
+      "sha256": "6536b4ca48ec822c385b171a05283f1e48208d0b4e9be466b5e3461052958580",
+      "size": 32146
+    },
+    "assets/aistudio/___________________7e5b27e8": {
+      "sha256": "7e5b27e8d35d6d2d42a855d013872aa51cb77ed9be78e29e1b6de72d5cacb895",
+      "size": 85965
+    },
+    "assets/aistudio/___________5d0eb920.pdf": {
+      "sha256": "5d0eb9201bf18635dc669e8c364a5c940dcaadc5c5fbb563c49545881e216670",
+      "size": 129699
+    },
+    "assets/aistudio/Screenshot_2026-12-09-18-14-17-185_com.iigsmii.schoolfinance_d307fa08.jpg": {
+      "sha256": "d307fa08a15a051cc9884c86ffacefc57c5f874427db15992ffb34628121a537",
+      "size": 595951
+    },
+    "assets/aistudio/Screenshot_2026-12-10-19-09-16-411_com.iigsmii.schoolfinance_051c167b.jpg": {
+      "sha256": "051c167bf6688fe67c0bc0f017644e8770f18f7cbf985337984f689ed76b9e2a",
+      "size": 670109
+    },
+    "assets/aistudio/Screenshot_2026-12-15-07-40-51-793_com.android.chrome_b13c6cf6.jpg": {
+      "sha256": "b13c6cf668cd39181f3934fa3ad71bdca9125c43c5ba8d9479f7bcb0f719bdb0",
+      "size": 231684
+    },
+    "assets/aistudio/Screenshot_2026-12-15-07-53-10-237_com.android.chrome_a18df515.jpg": {
+      "sha256": "a18df51502461069ae420a43040f1ddbf6cb2055b980d4bcea252ea535aecba7",
+      "size": 239845
+    },
+    "assets/aistudio/Screenshot_2026-12-15-08-03-54-415_com.android.chrome_dedf2758.jpg": {
+      "sha256": "dedf2758ae1cde5f29dd2aaf08820fb6fb135aef659e2f3398fe5a493048127d",
+      "size": 257997
+    },
+    "assets/aistudio/Screenshot_2026-12-21-06-55-18-125_com.iigsmii.schoolfinance_13eb0357.jpg": {
+      "sha256": "13eb03571f4db17822e995779cb627eca1693591c0080efc771693eb3af22be9",
+      "size": 566767
+    },
+    "assets/index-C6xHUsg2.js": {
+      "sha256": "c8b748e5accdfebed43c2c7ad18321c7bd37d2a568dde049f46f0c070e1c7759",
+      "size": 15829
+    },
+    "assets/index-CeuMm95O.js": {
+      "sha256": "fb13127953a97afe785a160c0f34f054353722a9c16cbddbb5e8a2e0e91dade1",
+      "size": 3215781
+    },
+    "assets/index-DTyOsoS9.css": {
+      "sha256": "edacb170017378649eaa5257ec617878ea99cd06a044e1898648d5486b4d1805",
+      "size": 116481
+    },
+    "assets/noor2_sida-DHOIRXvT.js": {
+      "sha256": "82dfc60438e6c2f3ae740f8288ce071487887e06151ffcfa41739bcb6c996244",
+      "size": 87102
+    },
+    "assets/pdf-AVAxhmeW.js": {
+      "sha256": "0422b7ecf2cb466d87cfe7001fb1b7ab3dab34b11847028588cc77bbf76bbb7e",
+      "size": 501336
+    },
+    "assets/pdf.worker.min-CIqJB0yW.mjs": {
+      "sha256": "1e64c8240e54735ec5913b37acd5134747799cb8c6bb3777c70adbc01232d2aa",
+      "size": 1271915
+    },
+    "assets/pdf.worker.min-CznDVcar.js": {
+      "sha256": "ac2b36976716656a163412e3b38d22ac976d15304d407d4d4f1c2cc280220680",
+      "size": 68
+    },
+    "assets/quran_school_finance_logo_1792312844966-28Co4iyG.jpg": {
+      "sha256": "291e92e24a5b2a7aab36fe84137521c4fda6060d4bbe2a1c3dd25973faa5354f",
+      "size": 117414
+    },
+    "assets/web-0sR_fPXT.js": {
+      "sha256": "da094a5b6f3cc7eb8876f111cb16e8ca67f317f3ff786f1d4b39111a63cda47f",
+      "size": 8622
+    },
+    "assets/web-5r5Iz04H.js": {
+      "sha256": "ce2c587b790cddb0a9ae8885b472bd159488255461a5e32d640373cf859f909a",
+      "size": 674
+    },
+    "assets/web-CVzyDFKI.js": {
+      "sha256": "0828e151c8a89d3d7f5a10fb71cb13f0afb8aa8cc6ec940387790dc68baacb1a",
+      "size": 361
+    },
+    "assets/workbox-window.prod.es5-BBnX5xw4.js": {
+      "sha256": "cadd21be4a88598a4dec91a26a025df0a5790ff6baec54a884e401c3f5c95557",
+      "size": 5748
+    },
+    "icon.svg": {
+      "sha256": "ef2eb219276f2fb9c63ffa060bf86d1550d13d9b5583fb2318a00d5e5361144e",
+      "size": 2178
+    },
+    "index.html": {
+      "sha256": "32a86152ca6d25ef8382569b5011b94bf604d23f60e85feb2bbb1e4a91317bb0",
+      "size": 2041
+    },
+    "manifest.webmanifest": {
+      "sha256": "d729378ad72f7b0f2e0c4c1f951029e892893f0dcd275888d92a6281ba5470e6",
+      "size": 734
+    },
+    "ocr/eng.traineddata": {
+      "sha256": "5dc5d8d640a212c9d6184921ba103b186f50e0fed9ee716c53e6b312b400d747",
+      "size": 5199098
+    },
+    "ocr/fas.traineddata": {
+      "sha256": "ff6a6743a643ebd93717346ae6526aed110aad4e08ca10240279787fc567522c",
+      "size": 561300
+    },
+    "ocr/tesseract-core-lstm.wasm.js": {
+      "sha256": "eef5f8b2f8e20e150680b20adaec4a60babafee3adbe8a94583c81fee46e8680",
+      "size": 3896484
+    },
+    "ocr/tesseract-core-simd-lstm.wasm.js": {
+      "sha256": "c58b46a4c796c0b8afccf77591d5b875b6896b45d402bbce8caa6f5362447b38",
+      "size": 3899472
+    },
+    "ocr/worker.min.js": {
+      "sha256": "576b7df7e3393e137e51849357c9adb53fe7ac1bb69bfa06cf3d61520f182c6d",
+      "size": 111307
+    },
+    "pwa-192x192.png": {
+      "sha256": "349faed44a9f333fb6324cc9a046ecd5b17ffc3cc83e5ffcd0a8672d2b518b75",
+      "size": 35553
+    },
+    "pwa-512x512.png": {
+      "sha256": "5e02d10b1deff9c017915ccfb64da9d12c86c26ea28220332bee3bd4ea7117ed",
+      "size": 181759
+    },
+    "pwa-maskable-512x512.png": {
+      "sha256": "5e02d10b1deff9c017915ccfb64da9d12c86c26ea28220332bee3bd4ea7117ed",
+      "size": 181759
+    }
+  }
+}
