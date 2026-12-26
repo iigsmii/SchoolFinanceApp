@@ -715,19 +715,18 @@ function resizeCanvas(src: HTMLCanvasElement, maxSide: number): HTMLCanvasElemen
 }
 
 /**
- * Saves the document as a JPEG that stays sharp when zoomed (typically 150–450 KB).
+ * Compresses the document to a small readable JPEG (typically under 90 KB).
  */
 export function compressDocumentCanvas(
   canvas: HTMLCanvasElement,
   filter: DocumentFilter,
   originalSizeBytes: number
 ): CompressionResult {
-  const sizes = [2000, 1800, 1600];
   const presets: Record<DocumentFilter, { targetKB: number; qualities: number[]; sizes: number[] }> = {
-    bw: { targetKB: 220, qualities: [0.8, 0.72, 0.66], sizes },
-    gray: { targetKB: 320, qualities: [0.84, 0.78, 0.72], sizes },
-    magic: { targetKB: 380, qualities: [0.85, 0.8, 0.74], sizes },
-    original: { targetKB: 450, qualities: [0.87, 0.82, 0.76], sizes },
+    bw: { targetKB: 42, qualities: [0.62, 0.50, 0.40, 0.34], sizes: [1080, 960, 840] },
+    gray: { targetKB: 58, qualities: [0.66, 0.54, 0.44, 0.38], sizes: [1080, 960, 840] },
+    magic: { targetKB: 72, qualities: [0.68, 0.56, 0.46, 0.40], sizes: [1080, 960, 840] },
+    original: { targetKB: 90, qualities: [0.72, 0.60, 0.50, 0.42], sizes: [1120, 980, 860] },
   };
 
   const preset = presets[filter];
@@ -819,4 +818,49 @@ export function imageToWorkingCanvas(source: HTMLImageElement, maxSide = 2400): 
     ctx.drawImage(source, 0, 0, w, h);
   }
   return canvas;
+}
+
+/**
+ * How smeared a photo is, 0 (sharp) to 1 (very blurry). For every edge it asks how much of the dark-to-light change
+ * happens in a single pixel: nearly all of it on a sharp photo, only a small share when the hand shook or focus
+ * missed. The worse of the two axes counts, because a shake usually smears in one direction only.
+ */
+export function measureBlur(gray: Uint8Array, w: number, h: number): number {
+  const R = 8;
+  const axis = (dx: number, dy: number): number => {
+    const step = dy * w + dx;
+    let sum = 0, edges = 0;
+    for (let y = R * dy; y < h - R * dy - dy; y++) {
+      for (let x = R * dx; x < w - R * dx - dx; x++) {
+        const i = y * w + x;
+        const d = Math.abs(gray[i + step] - gray[i]);
+        // one sample per edge: the steepest step of that edge
+        if (d < 4 || d < Math.abs(gray[i] - gray[i - step]) || d <= Math.abs(gray[i + 2 * step] - gray[i + step])) continue;
+        let lo = 255, hi = 0;
+        for (let k = -R; k <= R; k++) {
+          const v = gray[i + k * step];
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+        if (hi - lo < 40) continue; // paper grain, not print
+        sum += d / (hi - lo);
+        edges++;
+      }
+    }
+    return edges > 50 ? 1 - sum / edges : 0;
+  };
+  return Math.max(axis(1, 0), axis(0, 1));
+}
+
+export const BLUR_LIMIT = 0.72;
+
+/** True when the photo is so smeared that its small print will not be readable. */
+export function isBlurryPhoto(source: HTMLCanvasElement): boolean {
+  const canvas = resizeCanvas(source, 1000);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return false;
+  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const gray = new Uint8Array(canvas.width * canvas.height);
+  for (let i = 0; i < gray.length; i++) gray[i] = (data[i * 4] * 77 + data[i * 4 + 1] * 150 + data[i * 4 + 2] * 29) >> 8;
+  return measureBlur(gray, canvas.width, canvas.height) > BLUR_LIMIT;
 }

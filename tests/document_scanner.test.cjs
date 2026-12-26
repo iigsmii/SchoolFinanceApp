@@ -29,6 +29,8 @@ const {
   detectDocumentCornersFromImageData,
   isNearlyFullFrame,
   estimateDataUrlBytes,
+  measureBlur,
+  BLUR_LIMIT,
 } = require(path.join(outDir, 'documentScanner.js'));
 
 function makeImageData(w, h, fillFn) {
@@ -116,6 +118,26 @@ const lShape = makeImageData(200, 200, (x, y) =>
   (x > 30 && x < 90 && y > 20 && y < 180) || (x >= 90 && x < 170 && y > 130 && y < 180) ? [235, 232, 228] : [90, 70, 55]
 );
 assert.equal(isNearlyFullFrame(detectDocumentCornersFromImageData(lShape).quad), true);
+
+// A shaken or out-of-focus photo is flagged; a sharp one is not.
+function textRows(w, h) {
+  const g = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) g[y * w + x] = y % 32 < 14 && x % 22 < 10 ? 50 : 220;
+  return g;
+}
+function smear(g, w, h, dx, dy, len) {
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let k = 0; k < len; k++) s += g[Math.min(h - 1, y + k * dy) * w + Math.min(w - 1, x + k * dx)];
+    out[y * w + x] = Math.round(s / len);
+  }
+  return out;
+}
+const sharp = textRows(240, 240);
+assert.ok(measureBlur(sharp, 240, 240) < BLUR_LIMIT);
+assert.ok(measureBlur(smear(sharp, 240, 240, 1, 0, 9), 240, 240) > BLUR_LIMIT);
+assert.ok(measureBlur(smear(sharp, 240, 240, 0, 1, 9), 240, 240) > BLUR_LIMIT);
 
 // 5) Base64 byte size calculation is exact
 assert.equal(estimateDataUrlBytes('data:image/jpeg;base64,QUJD'), 3); // "ABC"

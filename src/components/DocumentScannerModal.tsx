@@ -17,6 +17,7 @@ import {
   compressDocumentCanvas,
   detectDocumentCorners,
   fullFrameQuad,
+  isBlurryPhoto,
   isNearlyFullFrame,
   rotateCanvas90CW,
   warpDocumentPerspective,
@@ -67,6 +68,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
   const [workingPreviewUrl, setWorkingPreviewUrl] = useState<string>('');
   const [quad, setQuad] = useState<DocQuad>(fullFrameQuad());
   const [autoDetected, setAutoDetected] = useState(false);
+  const [isBlurry, setIsBlurry] = useState(false);
 
   const [previewResult, setPreviewResult] = useState<CompressionResult | null>(null);
   const enhancedCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -116,6 +118,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
         try {
           const warped = warpDocumentPerspective(src, targetQuad, 2000);
           warpedCanvasRef.current = warped;
+          setIsBlurry(isBlurryPhoto(warped));
           const enhanced = applyDocumentFilter(warped, activeFilter);
           enhancedCanvasRef.current = enhanced;
           const compressed = compressDocumentCanvas(enhanced, activeFilter, originalSizeBytes);
@@ -145,6 +148,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
       warpedCanvasRef.current = null;
       enhancedCanvasRef.current = null;
       setPreviewResult(null);
+      setIsBlurry(false);
     }
   }, [isOpen]);
 
@@ -417,6 +421,17 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
               )}
             </div>
 
+            {isBlurry && (
+              <div role="alert" className="rounded-2xl border border-amber-300 bg-amber-50 p-3 space-y-2">
+                <p className="text-xs font-black text-amber-900 leading-6">
+                  عکس تار است (احتمالاً دست لرزیده). گوشی را ثابت نگه دارید و دوباره عکس بگیرید.
+                </p>
+                <button type="button" onClick={onCancel} className="w-full min-h-[44px] rounded-xl bg-amber-600 text-white text-xs font-black">
+                  عکس دوباره
+                </button>
+              </div>
+            )}
+
             {/* Confirm CTA */}
             <button
               type="button"
@@ -432,7 +447,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
               ) : (
                 <>
                   <Check className="w-4 h-4" />
-                  <span>تأیید و الصاق سند</span>
+                  <span>{isBlurry ? 'عکس خواناست، الصاق شود' : 'تأیید و الصاق سند'}</span>
                 </>
               )}
             </button>
