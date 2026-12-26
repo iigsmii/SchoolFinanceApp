@@ -36,6 +36,7 @@ import {
   type VoiceTuitionPaymentMethod,
 } from '../utils/voiceTransactionParser';
 import { JalaliDatePicker } from './JalaliDatePicker';
+import { FormAlertDialog } from './FormAlertDialog';
 import { ReceiptImageUploader } from './ReceiptImageUploader';
 import SchoolSelect from './SchoolSelect';
 
@@ -165,11 +166,11 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
   const [formStudentId, setFormStudentId] = useState<number | undefined>(undefined);
   const [studentPickerQuery, setStudentPickerQuery] = useState('');
   const [formAmount, setFormAmount] = useState('');
-  const [formJalaliDate, setFormJalaliDate] = useState(defaultKind === 'tuition' ? '' : todayJalali());
+  const [formJalaliDate, setFormJalaliDate] = useState('');
   const [formPaymentSource, setFormPaymentSource] = useState<VoiceExpensePaymentSource>('petty_cash');
   const [formPaymentMethod, setFormPaymentMethod] = useState<VoiceTuitionPaymentMethod>('کارت خوان');
   const [formSayadId, setFormSayadId] = useState('');
-  const [formChequeDueDate, setFormChequeDueDate] = useState(todayJalali());
+  const [formChequeDueDate, setFormChequeDueDate] = useState('');
   const [formChequeBank, setFormChequeBank] = useState('بانک ملی ایران');
   const [formTrackingCode, setFormTrackingCode] = useState('');
   const [formDescription, setFormDescription] = useState('');
@@ -302,7 +303,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     if (isOpen) {
       setFormKind(defaultKind);
       setFormSchoolId(resolvedDefaultSchoolId);
-      setFormJalaliDate(defaultKind === 'tuition' ? '' : todayJalali());
+      setFormJalaliDate('');
       setDateWasExplicit(false);
       setAnalyzeError('');
       setSubmitError('');
@@ -347,11 +348,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     setFormAmount(parsed.amount_rial > 0 ? parsed.amount_rial.toLocaleString('en-US') : '');
     const hasExplicitDate = parsed.date_explicit === true && Boolean(parsed.jalali_date);
     setDateWasExplicit(hasExplicitDate);
-    if (parsed.kind === 'tuition') {
-      setFormJalaliDate(hasExplicitDate ? parsed.jalali_date : '');
-    } else {
-      setFormJalaliDate(parsed.jalali_date || todayJalali());
-    }
+    setFormJalaliDate(hasExplicitDate ? parsed.jalali_date : '');
     setFormPaymentSource(parsed.payment_source || 'petty_cash');
     setFormPaymentMethod(parsed.payment_method || 'کارت خوان');
     setFormTrackingCode(parsed.tracking_code || '');
@@ -690,7 +687,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
     setAnalyzeError('');
     setFormAmount('');
     setFormCategoryId('');
-    setFormJalaliDate(formKind === 'tuition' ? '' : todayJalali());
+    setFormJalaliDate('');
     setDateWasExplicit(false);
     setFormTrackingCode('');
     setFormDescription('');
@@ -802,6 +799,10 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
       }
       if (!cleanSayadDigits && !cleanTrackingDigits) {
         setSubmitError('وارد کردن شناسه صیادی ۱۶ رقمی یا شماره پیگیری چک الزامی است.');
+        return;
+      }
+      if (!formChequeDueDate) {
+        setSubmitError('تاریخ سررسید چک انتخاب نشده است.');
         return;
       }
       let dueIso = isoDate;
@@ -917,7 +918,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
                   { amount: formAmount, date: formJalaliDate, tracking: formTrackingCode, method: formKind === 'tuition' ? formPaymentMethod : undefined },
                   scan,
                   todayJalali(),
-                  { canSetMethod: formKind === 'tuition' },
+                  { canSetMethod: formKind === 'tuition', fillDate: false },
                 ).warnings
               }
               onScanResult={formKind === 'tuition' && formPaymentMethod === 'چک' ? undefined : (scan) => {
@@ -926,13 +927,9 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
                   { amount: formAmount, date: formJalaliDate, tracking: formTrackingCode, method: isTuition ? formPaymentMethod : undefined },
                   scan,
                   todayJalali(),
-                  { canSetMethod: isTuition },
+                  { canSetMethod: isTuition, fillDate: false },
                 );
                 if (plan.fill.amount) setFormAmount(plan.fill.amount);
-                if (plan.fill.date) {
-                  setFormJalaliDate(plan.fill.date);
-                  setDateWasExplicit(true);
-                }
                 if (plan.fill.tracking) setFormTrackingCode(plan.fill.tracking);
                 if (plan.fill.method === 'کارت خوان' || plan.fill.method === 'کارت به کارت') setFormPaymentMethod(plan.fill.method);
                 if (plan.filled.length > 0) setHasAnalyzedResult(true);
@@ -1086,7 +1083,6 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
                 type="button"
                 onClick={() => {
                   setFormKind('expense');
-                  if (!formJalaliDate.trim()) setFormJalaliDate(todayJalali());
                 }}
                 className={`py-2.5 px-3 rounded-2xl border text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
                   formKind === 'expense'
@@ -1427,12 +1423,7 @@ export const VoiceTransactionModal: React.FC<VoiceTransactionModalProps> = ({
               </div>
             </div>
 
-            {submitError && (
-              <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                <span>{submitError}</span>
-              </div>
-            )}
+            <FormAlertDialog message={submitError} onClose={() => setSubmitError('')} />
           </section>
         </div>
 

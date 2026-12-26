@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { ReceiptImageUploader } from '../ReceiptImageUploader';
 import { AttachmentViewer } from '../AttachmentViewer';
+import { FormAlertDialog } from '../FormAlertDialog';
 import { MatchedBankModal } from '../MatchedBankModal';
 import { VoiceTransactionModal } from '../VoiceTransactionModal';
 import { postToAppsScript } from '../../services/googleSheets';
@@ -147,7 +148,7 @@ export const ExpensesScreen: React.FC = () => {
   // Form State
   const [formCategoryId, setFormCategoryId] = useState<string>('');
   const [formAmount, setFormAmount] = useState('');
-  const [formJalaliDate, setFormJalaliDate] = useState(todayJalali());
+  const [formJalaliDate, setFormJalaliDate] = useState('');
   const [formTracking, setFormTracking] = useState('');
   const [formSource, setFormSource] = useState<'petty_cash' | 'bank' | 'own'>('petty_cash');
   const [configuredPettyCards, setConfiguredPettyCards] = useState<any[]>(() => {
@@ -582,7 +583,7 @@ export const ExpensesScreen: React.FC = () => {
     setEditingExpense(null);
     setFormCategoryId('');
     setFormAmount('');
-    setFormJalaliDate(todayJalali());
+    setFormJalaliDate('');
     setFormTracking('');
     setFormSource('petty_cash');
     setSelectedPettyCard('');
@@ -599,7 +600,7 @@ export const ExpensesScreen: React.FC = () => {
     const bankFeeCat = categories.find((c) => c.name === 'کارمزد بانک');
     if (bankFeeCat) setFormCategoryId(bankFeeCat.id);
     setFormAmount('7,200');
-    setFormJalaliDate(todayJalali());
+    setFormJalaliDate('');
     setFormTracking('کارمزد بانکی');
     setFormSource('bank');
     setSelectedPettyCard('');
@@ -646,7 +647,7 @@ export const ExpensesScreen: React.FC = () => {
           const isFee = /کارمزد|ابونمان|آبونمان/i.test(String(prefill.description || ''));
           setFormCategoryId(isFee && feeCat ? feeCat.id : '');
           setFormAmount(Number(prefill.amount || 0).toLocaleString('en-US'));
-          setFormJalaliDate(prefill.date ? jalaliFromGregorian(String(prefill.date).slice(0, 10)) : todayJalali());
+          setFormJalaliDate(prefill.date ? jalaliFromGregorian(String(prefill.date).slice(0, 10)) : '');
           setFormTracking(latinDigits(String(prefill.tracking_code || '')).trim());
           setFormSource(prefill.payment_source === 'petty_cash' ? 'petty_cash' : 'bank');
           setSelectedPettyCard(cleanCardDigits(prefill.petty_cash_card));
@@ -670,6 +671,10 @@ export const ExpensesScreen: React.FC = () => {
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+    if (!formJalaliDate) {
+      setFormError('تاریخ انتخاب نشده است. ابتدا تاریخ را انتخاب کنید.');
+      return;
+    }
 
     if (!formCategoryId) {
       setFormError('لطفاً نوع هزینه (سرفصل) را انتخاب کنید.');
@@ -1347,6 +1352,8 @@ export const ExpensesScreen: React.FC = () => {
         )}
       </main>
 
+      <FormAlertDialog message={isModalOpen ? formError : ''} onClose={() => setFormError('')} />
+
       {/* Add / Edit Expense Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
@@ -1378,12 +1385,6 @@ export const ExpensesScreen: React.FC = () => {
               </div>
             )}
 
-            {formError && (
-              <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
-                {formError}
-              </div>
-            )}
-
             <form onSubmit={handleSave} className="space-y-4">
               {/* Photo Upload Section — FIRST option for instant AI auto-fill */}
               <ReceiptImageUploader
@@ -1392,16 +1393,15 @@ export const ExpensesScreen: React.FC = () => {
                 required={true}
                 label="تصویر فاکتور / رسید خرید"
                 recheckScan={(scan) =>
-                  planReceiptFill({ amount: formAmount, date: formJalaliDate, tracking: formTracking }, scan, todayJalali()).warnings
+                  planReceiptFill({ amount: formAmount, date: formJalaliDate, tracking: formTracking }, scan, todayJalali(), { fillDate: false }).warnings
                 }
                 onScanResult={(scan) => {
-                  const plan = planReceiptFill({ amount: formAmount, date: formJalaliDate, tracking: formTracking }, scan, todayJalali());
+                  const plan = planReceiptFill({ amount: formAmount, date: formJalaliDate, tracking: formTracking }, scan, todayJalali(), { fillDate: false });
                   if (plan.fill.amount) setFormAmount(plan.fill.amount);
-                  if (plan.fill.date) setFormJalaliDate(plan.fill.date);
                   if (plan.fill.tracking) setFormTracking(plan.fill.tracking);
                   return { filled: plan.filled, warnings: plan.warnings };
                 }}
-                helperText="ابتدا عکس فاکتور یا رسید را ارسال کنید تا مبلغ، تاریخ و شماره پیگیری به‌صورت خودکار پر شوند."
+                helperText="ابتدا عکس فاکتور یا رسید را ارسال کنید تا مبلغ و شماره پیگیری به‌صورت خودکار پر شوند؛ تاریخ را خودتان انتخاب کنید."
               />
 
               <div>

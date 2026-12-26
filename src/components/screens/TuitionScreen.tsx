@@ -32,6 +32,7 @@ import {
   Pencil,
 } from 'lucide-react';
 import { ReceiptImageUploader } from '../ReceiptImageUploader';
+import { FormAlertDialog } from '../FormAlertDialog';
 import { InvoicePrintModal } from '../InvoicePrintModal';
 import { VoiceTransactionModal } from '../VoiceTransactionModal';
 import { matchesStudentSearch } from '../../utils/studentSearch';
@@ -147,7 +148,7 @@ export const TuitionScreen: React.FC = () => {
 
   // Single Debt / Payment Form state
   const [formAmount, setFormAmount] = useState('');
-  const [formJalaliDate, setFormJalaliDate] = useState(todayJalali());
+  const [formJalaliDate, setFormJalaliDate] = useState('');
   const [formDesc, setFormDesc] = useState('');
   const [formMethod, setFormMethod] = useState('کارت خوان');
   const [formTracking, setFormTracking] = useState('');
@@ -160,7 +161,7 @@ export const TuitionScreen: React.FC = () => {
   const [chequeType, setChequeType] = useState<'sayad' | 'non_sayad' | 'gharzolhasane' | 'guarantee'>('sayad');
   const [chequeBankName, setChequeBankName] = useState('بانک ملی ایران');
   const [chequeNumber, setChequeNumber] = useState('');
-  const [chequeDueDate, setChequeDueDate] = useState(todayJalali());
+  const [chequeDueDate, setChequeDueDate] = useState('');
   const [inFavorSchool, setInFavorSchool] = useState(false);
 
   // Bulk Debt Form state
@@ -168,7 +169,7 @@ export const TuitionScreen: React.FC = () => {
     isSenior ? schools[0]?.id || 1 : currentUser?.school_id || 1
   );
   const [bulkAmount, setBulkAmount] = useState('');
-  const [bulkJalaliDate, setBulkJalaliDate] = useState(todayJalali());
+  const [bulkJalaliDate, setBulkJalaliDate] = useState('');
   const [bulkDesc, setBulkDesc] = useState('');
   const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<number>>(new Set());
   const [bulkGrade, setBulkGrade] = useState<string>('all');
@@ -190,7 +191,7 @@ export const TuitionScreen: React.FC = () => {
 
   const applyBankPrefillToPaymentForm = (prefill: BankTuitionPrefill) => {
     setFormAmount(Number(prefill.amount || 0).toLocaleString('en-US'));
-    setFormJalaliDate(prefill.date ? jalaliFromGregorian(String(prefill.date).slice(0, 10)) : todayJalali());
+    setFormJalaliDate(prefill.date ? jalaliFromGregorian(String(prefill.date).slice(0, 10)) : '');
     setFormDesc(String(prefill.description || 'پرداخت شهریه بانکی'));
     setFormMethod(prefill.payment_method === 'کارت خوان' ? 'کارت خوان' : 'کارت به کارت');
     setFormTracking(latinDigits(String(prefill.tracking_code || '')).trim());
@@ -298,7 +299,7 @@ export const TuitionScreen: React.FC = () => {
       return;
     }
     setFormAmount('');
-    setFormJalaliDate(todayJalali());
+    setFormJalaliDate('');
     setDebtItemType('tuition');
     setFormDesc('شهریه مصوب آموزشی');
     setEnableInstallments(false);
@@ -316,7 +317,7 @@ export const TuitionScreen: React.FC = () => {
       return;
     }
     setFormAmount('');
-    setFormJalaliDate(todayJalali());
+    setFormJalaliDate('');
     setDiscountReason('نامه از آقای گلزاری');
     setFormDesc('تخفیف طبق نامه از آقای گلزاری');
     setFormAttachment('');
@@ -349,13 +350,13 @@ export const TuitionScreen: React.FC = () => {
       return;
     }
     setFormAmount('');
-    setFormJalaliDate(todayJalali());
+    setFormJalaliDate('');
     setFormDesc('پرداخت قسط شهریه');
     setFormMethod('کارت خوان');
     setFormTracking('');
     setFormPosTerminal('');
     setSayadId('');
-    setChequeDueDate(todayJalali());
+    setChequeDueDate('');
     setInFavorSchool(false);
     setFormAttachment('');
     setFormError('');
@@ -369,7 +370,7 @@ export const TuitionScreen: React.FC = () => {
     setBulkGrade('all');
     setBulkSelectedIds(new Set(targetStudents.map((s) => s.id)));
     setBulkAmount('');
-    setBulkJalaliDate(todayJalali());
+    setBulkJalaliDate('');
     setBulkDesc('ثبت شهریه مصوب سال تحصیلی');
     setBulkFilterQuery('');
     setFormError('');
@@ -379,6 +380,10 @@ export const TuitionScreen: React.FC = () => {
   const handleSaveDebt = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+    if (!formJalaliDate) {
+      setFormError('تاریخ انتخاب نشده است. ابتدا تاریخ را انتخاب کنید.');
+      return;
+    }
     const amt = Number(latinDigits(formAmount).replace(/[,٬]/g, '').trim());
     if (isNaN(amt) || amt <= 0) {
       setFormError('مبلغ بدهی را به درستی به ریال وارد کنید.');
@@ -435,6 +440,10 @@ export const TuitionScreen: React.FC = () => {
   const handleSaveDiscount = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+    if (!formJalaliDate) {
+      setFormError('تاریخ انتخاب نشده است. ابتدا تاریخ را انتخاب کنید.');
+      return;
+    }
     const amt = Number(latinDigits(formAmount).replace(/[,٬]/g, '').trim());
     if (isNaN(amt) || amt <= 0) {
       setFormError('مبلغ تخفیف را به ریال وارد کنید.');
@@ -483,6 +492,10 @@ export const TuitionScreen: React.FC = () => {
   const handleSavePayment = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+    if (!formJalaliDate) {
+      setFormError('تاریخ انتخاب نشده است. ابتدا تاریخ را انتخاب کنید.');
+      return;
+    }
     const amt = Number(latinDigits(formAmount).replace(/[,٬]/g, '').trim());
     if (isNaN(amt) || amt <= 0) {
       setFormError('مبلغ پرداخت را به درستی به ریال وارد کنید.');
@@ -505,6 +518,10 @@ export const TuitionScreen: React.FC = () => {
           setFormError('برای ثبت چک صیادی، باید تیک «ثبت چک در وجه مدرسه القرآن» را فعال کنید.');
           return;
         }
+      }
+      if (!chequeDueDate) {
+        setFormError('تاریخ سررسید چک انتخاب نشده است.');
+        return;
       }
       try {
         const isoIssue = jalaliToIso(formJalaliDate);
@@ -610,13 +627,12 @@ export const TuitionScreen: React.FC = () => {
       { amount: formAmount, date: formJalaliDate, tracking: formTracking, method: formMethod, terminal: formPosTerminal },
       scan,
       todayJalali(),
-      { canSetMethod: true },
+      { canSetMethod: true, fillDate: false },
     );
 
   const handleReceiptScan = (scan: ReceiptScan) => {
     const plan = planFromScan(scan);
     if (plan.fill.amount) setFormAmount(plan.fill.amount);
-    if (plan.fill.date) setFormJalaliDate(plan.fill.date);
     if (plan.fill.tracking) setFormTracking(plan.fill.tracking);
     if (plan.fill.method) setFormMethod(plan.fill.method);
     if (plan.fill.terminal) setFormPosTerminal(plan.fill.terminal);
@@ -626,6 +642,10 @@ export const TuitionScreen: React.FC = () => {
   const handleSaveBulk = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+    if (!bulkJalaliDate) {
+      setFormError('تاریخ انتخاب نشده است. ابتدا تاریخ را انتخاب کنید.');
+      return;
+    }
     const amt = Number(latinDigits(bulkAmount).replace(/[,٬]/g, '').trim());
     if (isNaN(amt) || amt <= 0) {
       setFormError('مبلغ بدهی را به ریال وارد کنید.');
@@ -1076,6 +1096,8 @@ export const TuitionScreen: React.FC = () => {
         )}
       </main>
 
+      <FormAlertDialog message={modalType ? formError : ''} onClose={() => setFormError('')} />
+
       {/* Debt Modal */}
       {modalType === 'debt' && selectedStudent && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
@@ -1086,12 +1108,6 @@ export const TuitionScreen: React.FC = () => {
                 <X className="w-5 h-5" />
               </button>
             </div>
-
-            {formError && (
-              <div className="p-3 mb-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
-                ⚠️ {formError}
-              </div>
-            )}
 
             <form onSubmit={handleSaveDebt} className="space-y-4">
               {/* Itemized Category Pills */}
@@ -1257,12 +1273,6 @@ export const TuitionScreen: React.FC = () => {
               </div>
             )}
 
-            {formError && (
-              <div className="p-3 mb-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
-                ⚠️ {formError}
-              </div>
-            )}
-
             <form onSubmit={handleSavePayment} className="space-y-4">
               {/* Receipt Attachment section — FIRST option for instant AI auto-fill */}
               <ReceiptImageUploader
@@ -1272,7 +1282,7 @@ export const TuitionScreen: React.FC = () => {
                 onScanResult={formMethod === 'چک' ? undefined : handleReceiptScan}
                 recheckScan={(scan) => planFromScan(scan).warnings}
                 label={formMethod === 'چک' ? 'تصویر برگه چک صیادی' : 'تصویر رسید پرداخت / فیش بانکی'}
-                helperText="ابتدا تصویر رسید را ارسال کنید تا مبلغ، تاریخ و کد پیگیری به‌صورت خودکار پر شوند."
+                helperText="ابتدا تصویر رسید را ارسال کنید تا مبلغ و کد پیگیری به‌صورت خودکار پر شوند؛ تاریخ را خودتان انتخاب کنید."
               />
 
               <div>
@@ -1533,12 +1543,6 @@ export const TuitionScreen: React.FC = () => {
               </button>
             </div>
 
-            {formError && (
-              <div className="p-3 mb-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
-                ⚠️ {formError}
-              </div>
-            )}
-
             <form onSubmit={handleSaveDiscount} className="space-y-4">
               <ReceiptImageUploader
                 value={formAttachment}
@@ -1669,12 +1673,6 @@ export const TuitionScreen: React.FC = () => {
                 <X className="w-5 h-5" />
               </button>
             </div>
-
-            {formError && (
-              <div className="p-3 mb-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
-                ⚠️ {formError}
-              </div>
-            )}
 
             <form onSubmit={handleSaveBulk} className="flex-1 min-h-0 flex flex-col">
               <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4 pb-2 pr-0.5">

@@ -83,6 +83,40 @@ const darkScreenshot = makeImageData(100, 100, () => [20, 24, 30]);
 const d3 = detectDocumentCornersFromImageData(darkScreenshot);
 assert.equal(isNearlyFullFrame(d3.quad), true);
 
+// Rotated slip with printed lines: all four real corners are found, so no printed area is cut.
+function inPoly(q, x, y) {
+  let sign = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = q[i], b = q[(i + 1) % 4];
+    const c = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+    if (c !== 0) { if (sign && Math.sign(c) !== sign) return false; sign = Math.sign(c); }
+  }
+  return true;
+}
+for (const deg of [0, 8, 20, 35, 44]) {
+  const rad = (deg * Math.PI) / 180;
+  const q = [[-60, -95], [60, -95], [60, 95], [-60, 95]].map(([x, y]) => [
+    150 + x * Math.cos(rad) - y * Math.sin(rad),
+    150 + x * Math.sin(rad) + y * Math.cos(rad),
+  ]);
+  const img = makeImageData(300, 300, (x, y) => {
+    if (!inPoly(q, x, y)) return [120, 90, 66];
+    return y % 14 < 4 && x % 9 < 6 && Math.hypot(x - 150, y - 150) < 50 ? [50, 50, 55] : [228, 226, 220];
+  });
+  const found = detectDocumentCornersFromImageData(img);
+  assert.equal(isNearlyFullFrame(found.quad), false, `rotated ${deg} detected`);
+  for (const [px, py] of q) {
+    const near = Math.min(...found.quad.map((p) => Math.hypot(p.x * 299 - px, p.y * 299 - py)));
+    assert.ok(near < 12, `rotated ${deg}: corner off by ${near.toFixed(1)}px`);
+  }
+}
+
+// An irregular bright area (not a four-sided sheet) keeps the whole photo instead of cropping at random.
+const lShape = makeImageData(200, 200, (x, y) =>
+  (x > 30 && x < 90 && y > 20 && y < 180) || (x >= 90 && x < 170 && y > 130 && y < 180) ? [235, 232, 228] : [90, 70, 55]
+);
+assert.equal(isNearlyFullFrame(detectDocumentCornersFromImageData(lShape).quad), true);
+
 // 5) Base64 byte size calculation is exact
 assert.equal(estimateDataUrlBytes('data:image/jpeg;base64,QUJD'), 3); // "ABC"
 assert.equal(estimateDataUrlBytes('data:image/jpeg;base64,QUI='), 2); // "AB"

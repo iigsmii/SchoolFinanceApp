@@ -90,191 +90,239 @@ function dist(a: DocPoint, b: DocPoint): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
+function otsuThreshold(values: Uint8Array): number {
+  const hist = new Array<number>(256).fill(0);
+  for (let i = 0; i < values.length; i++) hist[values[i]]++;
+  let sum = 0;
+  for (let i = 0; i < 256; i++) sum += i * hist[i];
+  let wB = 0, sumB = 0, best = 0, thr = 128;
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t];
+    if (!wB) continue;
+    const wF = values.length - wB;
+    if (!wF) break;
+    sumB += t * hist[t];
+    const diff = sumB / wB - (sum - sumB) / wF;
+    const between = wB * wF * diff * diff;
+    if (between > best) { best = between; thr = t; }
+  }
+  return thr;
+}
+
+/** 3x3 dilate (grow = true) or erode of a binary mask. */
+function morph(mask: Uint8Array, w: number, h: number, grow: boolean): Uint8Array {
+  const out = new Uint8Array(mask.length);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let v = grow ? 0 : 1;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = Math.min(w - 1, Math.max(0, x + dx));
+          const yy = Math.min(h - 1, Math.max(0, y + dy));
+          const m = mask[yy * w + xx];
+          if (grow ? m : !m) v = grow ? 1 : 0;
+        }
+      }
+      out[y * w + x] = v;
+    }
+  }
+  return out;
+}
+
+/** Largest 4-connected blob with its inner holes (printed text, stamps) filled in. */
+function largestFilledBlob(mask: Uint8Array, w: number, h: number): { blob: Uint8Array; count: number } {
+  const total = w * h;
+  const label = new Int32Array(total);
+  const queue = new Int32Array(total);
+  const flood = (start: number, id: number, match: (i: number) => boolean): number => {
+    let head = 0, tail = 0;
+    queue[tail++] = start;
+    label[start] = id;
+    while (head < tail) {
+      const cur = queue[head++];
+      const x = cur % w;
+      const next = [x > 0 ? cur - 1 : -1, x < w - 1 ? cur + 1 : -1, cur - w, cur + w];
+      for (const n of next) {
+        if (n >= 0 && n < total && !label[n] && match(n)) { label[n] = id; queue[tail++] = n; }
+      }
+    }
+    return tail;
+  };
+  let bestId = 0, bestCount = 0, id = 0;
+  for (let i = 0; i < total; i++) {
+    if (!mask[i] || label[i]) continue;
+    const n = flood(i, ++id, (j) => mask[j] === 1);
+    if (n > bestCount) { bestCount = n; bestId = id; }
+  }
+  const blob = new Uint8Array(total).fill(1);
+  if (!bestId) return { blob: new Uint8Array(total), count: 0 };
+  // Everything reachable from the picture border without crossing the blob is outside.
+  const isBlob = new Uint8Array(total);
+  for (let i = 0; i < total; i++) if (label[i] === bestId) isBlob[i] = 1;
+  label.fill(0);
+  for (let i = 0; i < total; i++) {
+    const x = i % w, y = (i - x) / w;
+    if ((x === 0 || y === 0 || x === w - 1 || y === h - 1) && !isBlob[i] && !label[i]) flood(i, 1, (j) => !isBlob[j]);
+  }
+  let count = 0;
+  for (let i = 0; i < total; i++) {
+    if (label[i]) blob[i] = 0;
+    else count++;
+  }
+  return { blob, count };
+}
+
+type Px = { x: number; y: number };
+
+const cross = (o: Px, a: Px, b: Px) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+
+/** Convex hull (monotone chain) of the blob's row extremes. */
+function blobHull(blob: Uint8Array, w: number, h: number): Px[] {
+  const pts: Px[] = [];
+  for (let y = 0; y < h; y++) {
+    let first = -1, last = -1;
+    for (let x = 0; x < w; x++) {
+      if (!blob[y * w + x]) continue;
+      if (first < 0) first = x;
+      last = x;
+    }
+    if (first >= 0) pts.push({ x: first, y }, { x: last, y });
+  }
+  if (pts.length < 4) return [];
+  pts.sort((a, b) => a.x - b.x || a.y - b.y);
+  const half = (list: Px[]) => {
+    const out: Px[] = [];
+    for (const p of list) {
+      while (out.length > 1 && cross(out[out.length - 2], out[out.length - 1], p) <= 0) out.pop();
+      out.push(p);
+    }
+    out.pop();
+    return out;
+  };
+  return [...half(pts), ...half([...pts].reverse())];
+}
+
+/** The four hull points that span the biggest quadrilateral (the sheet's corners at any rotation). */
+function largestQuad(hull: Px[]): Px[] | null {
+  if (hull.length < 4) return null;
+  const tri = (a: Px, b: Px, c: Px) => Math.abs(cross(a, b, c)) / 2;
+  const step = Math.max(1, Math.ceil(hull.length / 80));
+  const p = hull.filter((_, i) => i % step === 0);
+  if (p.length < 4) return null;
+  let best = 0;
+  let quad: Px[] | null = null;
+  for (let i = 0; i < p.length; i++) {
+    for (let k = i + 2; k < p.length; k++) {
+      let a1 = 0, a2 = 0, j = -1, l = -1;
+      for (let m = 0; m < p.length; m++) {
+        if (m === i || m === k) continue;
+        const area = tri(p[i], p[k], p[m]);
+        if (m > i && m < k) { if (area > a1) { a1 = area; j = m; } }
+        else if (area > a2) { a2 = area; l = m; }
+      }
+      if (j >= 0 && l >= 0 && a1 + a2 > best) {
+        best = a1 + a2;
+        quad = [p[i], p[j], p[k], p[l]];
+      }
+    }
+  }
+  return quad;
+}
+
+/** Intersection-over-union of the blob and the quad: 1 means the blob really is that four-sided sheet. */
+function quadFit(blob: Uint8Array, w: number, h: number, quad: Px[]): number {
+  let inter = 0, union = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let pos = false, neg = false;
+      for (let i = 0; i < 4; i++) {
+        const c = cross(quad[i], quad[(i + 1) % 4], { x, y });
+        if (c > 0.5) pos = true;
+        else if (c < -0.5) neg = true;
+      }
+      const inside = !(pos && neg);
+      const on = blob[y * w + x] === 1;
+      if (inside && on) inter++;
+      if (inside || on) union++;
+    }
+  }
+  return union ? inter / union : 0;
+}
+
+function cornerAnglesOk(q: Px[]): boolean {
+  for (let i = 0; i < 4; i++) {
+    const p = q[i], a = q[(i + 3) % 4], b = q[(i + 1) % 4];
+    const ax = a.x - p.x, ay = a.y - p.y, bx = b.x - p.x, by = b.y - p.y;
+    const cos = (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by) || 1);
+    if (Math.abs(cos) > 0.57) return false; // outside ~55°..125°
+  }
+  return true;
+}
+
 /**
  * Pure pixel-level automatic document corner detector (zero external libraries).
- * Detects bright, low-saturation paper receipts/invoices against desks, hands, or darker surfaces,
- * while leaving clean full-frame banking screenshots uncropped.
+ * It crops only when a clearly four-sided bright sheet is found; in every other case the whole photo is kept,
+ * because keeping some desk around a receipt is harmless while cutting off a digit is not.
  */
 export function detectDocumentCornersFromImageData(
   imageData: ImageData
 ): { quad: DocQuad; confidence: number } {
   const { width: w, height: h, data } = imageData;
-  if (w < 20 || h < 20) return { quad: fullFrameQuad(), confidence: 0 };
+  const none = (confidence: number) => ({ quad: fullFrameQuad(), confidence });
+  if (w < 20 || h < 20) return none(0);
 
   const total = w * h;
-  const lum = new Float32Array(total);
-  const sat = new Float32Array(total);
-
-  let borderLumSum = 0;
-  let borderSatSum = 0;
-  let borderCount = 0;
-  let borderLumSq = 0;
-  const marginX = Math.max(2, Math.floor(w * 0.04));
-  const marginY = Math.max(2, Math.floor(h * 0.04));
-
+  // "Paperness": bright and colourless scores high; wood, skin and coloured cloth score low.
+  const paper = new Uint8Array(total);
+  let borderLum = 0, borderLumSq = 0, borderSat = 0, borderCount = 0;
+  const mx0 = Math.max(2, Math.floor(w * 0.04));
+  const my0 = Math.max(2, Math.floor(h * 0.04));
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      const idx = y * w + x;
-      const p = idx * 4;
-      const r = data[p];
-      const g = data[p + 1];
-      const b = data[p + 2];
-      const mx = r > g ? (r > b ? r : b) : g > b ? g : b;
-      const mn = r < g ? (r < b ? r : b) : g < b ? g : b;
+      const i = y * w + x;
+      const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+      const mx = Math.max(r, g, b);
+      const mn = Math.min(r, g, b);
       const l = 0.299 * r + 0.587 * g + 0.114 * b;
-      const s = mx > 0 ? (mx - mn) / mx : 0;
-      lum[idx] = l;
-      sat[idx] = s;
-
-      if (x < marginX || x >= w - marginX || y < marginY || y >= h - marginY) {
-        borderLumSum += l;
+      paper[i] = Math.max(0, Math.min(255, Math.round(l - 0.6 * (mx - mn))));
+      if (x < mx0 || x >= w - mx0 || y < my0 || y >= h - my0) {
+        borderLum += l;
         borderLumSq += l * l;
-        borderSatSum += s;
+        borderSat += mx ? (mx - mn) / mx : 0;
         borderCount++;
       }
     }
   }
+  const mean = borderLum / borderCount;
+  const std = Math.sqrt(Math.max(0, borderLumSq / borderCount - mean * mean));
+  const sat = borderSat / borderCount;
+  // Screenshots and flat scans already fill the frame.
+  if (mean > 205 && std < 22 && sat < 0.12) return none(0.9);
+  if (mean < 45 && std < 18 && sat < 0.25) return none(0.85);
 
-  const borderMean = borderLumSum / Math.max(1, borderCount);
-  const borderVar = Math.max(0, borderLumSq / Math.max(1, borderCount) - borderMean * borderMean);
-  const borderStd = Math.sqrt(borderVar);
-  const borderSatMean = borderSatSum / Math.max(1, borderCount);
-
-  // If the border is already bright and uniform (white mobile screenshot or flat scan), keep the full frame.
-  if (borderMean > 205 && borderStd < 22 && borderSatMean < 0.12) {
-    return { quad: fullFrameQuad(), confidence: 0.9 };
+  const otsu = otsuThreshold(paper);
+  let best: { quad: Px[]; fit: number } | null = null;
+  for (const thr of [otsu, otsu + 20, otsu - 18, otsu + 40]) {
+    if (thr <= 20 || thr >= 250) continue;
+    let mask: Uint8Array = new Uint8Array(total);
+    for (let i = 0; i < total; i++) mask[i] = paper[i] > thr ? 1 : 0;
+    // Opening cuts thin bridges between the sheet and bright clutter.
+    mask = morph(morph(mask, w, h, false), w, h, true);
+    const { blob, count } = largestFilledBlob(mask, w, h);
+    if (count < total * 0.12 || count > total * 0.93) continue;
+    const quad = largestQuad(blobHull(blob, w, h));
+    if (!quad || !cornerAnglesOk(quad)) continue;
+    const fit = quadFit(blob, w, h, quad);
+    if (!best || fit > best.fit) best = { quad, fit };
   }
-  // Dark uniform banking screenshot (e.g. dark theme app receipt).
-  if (borderMean < 45 && borderStd < 18 && borderSatMean < 0.25) {
-    return { quad: fullFrameQuad(), confidence: 0.85 };
-  }
+  if (!best || best.fit < 0.9) return none(0.2);
 
-  // Otsu-inspired paper mask: receipt paper is brighter & less saturated than background border.
-  let lumMin = 255;
-  let lumMax = 0;
-  for (let i = 0; i < total; i++) {
-    if (lum[i] < lumMin) lumMin = lum[i];
-    if (lum[i] > lumMax) lumMax = lum[i];
-  }
-  const lumThreshold = Math.min(205, Math.max(borderMean + Math.max(18, borderStd * 0.6), lumMin + (lumMax - lumMin) * 0.52));
-
-  const mask = new Uint8Array(total);
-  for (let i = 0; i < total; i++) {
-    const brightEnough = lum[i] >= lumThreshold;
-    const neutralEnough = sat[i] <= Math.max(0.28, borderSatMean + 0.08);
-    if (brightEnough && neutralEnough) mask[i] = 1;
-  }
-
-  // Simple 1-pass erosion + dilation cleanup to drop isolated bright desk specks
-  const cleaned = new Uint8Array(total);
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const i = y * w + x;
-      if (!mask[i]) continue;
-      const n =
-        mask[i - 1] +
-        mask[i + 1] +
-        mask[i - w] +
-        mask[i + w] +
-        mask[i - w - 1] +
-        mask[i - w + 1] +
-        mask[i + w - 1] +
-        mask[i + w + 1];
-      if (n >= 5) cleaned[i] = 1;
-    }
-  }
-
-  // Find largest 4-connected component (the actual receipt sheet)
-  const visited = new Uint8Array(total);
-  let bestCount = 0;
-  let bestComp: number[] = [];
-  const queue = new Int32Array(total);
-
-  for (let i = 0; i < total; i++) {
-    if (!cleaned[i] || visited[i]) continue;
-    let qHead = 0;
-    let qTail = 0;
-    queue[qTail++] = i;
-    visited[i] = 1;
-    const comp: number[] = [];
-    while (qHead < qTail) {
-      const cur = queue[qHead++];
-      comp.push(cur);
-      const x = cur % w;
-      const y = (cur - x) / w;
-      if (x > 0 && cleaned[cur - 1] && !visited[cur - 1]) {
-        visited[cur - 1] = 1;
-        queue[qTail++] = cur - 1;
-      }
-      if (x < w - 1 && cleaned[cur + 1] && !visited[cur + 1]) {
-        visited[cur + 1] = 1;
-        queue[qTail++] = cur + 1;
-      }
-      if (y > 0 && cleaned[cur - w] && !visited[cur - w]) {
-        visited[cur - w] = 1;
-        queue[qTail++] = cur - w;
-      }
-      if (y < h - 1 && cleaned[cur + w] && !visited[cur + w]) {
-        visited[cur + w] = 1;
-        queue[qTail++] = cur + w;
-      }
-    }
-    if (comp.length > bestCount) {
-      bestCount = comp.length;
-      bestComp = comp;
-    }
-  }
-
-  const coverage = bestCount / total;
-  if (coverage < 0.14 || coverage > 0.94 || bestComp.length < 40) {
-    return { quad: fullFrameQuad(), confidence: 0.2 };
-  }
-
-  // Extract extreme 4 corners from the largest paper component using diagonal projections
-  let tlIdx = bestComp[0], brIdx = bestComp[0], trIdx = bestComp[0], blIdx = bestComp[0];
-  let minSum = Infinity, maxSum = -Infinity, minDiff = Infinity, maxDiff = -Infinity;
-
-  for (let k = 0; k < bestComp.length; k++) {
-    const idx = bestComp[k];
-    const x = idx % w;
-    const y = (idx - x) / w;
-    const sum = x + y;
-    const diff = x - y;
-    if (sum < minSum) { minSum = sum; tlIdx = idx; }
-    if (sum > maxSum) { maxSum = sum; brIdx = idx; }
-    if (diff > maxDiff) { maxDiff = diff; trIdx = idx; }
-    if (diff < minDiff) { minDiff = diff; blIdx = idx; }
-  }
-
-  const pt = (idx: number): DocPoint => {
-    const x = idx % w;
-    const y = (idx - x) / w;
-    return { x: x / (w - 1), y: y / (h - 1) };
-  };
-
-  let quad = orderQuadPoints([pt(tlIdx), pt(trIdx), pt(brIdx), pt(blIdx)]);
-  if (!isConvexQuad(quad)) {
-    return { quad: fullFrameQuad(), confidence: 0.2 };
-  }
-
-  const area = quadArea(quad);
-  if (area < 0.16 || area > 0.94) {
-    return { quad: fullFrameQuad(), confidence: 0.25 };
-  }
-
-  // Reject wildly skewed triangles/slivers
-  const topW = dist(quad[0], quad[1]);
-  const botW = dist(quad[3], quad[2]);
-  const leftH = dist(quad[0], quad[3]);
-  const rightH = dist(quad[1], quad[2]);
-  if (Math.min(topW, botW, leftH, rightH) < 0.15) {
-    return { quad: fullFrameQuad(), confidence: 0.2 };
-  }
-
-  quad = expandQuad(quad, 0.018);
-  const fillRatio = coverage / Math.max(0.01, area);
-  const confidence = Math.min(0.95, Math.max(0.45, fillRatio));
-  return { quad, confidence };
+  let quad = orderQuadPoints(best.quad.map((p) => ({ x: p.x / (w - 1), y: p.y / (h - 1) })));
+  if (!isConvexQuad(quad) || quadArea(quad) < 0.12) return none(0.2);
+  const sides = [0, 1, 2, 3].map((i) => dist(quad[i], quad[(i + 1) % 4]));
+  if (Math.min(...sides) < 0.15) return none(0.2);
+  quad = expandQuad(quad, 0.015);
+  return { quad, confidence: Math.min(0.95, best.fit) };
 }
 
 /** Detects document corners from an HTMLImageElement or HTMLCanvasElement quickly on a small buffer. */
@@ -285,7 +333,7 @@ export function detectDocumentCorners(
   const srcH = source instanceof HTMLImageElement ? source.naturalHeight || source.height : source.height;
   if (!srcW || !srcH) return { quad: fullFrameQuad(), confidence: 0 };
 
-  const targetMax = 220;
+  const targetMax = 360;
   const scale = Math.min(1, targetMax / Math.max(srcW, srcH));
   const w = Math.max(16, Math.round(srcW * scale));
   const h = Math.max(16, Math.round(srcH * scale));
@@ -362,7 +410,7 @@ function computeInverseHomography(
 export function warpDocumentPerspective(
   source: HTMLImageElement | HTMLCanvasElement,
   quad: DocQuad,
-  maxDimension = 1080
+  maxDimension = 2000
 ): HTMLCanvasElement {
   const srcW = source instanceof HTMLImageElement ? source.naturalWidth || source.width : source.width;
   const srcH = source instanceof HTMLImageElement ? source.naturalHeight || source.height : source.height;
@@ -401,7 +449,7 @@ export function warpDocumentPerspective(
   }
 
   // Read source pixels at a bounded working resolution for fast warping.
-  const workMax = 1400;
+  const workMax = 2400;
   const workScale = Math.min(1, workMax / Math.max(srcW, srcH));
   const wW = Math.max(16, Math.round(srcW * workScale));
   const wH = Math.max(16, Math.round(srcH * workScale));
@@ -577,7 +625,8 @@ export function applyDocumentFilter(
     // CamScanner "Magic Color": remove shadows & tint, whiten paper, deepen ink & preserve stamps.
     for (let i = 0, p = 0; i < total; i++, p += 4) {
       const localBg = Math.max(45, bg[i]);
-      const ratio = 248 / localBg;
+      // Never brighten by more than 1.6x, otherwise dim areas turn white.
+      const ratio = Math.min(1.6, 240 / localBg);
       // Blend toward pure white background for pixels close to local paper brightness
       let r = data[p] * ratio;
       let g = data[p + 1] * ratio;
@@ -585,13 +634,13 @@ export function applyDocumentFilter(
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
       // Boost contrast cleanly: push near-white paper to 255, deepen dark ink/text.
-      if (lum > 205) {
-        const t = Math.min(1, (lum - 205) / 38);
+      if (lum > 232) {
+        const t = Math.min(1, (lum - 232) / 20);
         r = r + (255 - r) * t;
         g = g + (255 - g) * t;
         b = b + (255 - b) * t;
       } else {
-        const gain = lum < 130 ? 0.78 : 0.92;
+        const gain = lum < 130 ? 0.85 : 1;
         r *= gain;
         g *= gain;
         b *= gain;
@@ -666,19 +715,19 @@ function resizeCanvas(src: HTMLCanvasElement, maxSide: number): HTMLCanvasElemen
 }
 
 /**
- * Aggressively compresses an enhanced document canvas to the smallest readable JPEG
- * (typically 18–45 KB for B&W, 35–75 KB for Magic/Gray).
+ * Saves the document as a JPEG that stays sharp when zoomed (typically 150–450 KB).
  */
 export function compressDocumentCanvas(
   canvas: HTMLCanvasElement,
   filter: DocumentFilter,
   originalSizeBytes: number
 ): CompressionResult {
+  const sizes = [2000, 1800, 1600];
   const presets: Record<DocumentFilter, { targetKB: number; qualities: number[]; sizes: number[] }> = {
-    bw: { targetKB: 42, qualities: [0.62, 0.50, 0.40, 0.34], sizes: [1080, 960, 840] },
-    gray: { targetKB: 58, qualities: [0.66, 0.54, 0.44, 0.38], sizes: [1080, 960, 840] },
-    magic: { targetKB: 72, qualities: [0.68, 0.56, 0.46, 0.40], sizes: [1080, 960, 840] },
-    original: { targetKB: 90, qualities: [0.72, 0.60, 0.50, 0.42], sizes: [1120, 980, 860] },
+    bw: { targetKB: 220, qualities: [0.8, 0.72, 0.66], sizes },
+    gray: { targetKB: 320, qualities: [0.84, 0.78, 0.72], sizes },
+    magic: { targetKB: 380, qualities: [0.85, 0.8, 0.74], sizes },
+    original: { targetKB: 450, qualities: [0.87, 0.82, 0.76], sizes },
   };
 
   const preset = presets[filter];
@@ -752,7 +801,7 @@ export async function loadImageFromFile(file: File): Promise<HTMLImageElement> {
   }
 }
 
-export function imageToWorkingCanvas(source: HTMLImageElement, maxSide = 1440): HTMLCanvasElement {
+export function imageToWorkingCanvas(source: HTMLImageElement, maxSide = 2400): HTMLCanvasElement {
   const srcW = source.naturalWidth || source.width;
   const srcH = source.naturalHeight || source.height;
   const scale = Math.min(1, maxSide / Math.max(srcW, srcH, 1));

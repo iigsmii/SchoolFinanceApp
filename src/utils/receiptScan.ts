@@ -75,7 +75,7 @@ const fmtRial = (n: number) => n.toLocaleString('en-US');
  * number are only filled when empty (a difference becomes a warning), the date is filled when empty or still today's
  * default, and the payment method follows the receipt unless it is a cheque.
  */
-export function planReceiptFill(current: ReceiptFormState, scan: ReceiptScan, todayJalali: string, opts: { canSetMethod?: boolean } = {}): ReceiptFillPlan {
+export function planReceiptFill(current: ReceiptFormState, scan: ReceiptScan, todayJalali: string, opts: { canSetMethod?: boolean; fillDate?: boolean } = {}): ReceiptFillPlan {
   const plan: ReceiptFillPlan = { fill: {}, filled: [], warnings: [] };
   if (!scan.isReceipt) {
     plan.warnings.push('عکس شبیه رسید پرداخت نیست؛ چیزی در فرم پر نشد.');
@@ -95,7 +95,11 @@ export function planReceiptFill(current: ReceiptFormState, scan: ReceiptScan, to
 
   if (scan.jalaliDate) {
     const cur = cleanDate(current.date);
-    if (!current.date.trim() || cur === cleanDate(todayJalali)) {
+    if (opts.fillDate === false) {
+      // The user has to pick the date; the receipt may only remind or contradict.
+      if (!cur) plan.warnings.push(`تاریخ روی رسید ${scan.jalaliDate} است؛ تاریخ را خودتان انتخاب کنید.`);
+      else if (cur !== scan.jalaliDate) plan.warnings.push(`تاریخ رسید ${scan.jalaliDate} است ولی تاریخ واردشده ${current.date}.`);
+    } else if (!current.date.trim() || cur === cleanDate(todayJalali)) {
       if (cur !== scan.jalaliDate) {
         plan.fill.date = scan.jalaliDate;
         plan.filled.push(`تاریخ ${scan.jalaliDate}${scan.time ? ` ساعت ${scan.time}` : ''}`);

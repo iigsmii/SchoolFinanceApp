@@ -39,7 +39,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
   onChange,
   required = true,
   error,
-  helperText = 'حالت اسکنر خودکار: صاف‌سازی، حذف سایه، کاهش حداکثری حجم و خواندن آفلاین مبلغ، تاریخ و کد پیگیری.',
+  helperText = 'حالت اسکنر خودکار: برش و صاف‌سازی دقیق و خواندن آفلاین مبلغ و کد پیگیری.',
   emptyTitle = 'عکس فاکتور یا رسید را الصاق کنید',
   onScanResult,
   recheckScan,
@@ -146,7 +146,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
       setIsCompressing(true);
       try {
         const img = await loadImageFromFile(file);
-        const working = imageToWorkingCanvas(img, 1440);
+        const working = imageToWorkingCanvas(img);
         lastRawCanvasRef.current = working;
         lastRawBytesRef.current = file.size;
         setScannerCanvas(working);
@@ -253,7 +253,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
           <div className="py-6 flex flex-col items-center justify-center gap-2 text-purple-800">
             <Loader2 className="w-7 h-7 animate-spin text-purple-700" />
             <span className="text-xs font-bold">در حال پردازش و بهینه‌سازی حجم عکس...</span>
-            <span className="text-[10px] text-gray-500">کاهش هوشمند حجم تصویر بدون افت کیفیت خوانایی</span>
+            <span className="text-[10px] text-gray-500">حفظ کیفیت و خوانایی تصویر</span>
           </div>
         ) : value ? (
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
@@ -277,7 +277,7 @@ export const ReceiptImageUploader: React.FC<ReceiptImageUploaderProps> = ({
               <div className="space-y-1">
                 <div className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                  <span>تصویر با کیفیت فشرده شد</span>
+                  <span>تصویر ذخیره شد</span>
                 </div>
                 {stats ? (
                   <div className="text-[11px] text-gray-600">

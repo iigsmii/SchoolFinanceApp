@@ -43,10 +43,10 @@ interface DocumentScannerModalProps {
 }
 
 const FILTERS: Array<{ id: DocumentFilter; label: string; hint: string }> = [
+  { id: 'original', label: 'اصل', hint: 'دقیق‌ترین' },
   { id: 'magic', label: 'اسناد شفاف', hint: 'حذف سایه' },
-  { id: 'bw', label: 'سیاه‌وسفید', hint: 'کمترین حجم' },
   { id: 'gray', label: 'خاکستری', hint: 'بایگانی' },
-  { id: 'original', label: 'اصل', hint: 'بدون فیلتر' },
+  { id: 'bw', label: 'سیاه‌وسفید', hint: 'کمترین حجم' },
 ];
 
 export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
@@ -60,7 +60,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
   useBackClose(isOpen, onCancel);
 
   const [mode, setMode] = useState<'preview' | 'crop'>('preview');
-  const [filter, setFilter] = useState<DocumentFilter>('magic');
+  const [filter, setFilter] = useState<DocumentFilter>('original');
   const [isProcessing, setIsProcessing] = useState(false);
 
   const [workingCanvas, setWorkingCanvas] = useState<HTMLCanvasElement | null>(null);
@@ -82,7 +82,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
     if (!isOpen || !sourceCanvas) return;
     if (willReadOcr) prewarmOfflineReceiptOcr();
     setMode('preview');
-    setFilter('magic');
+    setFilter('original');
     setWorkingCanvas(sourceCanvas);
     setWorkingPreviewUrl(sourceCanvas.toDataURL('image/jpeg', 0.72));
 
@@ -114,7 +114,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
       setIsProcessing(true);
       requestAnimationFrame(() => {
         try {
-          const warped = warpDocumentPerspective(src, targetQuad, 1080);
+          const warped = warpDocumentPerspective(src, targetQuad, 2000);
           warpedCanvasRef.current = warped;
           const enhanced = applyDocumentFilter(warped, activeFilter);
           enhancedCanvasRef.current = enhanced;
@@ -240,6 +240,9 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                 لبهٔ رسید تشخیص داده و صاف شد
               </p>
             )}
+            {mode === 'preview' && !autoDetected && (
+              <p className="text-[11px] text-amber-200 truncate">کل عکس نگه داشته شد؛ برای برش «تنظیم گوشه‌ها» را بزنید</p>
+            )}
           </div>
         </div>
         <button
@@ -265,7 +268,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
             ) : (
               <div className="flex flex-col items-center gap-2 text-purple-200 text-xs">
                 <Loader2 className="w-7 h-7 animate-spin" />
-                <span>در حال صاف‌سازی و حذف سایه...</span>
+                <span>در حال آماده‌سازی تصویر...</span>
               </div>
             )}
             {isProcessing && previewResult && (
