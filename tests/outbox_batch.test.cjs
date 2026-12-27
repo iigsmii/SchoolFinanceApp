@@ -131,3 +131,24 @@ assert.ok(resMixed.results.every(r=>r.success),'all mixed unified batch actions 
 assert.ok(store.BankAnnotations.cells.length>=2,'bank_annotation flushed inside unified outbox_batch');
 
 console.log(JSON.stringify(summary));
+
+// A batch of adds must read the big sheets once, not once per item.
+{
+  const items=[];
+  for(let k=0;k<12;k++){
+    const id=900+k;
+    store.Bank.appendRow([id,'2026-04-01',1,1000+k,'کارمزد','',  'ACC','', '','false','false']);
+    store.BankDetails.appendRow([id,'','','','withdrawal',500000+k,'','',1000+k,'','10:00:'+(10+k),'']);
+    items.push({action:'expense_add',request_id:'speed-'+k,school_id:1,category:'کارمزد بانک',amount:1000+k,date:'2026-04-01',tracking_code:'کارمزد بانکی',bank_transaction_id:id});
+  }
+  global.__reads={};
+  const before=store.Expenses.getLastRow();
+  const res=post2({action:'outbox_batch',token:senior,items});
+  console.log('sheet reads for 12 adds',JSON.stringify(global.__reads));
+  assert.equal(res.results.filter(r=>r.success).length,12,JSON.stringify(res.results[0]));
+  assert.equal(store.Expenses.getLastRow()-before,12);
+  assert.equal(new Set(res.results.map(r=>r.id)).size,12);
+  assert.ok((global.__reads.Transactions||0)<=4,'Transactions re-read per item');
+  assert.ok((global.__reads.Expenses||0)<=4,'Expenses re-read per item');
+  console.log('PASS batch adds read big sheets once');
+}

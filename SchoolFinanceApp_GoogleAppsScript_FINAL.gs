@@ -2436,8 +2436,9 @@ function outboxBatch_(b) {
   bankBatchCtx_={pendingAnn:[],annByKey:null,studentById:null,mi:null};
   try {
     for(let index=0;index<items.length;index++) {
-      // Leave time for the client to receive a complete response. Unprocessed items are explicitly retryable.
-      if(Date.now()-startedAt>45000) {
+      // The write lock is held for the whole batch and other phones give up after waiting 30s for it, so stop well
+      // before that and let them in between batches. Unprocessed items are explicitly retryable.
+      if(Date.now()-startedAt>20000) {
         for(let rest=index;rest<items.length;rest++) results.push({success:false,retry:true,error:'برای ادامه، دسته بعدی ارسال می‌شود.'});
         break;
       }
@@ -5597,8 +5598,20 @@ function assertEditable_(name,r){
 }
 function appendByHeaders_(name,values){
   flushDeferredWritesFor_(name);
-  const sh=sheet_(name),headers=sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(String);
-  const canonical=HEADERS[name];sh.appendRow(headers.map(h=>{const i=canonical.indexOf(h);return i>=0&&i<values.length?values[i]:'';}));
+  // Inside a batch, sheet_() forgets the cached rows, so every add made the next item re-read the whole sheet and only a
+  // few items fitted in one request. Append through the raw sheet and add the new row to the cache instead.
+  const sh=outboxCacheGuard_?sheetRaw_(name):sheet_(name),headers=sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(String);
+  const canonical=HEADERS[name],row=headers.map(h=>{const i=canonical.indexOf(h);return i>=0&&i<values.length?values[i]:'';});
+  sh.appendRow(row);
+  if(outboxCacheGuard_) rowsCacheAppend_(name,sh.getLastRow(),headers,row);
+}
+
+function rowsCacheAppend_(name,rowNumber,headers,row){
+  ['0','1'].forEach(k=>{
+    const list=syncRowsCache_[String(name)+':'+k];if(!list)return;
+    const obj={};headers.forEach((h,i)=>{h=String(h||'').trim();if(h)obj[h]=row[i];});
+    list.push({row:rowNumber,obj:obj});
+  });
 }
 /** Appends many rows in ONE write (matched to the real sheet headers). appendRow per row costs ~0.3-1 s each and
  *  keeps the global script lock busy, which made every other device fail with "lock held for a long time". */
@@ -5657,10 +5670,12 @@ function truthy_(v){ return v===true||String(v).toLowerCase()==='true'; }
 function appendFinancialPair_(name,source,ledger){
   flushDeferredWritesFor_(name);
   flushDeferredWritesFor_('Transactions');
-  const a=sheet_(name),t=sheet_('Transactions'),ar=a.getLastRow(),tr=t.getLastRow();
+  const open_=outboxCacheGuard_?sheetRaw_:sheet_;
+  const a=open_(name),t=open_('Transactions'),ar=a.getLastRow(),tr=t.getLastRow();
   try{appendByHeaders_(name,source);appendByHeaders_('Transactions',ledger);SpreadsheetApp.flush();}
   catch(error){
     // Best-effort compensation, not a database transaction. Requests blocks unsafe replay.
+    rowsCacheDrop_(name);rowsCacheDrop_('Transactions');
     try{if(a.getLastRow()>ar)a.getRange(ar+1,1,a.getLastRow()-ar,a.getLastColumn()).clearContent();}catch(_){}
     try{if(t.getLastRow()>tr)t.getRange(tr+1,1,t.getLastRow()-tr,t.getLastColumn()).clearContent();}catch(_){}
     throw error;
