@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useMemo, useSyncExternalStore } from 'react';
+import { clearScreenMemory, markNavigation } from '../utils/screenMemory';
 import {
   User,
   School,
@@ -787,14 +788,28 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
   const screenScrollHistoryRef = useRef<number[]>([]);
   const [showExitModal, setShowExitModal] = useState<boolean>(false);
 
+  const scrollRestoreRef = useRef(0);
+  // A long list may not have its full height on the first frame, so keep trying briefly until the
+  // saved position is reachable. A touch by the user or a newer navigation stops it.
   const restoreScrollPosition = (top: number) => {
     if (typeof window === 'undefined') return;
-    requestAnimationFrame(() => {
-      window.scrollTo({ top: Math.max(0, top), behavior: 'auto' });
-    });
+    const token = ++scrollRestoreRef.current;
+    const target = Math.max(0, top);
+    const deadline = Date.now() + 1500;
+    let touched = false;
+    const onTouch = () => { touched = true; };
+    window.addEventListener('touchstart', onTouch, { once: true, passive: true });
+    const step = () => {
+      if (token !== scrollRestoreRef.current || touched) return;
+      window.scrollTo({ top: target, behavior: 'auto' });
+      if (Math.abs(window.scrollY - target) > 2 && Date.now() < deadline) requestAnimationFrame(step);
+      else window.removeEventListener('touchstart', onTouch);
+    };
+    requestAnimationFrame(step);
   };
 
   const resetNavigationToDashboard = () => {
+    clearScreenMemory();
     screenHistoryRef.current = [];
     screenScrollHistoryRef.current = [];
     currentScreenRef.current = 'dashboard';
@@ -818,6 +833,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     screenHistoryRef.current = nextHistory;
     screenScrollHistoryRef.current = nextScrollHistory;
     currentScreenRef.current = newScreen;
+    markNavigation(false);
     setScreenHistory(nextHistory);
     setCurrentScreenState(newScreen);
     setShowExitModal(false);
@@ -835,6 +851,7 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
       screenHistoryRef.current = nextHistory;
       screenScrollHistoryRef.current = nextScrollHistory;
       currentScreenRef.current = previousScreen;
+      markNavigation(true);
       setScreenHistory(nextHistory);
       setCurrentScreenState(previousScreen);
       restoreScrollPosition(previousScroll);

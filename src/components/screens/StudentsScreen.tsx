@@ -2,6 +2,7 @@ import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
 import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
+import { useOnChange, useScreenMemory } from '../../utils/screenMemory';
 import { Header } from '../Header';
 import { Student } from '../../types';
 import { matchesStudentSearch } from '../../utils/studentSearch';
@@ -45,16 +46,20 @@ export const StudentsScreen: React.FC = () => {
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
 
-  const [searchQuery, setSearchQuery] = useState('');
+  const { saved, remember } = useScreenMemory<{
+    searchQuery: string; filterNeedsFix: boolean; filterBirthdays: boolean; studentPage: number; selectedSchoolFilter: number;
+  }>('students');
+  const [searchQuery, setSearchQuery] = useState(saved.searchQuery ?? '');
   const deferredQuery = useDeferredValue(searchQuery);
-  const [filterNeedsFix, setFilterNeedsFix] = useState(false);
-  const [filterBirthdays, setFilterBirthdays] = useState(false);
+  const [filterNeedsFix, setFilterNeedsFix] = useState(saved.filterNeedsFix ?? false);
+  const [filterBirthdays, setFilterBirthdays] = useState(saved.filterBirthdays ?? false);
   const [studentBirthdayModal, setStudentBirthdayModal] = useState<{ open: boolean; studentIds?: number[] }>({ open: false });
-  const [studentPage, setStudentPage] = useState(0);
+  const [studentPage, setStudentPage] = useState(saved.studentPage ?? 0);
   const STUDENT_PAGE_SIZE = 50;
   const [selectedSchoolFilter, setSelectedSchoolFilter] = useState<number>(
-    isSenior ? 0 : currentUser?.school_id || 1
+    saved.selectedSchoolFilter ?? (isSenior ? 0 : currentUser?.school_id || 1)
   );
+  remember({ searchQuery, filterNeedsFix, filterBirthdays, studentPage, selectedSchoolFilter });
 
   // Edit / Add modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -413,7 +418,7 @@ export const StudentsScreen: React.FC = () => {
     });
   }, [students, selectedSchoolFilter, filterNeedsFix, filterBirthdays, upcomingBirthdayMap, deferredQuery]);
 
-  useEffect(() => { setStudentPage(0); }, [selectedSchoolFilter, filterNeedsFix, filterBirthdays, deferredQuery]);
+  useOnChange([selectedSchoolFilter, filterNeedsFix, filterBirthdays, deferredQuery], () => setStudentPage(0));
   const studentPageCount = Math.max(1, Math.ceil(filteredStudents.length / STUDENT_PAGE_SIZE));
   const visibleStudents = useMemo(() => filteredStudents.slice(studentPage * STUDENT_PAGE_SIZE, (studentPage + 1) * STUDENT_PAGE_SIZE), [filteredStudents, studentPage]);
   const needsFixCount = students.filter((s) => s.needs_fix).length;

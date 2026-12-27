@@ -1,7 +1,8 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
+import { useOnChange, useScreenMemory } from '../../utils/screenMemory';
 import { duplicateReferenceMessage, findDuplicateReference } from '../../utils/duplicateReference';
 import { planReceiptFill, type ReceiptScan } from '../../utils/receiptScan';
 
@@ -109,6 +110,7 @@ export const ExpensesScreen: React.FC = () => {
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const returnAfterEditRef = useRef(false);
   const [linkedBankExpense, setLinkedBankExpense] = useState<{
     bank_transaction_id: number;
     amount: number;
@@ -135,7 +137,11 @@ export const ExpensesScreen: React.FC = () => {
   const [editingExpense, setEditingExpense] = useState<Transaction | null>(null);
 
   // Status Filter
-  const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const { saved, remember } = useScreenMemory<{
+    filterStatus: 'all' | 'pending' | 'approved' | 'rejected'; activeView: 'vouchers' | 'school_breakdown';
+    selectedSchoolFilter: number | 'all'; expensePage: number;
+  }>('expenses');
+  const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'approved' | 'rejected'>(saved.filterStatus ?? 'all');
 
   // Preview & Rejection Modals
   const [selectedAttachment, setSelectedAttachment] = useState<{ url: string; title: string } | null>(null);
@@ -445,9 +451,10 @@ export const ExpensesScreen: React.FC = () => {
   const [newCatName, setNewCatName] = useState('');
 
   // View Mode: 'vouchers' (فهرست اسناد) | 'school_breakdown' (محاسبه به تفکیک مدارس و کد تفصیلی)
-  const [activeView, setActiveView] = useState<'vouchers' | 'school_breakdown'>('vouchers');
-  const [selectedSchoolFilter, setSelectedSchoolFilter] = useState<number | 'all'>('all');
-  const [expensePage, setExpensePage] = useState(0);
+  const [activeView, setActiveView] = useState<'vouchers' | 'school_breakdown'>(saved.activeView ?? 'vouchers');
+  const [selectedSchoolFilter, setSelectedSchoolFilter] = useState<number | 'all'>(saved.selectedSchoolFilter ?? 'all');
+  const [expensePage, setExpensePage] = useState(saved.expensePage ?? 0);
+  remember({ filterStatus, activeView, selectedSchoolFilter, expensePage });
 
   const schoolExpenses = useMemo(() => {
     return transactions.filter((t) => {
@@ -569,9 +576,7 @@ export const ExpensesScreen: React.FC = () => {
   const expensePageCount = expensePageData.pageCount;
 
   // Back to the first page whenever the filters change.
-  useEffect(() => {
-    setExpensePage(0);
-  }, [filterStatus, selectedSchoolFilter]);
+  useOnChange([filterStatus, selectedSchoolFilter], () => setExpensePage(0));
 
   // Clamp when the list shrinks (delete / reject / sync) so we never sit on an empty page.
   useEffect(() => {
@@ -665,8 +670,21 @@ export const ExpensesScreen: React.FC = () => {
     if (!hint.startsWith('edit-expense:')) return;
     const id = Number(hint.slice('edit-expense:'.length));
     const tx = transactions.find((item) => Number(item.id) === id && item.kind === 'هزینه');
-    if (tx) openEditModal(tx);
+    if (tx) {
+      returnAfterEditRef.current = true;
+      openEditModal(tx);
+    }
   }, []);
+
+  const previousModalOpenRef = useRef(false);
+  useEffect(() => {
+    const wasOpen = previousModalOpenRef.current;
+    previousModalOpenRef.current = isModalOpen;
+    if (wasOpen && !isModalOpen && returnAfterEditRef.current) {
+      returnAfterEditRef.current = false;
+      goBack();
+    }
+  }, [isModalOpen]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -774,7 +792,7 @@ export const ExpensesScreen: React.FC = () => {
     }
     if (effectivelyReconciled && isSenior) {
       if (linkedBankId > 0) {
-        if (window.confirm('این هزینه با صورتحساب بانک تطبیق شده است. ابتدا تطبیق بانکی آن لغو و سپس سند حذف شود؟')) {
+        if (window.confirm('این هزینه با صورتحساب بانک تطبیق شده است. با حذف، تطبیق هم خودکار لغو می‌شود. حذف شود؟')) {
           unlinkAndDeleteTransaction(t.id, linkedBankId);
           setIsModalOpen(false);
         }

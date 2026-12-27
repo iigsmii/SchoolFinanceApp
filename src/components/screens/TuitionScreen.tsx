@@ -1,7 +1,8 @@
-import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
+import React, { useState, useRef, useMemo, useDeferredValue, useEffect } from 'react';
 import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
+import { useScreenMemory } from '../../utils/screenMemory';
 import { duplicateReferenceMessage, findDuplicateReference } from '../../utils/duplicateReference';
 import { planReceiptFill, type ReceiptScan } from '../../utils/receiptScan';
 
@@ -124,13 +125,28 @@ export const TuitionScreen: React.FC = () => {
   // Selected student state
   const [searchQuery, setSearchQuery] = useState('');
   const deferredQuery = useDeferredValue(searchQuery);
-  const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
+  const { saved, remember } = useScreenMemory<{ studentId: number }>('tuition');
+  const [selectedStudent, setSelectedStudent] = useState<Student | null>(
+    () => students.find((s) => Number(s.id) === Number(saved.studentId)) || null
+  );
+  remember({ studentId: Number(selectedStudent?.id || 0) });
   const [editingPayment, setEditingPayment] = useState<Transaction | null>(null);
   const [editingDiscount, setEditingDiscount] = useState<Transaction | null>(null);
 
   // Modals state
   const [modalType, setModalType] = useState<'debt' | 'payment' | 'bulk_debt' | 'discount' | null>(null);
   useBackClose(modalType !== null, () => setModalType(null));
+  // Set when another screen opened this one only to edit a record: closing the form goes back there.
+  const returnAfterEditRef = useRef(false);
+  const previousModalRef = useRef(modalType);
+  useEffect(() => {
+    const wasOpen = previousModalRef.current !== null;
+    previousModalRef.current = modalType;
+    if (wasOpen && modalType === null && returnAfterEditRef.current) {
+      returnAfterEditRef.current = false;
+      goBack();
+    }
+  }, [modalType]);
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [selectedAttachment, setSelectedAttachment] = useState<{ url: string; title: string } | null>(null);
   useBackClose(!!selectedAttachment, () => setSelectedAttachment(null));
@@ -247,6 +263,7 @@ export const TuitionScreen: React.FC = () => {
       setFormDesc(String(tx.description || tx.comment || ''));
       setFormAttachment(String(tx.attachment_url || ''));
       setFormError('');
+      returnAfterEditRef.current = true;
       setModalType('discount');
       return;
     }
@@ -270,6 +287,7 @@ export const TuitionScreen: React.FC = () => {
       setFormDesc(String(tx.description || tx.comment || ''));
       setFormAttachment(String(tx.attachment_url || ''));
       setFormError('');
+      returnAfterEditRef.current = true;
       setModalType('discount');
       return;
     }
@@ -283,6 +301,7 @@ export const TuitionScreen: React.FC = () => {
     setFormPosTerminal(String(tx.pos_terminal_number || ''));
     setFormAttachment(String(tx.attachment_url || ''));
     setFormError('');
+    returnAfterEditRef.current = true;
     setModalType('payment');
   }, []);
 
@@ -554,7 +573,7 @@ export const TuitionScreen: React.FC = () => {
           attachment_url: formAttachment,
         });
         setModalType(null);
-        setInvoiceStudent(selectedStudent!);
+        if (!editingPayment) setInvoiceStudent(selectedStudent!);
       } catch (err) {
         setFormError(String(err));
       }
@@ -615,7 +634,7 @@ export const TuitionScreen: React.FC = () => {
       }
       setBankPrefill(null);
       setModalType(null);
-      setInvoiceStudent(selectedStudent!);
+      if (!editingPayment) setInvoiceStudent(selectedStudent!);
     } catch (err) {
       setFormError(String(err));
     }
@@ -1052,7 +1071,7 @@ export const TuitionScreen: React.FC = () => {
                               }
                               if (effectivelyReconciled && isSenior) {
                                 if (linkedBankId > 0) {
-                                  if (window.confirm('این تراکنش با صورتحساب بانک تطبیق شده است. ابتدا تطبیق بانکی آن لغو و سپس سند حذف شود؟')) {
+                                  if (window.confirm('این تراکنش با صورتحساب بانک تطبیق شده است. با حذف، تطبیق هم خودکار لغو می‌شود. حذف شود؟')) {
                                     unlinkAndDeleteTransaction(tx.id, linkedBankId);
                                   }
                                 } else if (window.confirm('آیا از حذف این تراکنش اطمینان دارید؟')) {
