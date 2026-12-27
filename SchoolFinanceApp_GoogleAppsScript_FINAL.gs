@@ -2419,6 +2419,7 @@ function outboxBatch_(b) {
   const guardedActions=['tuition_add','tuition_bulk_debt','expense_add','finance_transaction','cheque_review','cheque_collection','cheque_return','cheque_add','staff_worklog_add','payroll_add','bank_account_add','message_add','category_add','manager_add','school_add','staff_add','bank_upload'];
   const results=[];
   const startedAt=Date.now();
+  let loopStart=startedAt;
   // Read the Requests ledger once per batch instead of rereading the whole sheet for every item.
   const requestRows=rows_('Requests',true);
   const requestByKey=new Map(requestRows.map(x=>[String(x.obj.user_id)+':'+String(x.obj.id),x]));
@@ -2436,9 +2437,12 @@ function outboxBatch_(b) {
   bankBatchCtx_={pendingAnn:[],annByKey:null,studentById:null,mi:null};
   try {
     for(let index=0;index<items.length;index++) {
-      // The write lock is held for the whole batch and other phones give up after waiting 30s for it, so stop well
-      // before that and let them in between batches. Unprocessed items are explicitly retryable.
-      if(Date.now()-startedAt>20000) {
+      // The write lock is held for the whole batch, so end it and let other phones in between batches. Unprocessed
+      // items are explicitly retryable.
+      // The first item also pays for reading the big sheets (can be most of a minute), so the 25s budget starts after
+      // it. The 65s ceiling keeps the answer inside the app's 90s request timeout.
+      if(index===1) loopStart=Date.now();
+      if(index>0 && (Date.now()-loopStart>25000 || Date.now()-startedAt>65000)) {
         for(let rest=index;rest<items.length;rest++) results.push({success:false,retry:true,error:'برای ادامه، دسته بعدی ارسال می‌شود.'});
         break;
       }
@@ -5799,7 +5803,9 @@ function rows_(name,includeVoided) {
   }
   const displays=hasTextIdCol && typeof dataRng.getDisplayValues==='function' ? dataRng.getDisplayValues() : null;
   let tz='';
-  const result=[];
+  // Utilities.formatDate is a slow service call and the same dates repeat on thousands of rows.
+  const formatted=Object.create(null);
+  const result=[],everything=[];
   for(let i=0;i<values.length;i++){
     const v=values[i];
     const obj={};
@@ -5809,7 +5815,8 @@ function rows_(name,includeVoided) {
       let val=v[col.j];
       if(col.dateMode!==0 && (val instanceof Date) && Number.isFinite(val.getTime())){
         if(!tz) tz=sheetTimeZone_();
-        val=Utilities.formatDate(val,tz,col.dateMode===2?'yyyy-MM-dd HH:mm:ss':'yyyy-MM-dd');
+        const memo=col.dateMode+':'+val.getTime();
+        val=formatted[memo]||(formatted[memo]=Utilities.formatDate(val,tz,col.dateMode===2?'yyyy-MM-dd HH:mm:ss':'yyyy-MM-dd'));
       } else if(col.isTextId && typeof val==='number' && displays){
         const dVal=String(displays[i][col.j]||'').trim();
         if(dVal && !/[eE][+\-]/.test(dVal)) val=dVal;
@@ -5818,10 +5825,15 @@ function rows_(name,includeVoided) {
       if(!hasValue && val!=='' && val!==undefined) hasValue=true;
     }
     if(!hasValue) continue;
-    if(!includeVoided && truthy_(obj.voided)) continue;
-    result.push({row:i+2,obj:obj});
+    const entry={row:i+2,obj:obj};
+    everything.push(entry);
+    if(includeVoided || !truthy_(obj.voided)) result.push(entry);
   }
-  if(syncRowsCacheEnabled_) syncRowsCache_[cacheKey]=result;
+  if(syncRowsCacheEnabled_){
+    // Both variants come from this one read (shared row objects), so the other one costs nothing later.
+    syncRowsCache_[String(name)+':1']=includeVoided?result:everything;
+    syncRowsCache_[String(name)+':0']=includeVoided?everything.filter(x=>!truthy_(x.obj.voided)):result;
+  }
   return result;
 }
 

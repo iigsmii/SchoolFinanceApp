@@ -148,7 +148,22 @@ console.log(JSON.stringify(summary));
   assert.equal(res.results.filter(r=>r.success).length,12,JSON.stringify(res.results[0]));
   assert.equal(store.Expenses.getLastRow()-before,12);
   assert.equal(new Set(res.results.map(r=>r.id)).size,12);
-  assert.ok((global.__reads.Transactions||0)<=4,'Transactions re-read per item');
-  assert.ok((global.__reads.Expenses||0)<=4,'Expenses re-read per item');
+  assert.ok((global.__reads.Transactions||0)<=2,'Transactions re-read per item');
+  assert.ok((global.__reads.Expenses||0)<=2,'Expenses re-read per item');
   console.log('PASS batch adds read big sheets once');
+}
+
+// Reading the big sheets can take most of a minute on the real spreadsheet. That one-off cost falls on the first item;
+// it must not use up the time budget and leave one item per request.
+{
+  const items=[];
+  for(let k=0;k<5;k++)items.push({action:'expense_add',request_id:'slow-'+k,school_id:1,category:'سایر',amount:800+k,date:'2026-04-03',tracking_code:'S'+k,payment_source:'پول نقد'});
+  const realNow=Date.now,bank=store.Expenses,original=bank.getRange;let offset=0,slowed=false;
+  Date.now=()=>realNow()+offset;
+  bank.getRange=function(...args){if(!slowed){slowed=true;offset+=50000;}return original.apply(this,args);};
+  try{
+    const res=post2({action:'outbox_batch',token:senior,items});
+    assert.equal(res.results.filter(r=>r.success).length,5,'a slow first item must not end the batch');
+  }finally{Date.now=realNow;bank.getRange=original;}
+  console.log('PASS slow first read does not limit a batch to one item');
 }
