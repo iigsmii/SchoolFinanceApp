@@ -2,6 +2,7 @@ import React, { useEffect, useState, useMemo, useDeferredValue } from 'react';
 import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
+import { FormAlertDialog } from '../FormAlertDialog';
 import { Header } from '../Header';
 import { formatRial, jalaliFromGregorian, todayJalali, jalaliToIso } from '../../utils/jalali';
 import { matchesStudentSearch, matchTokens } from '../../utils/studentSearch';
@@ -146,6 +147,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
   const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
 
   // Notices & Alerts
+  const [feeAlert, setFeeAlert] = useState('');
   const [bannerNotice, setBannerNotice] = useState<{ text: string; type: 'success' | 'info' | 'error' } | null>(null);
 
   // Collapsible secondary drawers to keep the reconciliation workspace calm
@@ -722,16 +724,15 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
       return { registeredCount: 0, registeredTotal: 0, skippedNoSchool: 0 };
     }
 
-    if (unregisteredFees.length > 5 && isSenior && effectiveFeeSchoolId > 0) {
-      reconcileBank({ feeSchoolId: effectiveFeeSchoolId });
-      const totalAmt = unregisteredFees.reduce((s, b) => s + Number(b.fee_amount || b.amount || 0), 0);
-      if (!opts?.silent) {
-        setBannerNotice({
-          text: `درخواست ثبت و تطبیق گروهی ${unregisteredFees.length} ردیف کارمزد (${formatRial(totalAmt)} ریال) در یک درخواست به سرور ارسال شد.`,
-          type: 'success',
-        });
-      }
-      return { registeredCount: unregisteredFees.length, registeredTotal: totalAmt, skippedNoSchool: 0 };
+    const feeSchoolOf = (b: BankTransaction) =>
+      ownerOfRow(b, terminalRegistry, pettyCashCards, selectedBankAccount).schoolId ||
+      Number(b.school_id || 0) ||
+      effectiveFeeSchoolId;
+    // Most fee lines carry no school of their own: ask for one instead of silently skipping them.
+    const withoutSchool = unregisteredFees.filter((b) => !feeSchoolOf(b)).length;
+    if (withoutSchool > 0 && !opts?.silent) {
+      setFeeAlert(`مدرسه‌ی ${withoutSchool.toLocaleString('fa-IR')} کارمزد مشخص نیست. اول از کادر «انتخاب مدرسه یا مرکز» بالای دکمه، مدرسه‌ای را که کارمزدها به حساب آن ثبت شوند انتخاب کنید و دوباره دکمه را بزنید.`);
+      return { registeredCount: 0, registeredTotal: 0, skippedNoSchool: withoutSchool };
     }
 
     let registeredCount = 0;
@@ -741,12 +742,11 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     unregisteredFees.forEach((b) => {
       try {
         const amt = Number(b.fee_amount || b.amount || 0);
-        const schoolId =
-          ownerOfRow(b, terminalRegistry, pettyCashCards, selectedBankAccount).schoolId ||
-          Number(b.school_id || 0) ||
-          effectiveFeeSchoolId;
+        const schoolId = feeSchoolOf(b);
         if (!schoolId) { skippedNoSchool++; return; }
-        const newExpense = addExpense({
+        // addExpense also links the bank row, so no separate bank update is queued per fee.
+        addExpense({
+          silent: true,
           category_id: feeCategory,
           amount: amt,
           date: b.date,
@@ -755,13 +755,6 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
           comment: `کارمزد و خدمات بانکی خودکار - ${b.description || 'بانک صادرات'}`,
           school_id: schoolId,
           bank_transaction_id: b.id,
-        });
-
-        updateBankTransaction(b.id, {
-          reconciled: true,
-          matched_transaction_id: newExpense.id,
-          assigned_purpose: 'کارمزد بانک (ثبت خودکار در هزینه‌ها)',
-          school_id: schoolId,
         });
 
         registeredCount++;
@@ -1518,6 +1511,7 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         </section>
 
         {/* NOTICE BANNER */}
+        <FormAlertDialog message={feeAlert} onClose={() => setFeeAlert('')} />
         {bannerNotice && (
           <div
             className={`px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-xs sm:text-sm font-medium border ${

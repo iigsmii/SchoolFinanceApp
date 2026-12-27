@@ -322,6 +322,7 @@ interface AppContextType {
     petty_cash_card?: string;
     linked_account_name?: string;
     bank_transaction_id?: number;
+    silent?: boolean;
   }) => Transaction;
   addPettyCashIncome: (data: { amount: number; date: string; tracking_code: string; comment: string; school_id: number; card: string; linked_account_name: string; bank_transaction_id: number }) => Transaction;
   addComplexContribution: (data: {
@@ -3087,6 +3088,8 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     petty_cash_card?: string;
     linked_account_name?: string;
     bank_transaction_id?: number;
+    /** Part of a bulk registration: no sound and no activity entry per row. */
+    silent?: boolean;
   }): Transaction => {
     const isSeniorUser = currentUser?.role === 'senior' || currentUser?.role === 'admin';
     const initReviewStatus: 'approved' | 'pending' = isSeniorUser ? 'approved' : 'pending';
@@ -3142,13 +3145,15 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         )
       );
     }
-    playTransactionSound();
-    logActivity(
-      'ثبت هزینه',
-      `ثبت هزینه ${data.category_name || cat?.name || 'مدرسه'} به مبلغ ${data.amount.toLocaleString('fa-IR')} ریال (${isSeniorUser ? 'تأییدشده' : 'در انتظار تأیید ارشد'})`,
-      'transaction',
-      newId
-    );
+    if (!data.silent) {
+      playTransactionSound();
+      logActivity(
+        'ثبت هزینه',
+        `ثبت هزینه ${data.category_name || cat?.name || 'مدرسه'} به مبلغ ${data.amount.toLocaleString('fa-IR')} ریال (${isSeniorUser ? 'تأییدشده' : 'در انتظار تأیید ارشد'})`,
+        'transaction',
+        newId
+      );
+    }
     queue('expense_add', buildExpensePayload(newTx), { type: 'expense', id: newId });
     return newTx;
   };
