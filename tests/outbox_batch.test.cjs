@@ -167,3 +167,41 @@ console.log(JSON.stringify(summary));
   }finally{Date.now=realNow;bank.getRange=original;}
   console.log('PASS slow first read does not limit a batch to one item');
 }
+
+// Adds are written to each sheet in one go; if that write fails nothing is reported or remembered as saved.
+{
+  const mk=(tag,n,first)=>{const items=[];for(let k=0;k<n;k++){const id=first+k;
+    store.Bank.appendRow([id,'2026-04-05',1,2000+k,'کارمزد','','ACC','','','false','false']);
+    store.BankDetails.appendRow([id,'','','','withdrawal',700000+k,'','',2000+k,'','11:00:'+(10+k),'']);
+    items.push({action:'expense_add',request_id:tag+k,school_id:1,category:'کارمزد بانک',amount:2000+k,date:'2026-04-05',tracking_code:'کارمزد بانکی',bank_transaction_id:id});}
+    return items;};
+  const col=(s,name)=>store[s].cells[0].indexOf(name);
+  const linked=ids=>store.Bank.cells.filter(r=>ids.includes(r[0])&&String(r[col('Bank','matched')])==='true').length;
+  const count=s=>store[s].cells.filter((r,i)=>i>0&&r&&r[0]!==''&&r[0]!==undefined).length;
+
+  let appends=0;const sheets=[store.Expenses,store.Transactions];
+  sheets.forEach(sh=>{sh.appendRow=function(row){appends++;return Object.getPrototypeOf(this).appendRow.call(this,row);};});
+  const before=[count('Expenses'),count('Transactions'),count('Requests')];
+  const items=mk('bulk-',100,2000);
+  const res=post2({action:'outbox_batch',token:senior,items});
+  assert.equal(res.results.filter(r=>r.success).length,100,JSON.stringify(res.results.find(r=>!r.success)));
+  assert.equal(appends,0,'no row-by-row appends');
+  assert.equal(count('Expenses')-before[0],100);assert.equal(count('Transactions')-before[1],100);assert.equal(count('Requests')-before[2],100);
+  assert.equal(new Set(store.Transactions.cells.slice(1).map(r=>r[0])).size,count('Transactions'),'unique ledger ids');
+  assert.equal(linked(items.map(i=>i.bank_transaction_id)),100);
+  console.log('PASS 100 adds written in one go');
+
+  const failItems=mk('fail-',5,3000),ids=failItems.map(i=>i.bank_transaction_id);
+  const snap=[count('Expenses'),count('Transactions'),count('Requests')];
+  const t=store.Transactions,original=t.getRange;
+  t.getRange=function(r,c,n=1,m=1){const range=original.call(this,r,c,n,m);if(n===5&&c===1)range.setValues=v=>{if(v.some(x=>x.some(y=>y!=='')))throw Error('Injected bulk failure');for(let i=0;i<n;i++)this.cells[r-1+i]=Array(m).fill('');return range;};return range;};
+  const bad=post2({action:'outbox_batch',token:senior,items:failItems});
+  t.getRange=original;
+  assert.ok(bad.results.every(r=>!r.success&&r.retry),JSON.stringify(bad.results));
+  assert.equal(count('Expenses'),snap[0]);assert.equal(count('Transactions'),snap[1]);assert.equal(count('Requests'),snap[2]);
+  assert.equal(linked(ids),0,'bank rows stay unlinked');
+  const again=post2({action:'outbox_batch',token:senior,items:failItems});
+  assert.equal(again.results.filter(r=>r.success).length,5,JSON.stringify(again.results[0]));
+  assert.equal(count('Expenses')-snap[0],5);assert.equal(linked(ids),5);
+  console.log('PASS failed bulk write saves nothing and can be resent');
+}

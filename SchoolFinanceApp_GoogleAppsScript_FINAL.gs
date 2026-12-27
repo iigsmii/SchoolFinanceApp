@@ -2435,6 +2435,28 @@ function outboxBatch_(b) {
     outboxPendingAudit_=[];
   }
   bankBatchCtx_={pendingAnn:[],annByKey:null,studentById:null,mi:null};
+  // A run of consecutive adds is collected and written once. Nothing in it is reported as saved until that write worked.
+  const bulkActions={expense_add:1,tuition_add:1};
+  let run=null;
+  const commitRun=()=>{
+    if(!run)return;
+    const done=run;run=null;
+    try{
+      flushBulkAppend_();
+    }catch(err){
+      for(let i=done.start;i<results.length;i++){
+        if(results[i]&&results[i].success)results[i]={success:false,retry:true,error:'نوشتن دسته در شیت ناموفق بود؛ دوباره ارسال می‌شود. '+String(err.message||err)};
+      }
+      // Forget everything that belonged to the unwritten rows: idempotency records, bank links, audit lines, ids.
+      pendingRequests.splice(done.requests).forEach(r=>requestByKey.delete(String(r[1])+':'+String(r[0])));
+      if(outboxPendingAudit_)outboxPendingAudit_.length=done.audits;
+      if(deferredWrites_)delete deferredWrites_['Bank'];
+      rowsCacheDrop_('Bank');
+      outboxIdMemo_=Object.create(null);
+    }finally{
+      bulkAppend_=null;
+    }
+  };
   try {
     for(let index=0;index<items.length;index++) {
       // The write lock is held for the whole batch, so end it and let other phones in between batches. Unprocessed
@@ -2452,6 +2474,13 @@ function outboxBatch_(b) {
       if(!handler) {
         results.push({success:false,error:'این نوع عملیات در ارسال دسته‌ای پشتیبانی نمی‌شود.',action:action});
         continue;
+      }
+      if(!bulkActions[action]) commitRun();
+      else if(!run && deferredWrites_) {
+        // Earlier bank updates are written now, so a failed run can safely discard only its own.
+        flushDeferredWrites_();deferredWrites_={};
+        bulkAppend_={};
+        run={start:results.length,requests:pendingRequests.length,audits:outboxPendingAudit_?outboxPendingAudit_.length:0};
       }
       item.token=b.token;
       item.owner=b.owner;
@@ -2522,8 +2551,11 @@ function outboxBatch_(b) {
         }
       }
     }
+    commitRun();
     return {success:true,results:results,count:results.length};
   } finally {
+    try { commitRun(); } catch(_) {}
+    bulkAppend_=null;
     const pendingBankAnn=(bankBatchCtx_ && bankBatchCtx_.pendingAnn)?bankBatchCtx_.pendingAnn:[];
     try { flushDeferredWrites_(); } catch(_) {}
     try { if(pendingBankAnn.length) appendRowsByHeaders_('BankAnnotations',pendingBankAnn); } catch(_) {}
@@ -5671,7 +5703,47 @@ function patchRow_(name,row,obj){
 }
 function isSenior_(u){ return !!u && (u.role==='senior'||u.role==='admin'); }
 function truthy_(v){ return v===true||String(v).toLowerCase()==='true'; }
+/* While outbox_batch adds expenses/receipts, new rows are collected here and each sheet gets them in ONE write,
+ * instead of two appends and a flush per item. null = write immediately. */
+var bulkAppend_=null;
+function bufferRow_(name,values){
+  rows_(name,true); // load the cache first, so later items in the batch see this row
+  let buf=bulkAppend_[name];
+  if(!buf){
+    const sh=sheetRaw_(name);
+    buf=bulkAppend_[name]={rows:[],base:Math.max(sh.getLastRow(),1),
+      headers:sh.getRange(1,1,1,Math.max(1,sh.getLastColumn())).getDisplayValues()[0].map(String)};
+  }
+  const canonical=HEADERS[name],row=buf.headers.map(h=>{const i=canonical.indexOf(h);return i>=0&&i<values.length?values[i]:'';});
+  buf.rows.push(row);
+  rowsCacheAppend_(name,buf.base+buf.rows.length,buf.headers,row);
+}
+/** Writes the collected rows. All or nothing (best effort): on failure the rows already written are cleared. */
+function flushBulkAppend_(){
+  const bulk=bulkAppend_;if(!bulk)return;
+  const names=Object.keys(bulk);if(!names.length)return;
+  const written=[];
+  try{
+    names.forEach(name=>{
+      const buf=bulk[name],sh=sheetRaw_(name),start=buf.base+1,width=buf.headers.length;
+      const need=start+buf.rows.length-1-sh.getMaxRows();
+      if(need>0)sh.insertRowsAfter(sh.getMaxRows(),need);
+      const range=sh.getRange(start,1,buf.rows.length,width);
+      written.push(range);
+      range.setValues(buf.rows);
+    });
+    SpreadsheetApp.flush();
+  }catch(error){
+    written.forEach(r=>{try{r.clearContent();}catch(_){}});
+    names.forEach(rowsCacheDrop_);
+    throw error;
+  }finally{
+    names.forEach(name=>{delete bulk[name];});
+  }
+}
+
 function appendFinancialPair_(name,source,ledger){
+  if(bulkAppend_){bufferRow_(name,source);bufferRow_('Transactions',ledger);return;}
   flushDeferredWritesFor_(name);
   flushDeferredWritesFor_('Transactions');
   const open_=outboxCacheGuard_?sheetRaw_:sheet_;
@@ -5872,6 +5944,7 @@ function rowsCachePatch_(name,row,obj){
  *  took ~3 minutes; collected, the whole batch needs about a dozen calls. null = write immediately. */
 var deferredWrites_=null,deferredHeaders_={};
 function flushDeferredWritesFor_(name){
+  if(bulkAppend_&&bulkAppend_[name])flushBulkAppend_();
   if(!deferredWrites_||!deferredWrites_[name])return;
   const sh=sheetRaw_(name),lastRow=sh.getLastRow();
   if(lastRow>=2){
