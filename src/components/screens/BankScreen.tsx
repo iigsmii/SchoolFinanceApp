@@ -3,6 +3,7 @@ import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
 import { FormAlertDialog } from '../FormAlertDialog';
+import { chequeForTransaction, chequeStage } from '../../utils/cheques';
 import { Header } from '../Header';
 import { formatRial, jalaliFromGregorian, todayJalali, jalaliToIso } from '../../utils/jalali';
 import { matchesStudentSearch, matchTokens } from '../../utils/studentSearch';
@@ -822,7 +823,8 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
 
     // Pick initial mode: deposit or POS -> tuition, withdrawal -> expense
     if (row.direction === 'deposit' || row.direction === 'pos_sale') {
-      setResolveMode('tuition');
+      // A collected cheque of this amount is already in the books: offer linking it first, not a second payment.
+      setResolveMode(cheques.some((c) => chequeStage(c) === 'cleared' && Number(c.amount) === Number(row.amount)) ? 'link' : 'tuition');
     } else {
       setResolveMode('expense');
     }
@@ -870,6 +872,15 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
       if (resolveMode === 'tuition') {
         if (!resolveSelectedStudent) {
           setResolveModalError('لطفاً دانش‌آموز مربوط به این واریزی را انتخاب کنید.');
+          return;
+        }
+
+        const waitingCheque = cheques.find((c) =>
+          chequeStage(c) === 'cleared' && c.student_id === resolveSelectedStudent.id && Number(c.amount) === amt);
+        if (waitingCheque && !window.confirm(
+          `«${resolveSelectedStudent.name}» یک چک وصول‌شده به همین مبلغ (${formatRial(amt)} ریال) دارد که هنوز تطبیق نخورده و قبلاً از بدهی‌اش کم شده است.\n\nاگر این واریزی همان چک است، «لغو» را بزنید و از «پیوند با سند موجود» آن را وصل کنید.\n\n«تأیید» را فقط وقتی بزنید که این یک پرداخت جداگانه است.`,
+        )) {
+          setResolveMode('link');
           return;
         }
 
@@ -1146,6 +1157,9 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
         return Number(t.amount) === Number(resolveRow.amount);
       })
       .sort((a, b) => {
+        const aCheque = chequeForTransaction(a, cheques) ? 0 : 1;
+        const bCheque = chequeForTransaction(b, cheques) ? 0 : 1;
+        if (aCheque !== bCheque) return aCheque - bCheque;
         const aCode = bankMatchesTxCode(resolveRow, a.tracking_code) ? 0 : 1;
         const bCode = bankMatchesTxCode(resolveRow, b.tracking_code) ? 0 : 1;
         if (aCode !== bCode) return aCode - bCode;
@@ -2618,6 +2632,11 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                               <span className="px-1.5 py-0.5 rounded-md bg-gray-100 text-gray-600 text-[10px] font-bold">
                                 {tx.school_name || schools.find((sc) => Number(sc.id) === Number(tx.school_id))?.name || `مدرسه ${tx.school_id}`}
                               </span>
+                              {chequeForTransaction(tx, cheques) && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-black">
+                                  چک وصول‌شده
+                                </span>
+                              )}
                               {codeMatches && (
                                 <span className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-black">
                                   کد منطبق
