@@ -2,6 +2,7 @@ import { setNavHint, takeNavHint } from '../../utils/alerts';
 import React, { useState, useMemo, useDeferredValue, useEffect } from 'react';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
+import { useOnChange, useScreenMemory } from '../../utils/screenMemory';
 import { matchTokens } from '../../utils/studentSearch';
 import { Header } from '../Header';
 import SchoolSelect from '../SchoolSelect';
@@ -79,18 +80,23 @@ export const TransactionsScreen: React.FC = () => {
   } = useApp();
 
   const isSenior = currentUser?.role === 'senior' || currentUser?.role === 'admin';
-  const [selectedSchool, setSelectedSchool] = useState<number>(0);
+  const { saved, remember } = useScreenMemory<{
+    selectedSchool: number; filterKind: 'all' | 'debt' | 'payment' | 'expense' | 'contribution';
+    filterStatus: TransactionStatusFilter; searchQuery: string; filterAccount: string; transactionPage: number;
+  }>('transactions');
+  const [selectedSchool, setSelectedSchool] = useState<number>(saved.selectedSchool ?? 0);
   // The hint is consumed once; reading it again (re-render / initializer) would return null.
   const [initialTransactionHint] = useState<string | null>(() => takeNavHint('transactions'));
   const initialTransactionId = initialTransactionHint?.startsWith('transaction:') ? Number(initialTransactionHint.slice('transaction:'.length)) : null;
   const [focusTransactionId] = useState<number | null>(initialTransactionId && Number.isFinite(initialTransactionId) ? initialTransactionId : null);
 
-  const [filterKind, setFilterKind] = useState<'all' | 'debt' | 'payment' | 'expense' | 'contribution'>('all');
-  const [filterStatus, setFilterStatus] = useState<TransactionStatusFilter>(() => initialTransactionStatusFilter(initialTransactionHint));
-  const [searchQuery, setSearchQuery] = useState('');
+  const [filterKind, setFilterKind] = useState<'all' | 'debt' | 'payment' | 'expense' | 'contribution'>(saved.filterKind ?? 'all');
+  const [filterStatus, setFilterStatus] = useState<TransactionStatusFilter>(() => saved.filterStatus ?? initialTransactionStatusFilter(initialTransactionHint));
+  const [searchQuery, setSearchQuery] = useState(saved.searchQuery ?? '');
   const deferredQuery = useDeferredValue(searchQuery);
-  const [filterAccount, setFilterAccount] = useState('all');
-  const [transactionPage, setTransactionPage] = useState(0);
+  const [filterAccount, setFilterAccount] = useState(saved.filterAccount ?? 'all');
+  const [transactionPage, setTransactionPage] = useState(saved.transactionPage ?? 0);
+  remember({ selectedSchool, filterKind, filterStatus, searchQuery, filterAccount, transactionPage });
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   useBackClose(!!editingTx, () => setEditingTx(null));
   const [editAmount, setEditAmount] = useState('');
@@ -101,9 +107,7 @@ export const TransactionsScreen: React.FC = () => {
   const [editError, setEditError] = useState('');
   const TRANSACTION_PAGE_SIZE = 50;
 
-  useEffect(() => {
-    setTransactionPage(0);
-  }, [filterAccount, filterKind, filterStatus, deferredQuery, selectedSchool]);
+  useOnChange([filterAccount, filterKind, filterStatus, deferredQuery, selectedSchool], () => setTransactionPage(0));
   const [selectedAttachment, setSelectedAttachment] = useState<{ url: string; title: string } | null>(null);
   useBackClose(!!selectedAttachment, () => setSelectedAttachment(null));
 
@@ -888,7 +892,21 @@ export const TransactionsScreen: React.FC = () => {
                             : 'دریافت شهریه'}
                         </span>
                         <h4 className="font-bold text-sm text-[#341648] truncate">
-                          {t.student_name || t.expense_category_name || t.description}
+                          {Number(t.student_id) > 0 && t.student_name ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNavHint('statement', `student:${t.student_id}`);
+                                setCurrentScreen('statement');
+                              }}
+                              className="font-bold underline decoration-dotted underline-offset-4 active:opacity-60"
+                              title="مشاهده ریز تراکنش‌های دانش‌آموز"
+                            >
+                              {t.student_name}
+                            </button>
+                          ) : (
+                            t.student_name || t.expense_category_name || t.description
+                          )}
                         </h4>
                       </div>
 
@@ -1160,7 +1178,7 @@ export const TransactionsScreen: React.FC = () => {
                               }
                               if (effectivelyRec && isSenior) {
                                 if (linkedBankId > 0) {
-                                  if (window.confirm('این سند با صورتحساب بانک تطبیق شده است. ابتدا تطبیق بانکی آن لغو و سپس سند حذف شود؟')) {
+                                  if (window.confirm('این سند با صورتحساب بانک تطبیق شده است. با حذف، تطبیق هم خودکار لغو می‌شود. حذف شود؟')) {
                                     unlinkAndDeleteTransaction(t.id, linkedBankId);
                                   }
                                 } else if (window.confirm('آیا از حذف این سند مطمئن هستید؟')) {

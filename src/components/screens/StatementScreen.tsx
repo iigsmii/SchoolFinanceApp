@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useDeferredValue } from 'react';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
+import { useScreenMemory } from '../../utils/screenMemory';
 import { Header } from '../Header';
 import { Student, Transaction } from '../../types';
 import { InvoicePrintModal } from '../InvoicePrintModal';
@@ -47,14 +48,16 @@ export const StatementScreen: React.FC = () => {
   const reconcileLookup = useMemo(() => buildReconciledBankLookup(bankTransactions), [bankTransactions]);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
+  const { saved, remember } = useScreenMemory<{ studentId: number; showExpenseLedger: boolean }>('statement');
   const [searchQuery, setSearchQuery] = useState('');
   const deferredQuery = useDeferredValue(searchQuery);
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(() => {
     const hint = takeNavHint('statement');
-    const studentId = hint?.startsWith('student:') ? Number(hint.slice('student:'.length)) : NaN;
+    const studentId = hint?.startsWith('student:') ? Number(hint.slice('student:'.length)) : Number(saved.studentId || NaN);
     return Number.isFinite(studentId) ? students.find((student) => Number(student.id) === studentId) || null : null;
   });
-  const [showExpenseLedger, setShowExpenseLedger] = useState(false);
+  const [showExpenseLedger, setShowExpenseLedger] = useState(saved.showExpenseLedger ?? false);
+  remember({ studentId: Number(selectedStudent?.id || 0), showExpenseLedger });
   const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
   const [selectedAttachment, setSelectedAttachment] = useState<{ url: string; title: string } | null>(null);
   useBackClose(!!selectedAttachment, () => setSelectedAttachment(null));
@@ -98,7 +101,7 @@ export const StatementScreen: React.FC = () => {
     }
     if (effectivelyReconciled && isSenior) {
       if (linkedBankId > 0) {
-        if (window.confirm('این سند با صورتحساب بانک تطبیق شده است. ابتدا تطبیق بانکی آن لغو و سپس سند حذف شود؟')) {
+        if (window.confirm('این سند با صورتحساب بانک تطبیق شده است. با حذف، تطبیق هم خودکار لغو می‌شود. حذف شود؟')) {
           unlinkAndDeleteTransaction(t.id, linkedBankId);
         }
       } else if (window.confirm('آیا از حذف این سند مطمئن هستید؟')) {
