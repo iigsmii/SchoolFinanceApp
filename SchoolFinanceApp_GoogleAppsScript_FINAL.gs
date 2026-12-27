@@ -1603,7 +1603,7 @@ function tuitionAdd_(b) {
     if(!bankHit) throw new Error('ردیف بانکی انتخاب‌شده یافت نشد؛ ابتدا اطلاعات را همگام‌سازی کنید.');
     const bankObj=bankHit.obj;
     if(bankAmount_(bankObj.amount)!==bankAmount_(amount)) throw new Error('مبلغ شهریه با مبلغ ردیف صورتحساب بانک برابر نیست.');
-    const bankDetail=rows_('BankDetails').find(x=>String(x.obj.bank_id)===bankId);
+    const bankDetail=bankDetailRow_(bankId);
     const direction=String(bankDetail&&bankDetail.obj.direction||'unknown');
     if(direction==='withdrawal') throw new Error('ردیف برداشت بانکی را نمی‌توان به‌عنوان پرداخت شهریه ثبت کرد.');
     const priorLedger=rows_('Transactions').find(x=>(String(x.obj.kind)==='payment'||String(x.obj.kind)==='debt')&&String(x.obj.bank_transaction_id||'')===bankId);
@@ -1762,7 +1762,7 @@ function expenseAdd_(b) {
     if(!bankHit) throw new Error('ردیف بانکی مربوط به این هزینه پیدا نشد؛ ابتدا صورتحساب را همگام‌سازی کنید.');
     const bankObj=bankHit.obj;
     if(bankAmount_(bankObj.amount)!==bankAmount_(amount)) throw new Error('مبلغ هزینه با ردیف صورتحساب بانک برابر نیست.');
-    const bankDetail=rows_('BankDetails').find(x=>String(x.obj.bank_id)===bankId);
+    const bankDetail=bankDetailRow_(bankId);
     const direction=String(bankDetail&&bankDetail.obj.direction||'unknown');
     if(direction==='deposit'||direction==='pos_sale') throw new Error('ردیف واریزی یا فروش پایانه را نمی‌توان به هزینه متصل کرد.');
 
@@ -1893,7 +1893,7 @@ function financeTransactionAdd_(b) {
     if(!bankHit) throw new Error('ردیف بانکی انتخاب‌شده یافت نشد؛ ابتدا اطلاعات را همگام‌سازی کنید.');
     const bankObj=bankHit.obj;
     if(bankAmount_(bankObj.amount)!==bankAmount_(amount)) throw new Error('مبلغ کمک با مبلغ ردیف صورتحساب بانک برابر نیست.');
-    const bankDetail=rows_('BankDetails').find(x=>String(x.obj.bank_id)===bankId);
+    const bankDetail=bankDetailRow_(bankId);
     const direction=String(bankDetail&&bankDetail.obj.direction||'unknown');
     if((isContribution||kind==='cash_receipt'||kind==='cheque_receipt')&&direction==='withdrawal')
       throw new Error('ردیف برداشت بانکی را نمی‌توان به عنوان کمک یا واریزی ثبت کرد.');
@@ -2637,7 +2637,7 @@ function bankMatch_(b) {
   if(!tx){
     // The id the phone sent did not resolve (stale/mapped id). Resolve the ledger row from the bank row itself, by
     // tracking/reference code + amount. The school is NOT required: card-to-card statement rows often have no school.
-    const hc=bx?bx.codes.get(hit):(()=>{const d=rows_('BankDetails').find(x=>String(x.obj.bank_id)===String(hit.obj.id));return bankRowCodes_(hit.obj,d?d.obj:{});})();
+    const hc=bx?bx.codes.get(hit):(()=>{const d=bankDetailRow_(hit.obj.id);return bankRowCodes_(hit.obj,d?d.obj:{});})();
     const codeHit=t=>{const tc=bankExtractCodes_(t.tracking_code);return tc.length&&hc.some(c=>c!==''&&tc.some(tcc=>bankSameCode_(c,tcc)));};
     const bAmt=bankAmount_(hit.obj.amount);
     const linkedId=String(hit.obj.matched_transaction_id||'');
@@ -4254,6 +4254,8 @@ function bankUpload_(b){
     // expense pointing at an id that a new bank row takes would look "linked" to a line it has nothing to do with.
     const referencedBankIds=Object.create(null);
     rows_('Transactions',true).forEach(x=>{const v=String(x.obj.bank_transaction_id==null?'':x.obj.bank_transaction_id).trim();if(v)referencedBankIds[v]=true;});
+    // An id that still has details of a removed line is taken: reusing it would give the new line two detail rows.
+    rows_('BankDetails').forEach(x=>{const v=String(x.obj.bank_id==null?'':x.obj.bank_id).trim();if(v)referencedBankIds[v]=true;});
     let nextBankId=nextId_('Bank');
     const takeBankId=function(){while(referencedBankIds[String(nextBankId)])nextBankId++;return nextBankId++;};
     const bankList=[],detailList=[];
@@ -5498,6 +5500,13 @@ function summary_(b) {
 // Inside outboxBatch_ the script lock is held for the whole batch, so no one else appends meanwhile: read the max id
 // once per sheet and count up in memory instead of re-reading the whole (large) sheet for every queued item.
 var outboxIdMemo_ = Object.create(null);
+/** The details of a bank line. Older rows left behind by a removed line can share its id, so the newest row wins. */
+function bankDetailRow_(bankId){
+  const list=rows_('BankDetails');
+  for(let i=list.length-1;i>=0;i--){if(String(list[i].obj.bank_id)===String(bankId)) return list[i];}
+  return undefined;
+}
+
 function nextId_(name){
   if(outboxCacheGuard_ && Object.prototype.hasOwnProperty.call(outboxIdMemo_,name)) return ++outboxIdMemo_[name];
   const all=rows_(name,true); let max=0; all.forEach(x=>{const n=Number(x.obj.id);if(isFinite(n)&&n>max)max=n;});
