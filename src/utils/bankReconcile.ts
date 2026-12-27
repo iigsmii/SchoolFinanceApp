@@ -475,13 +475,15 @@ export const TYPO_CODE_MIN_LEN = 10;
  * Strict bank matching (owner's rule, Dec 2026):
  *   - the date must be EXACTLY the same day,
  *   - the amount must be EXACTLY the same,
- *   - the tracking code must be the same, or differ by at most two characters.
+ *   - the tracking code must be the same, or differ by at most two characters;
+ *     a 3–4 digit code (card-reader / branch receipts) must be exactly the same, with no typo allowance.
  * Anything else (no code, other date, other amount, a code that differs by more) is left for a manual match.
  * A pair is only accepted when it is unique on both sides: one bank row with exactly one candidate transaction and
  * that transaction with exactly one candidate bank row. School, terminal and card are not conditions.
  */
 export const STRICT_CODE_MIN_LEN = 5;
 export const STRICT_CODE_MAX_EDITS = 2;
+export const SHORT_CODE_MIN_LEN = 3;
 
 export function autoMatchBankRows(
   bankRows: BankTransaction[],
@@ -506,6 +508,11 @@ export function autoMatchBankRows(
     return b.direction === 'withdrawal' ? isOutgoingKind(t.kind) : !isOutgoingKind(t.kind);
   };
   const trackingClose = (b: BankTransaction, t: Transaction) => {
+    // Only when the whole entered code is short, never a 4-digit fragment of a longer text.
+    const short = codeOf(t.tracking_code);
+    if (short.length >= SHORT_CODE_MIN_LEN && short.length < STRICT_CODE_MIN_LEN && /^\d+$/.test(short)) {
+      return bankRowCodes(b).includes(short);
+    }
     const bankCodes = bankRowCodes(b).filter((c) => c.length >= STRICT_CODE_MIN_LEN);
     const txCodes = extractBankCodes(t.tracking_code).filter((c) => c.length >= STRICT_CODE_MIN_LEN);
     return bankCodes.some((x) => txCodes.some((y) =>
