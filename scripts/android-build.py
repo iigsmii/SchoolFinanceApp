@@ -129,6 +129,7 @@ def install_native_plugins() -> None:
         "install-native-alerts.py",
         "install-native-voice.py",
         "install-native-biometric.py",
+        "install-native-bankbrowser.py",
     ):
         subprocess.run([sys.executable, str(ROOT / "scripts" / name)], cwd=ROOT, check=True)
 

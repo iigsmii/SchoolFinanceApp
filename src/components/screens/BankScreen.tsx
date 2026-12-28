@@ -1,9 +1,10 @@
-import React, { useEffect, useState, useMemo, useDeferredValue } from 'react';
+import React, { useEffect, useState, useMemo, useDeferredValue, useRef } from 'react';
 import SchoolSelect from '../SchoolSelect';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useApp } from '../../context/AppContext';
 import { FormAlertDialog } from '../FormAlertDialog';
 import { chequeForTransaction, chequeStage } from '../../utils/cheques';
+import { canFetchFromBank, fetchBankStatement } from '../../services/bankBrowser';
 import { Header } from '../Header';
 import { formatRial, jalaliFromGregorian, todayJalali, jalaliToIso } from '../../utils/jalali';
 import { matchesStudentSearch, matchTokens } from '../../utils/studentSearch';
@@ -990,13 +991,26 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     setImportBusy(kind);
     const reader = new FileReader();
     reader.onerror = () => { setImportBusy(null); setBannerNotice({ text: 'خواندن فایل ناموفق بود.', type: 'error' }); };
-    reader.onload = (evt) => {
+    reader.onload = (evt) => importExcelData(kind, evt.target?.result as ArrayBuffer);
+    reader.readAsArrayBuffer(file);
+  };
+
+  const fetchFromBank = async () => {
+    try {
+      const data = await fetchBankStatement();
+      if (data) importRef.current('statement', data);
+    } catch (err) {
+      setBannerNotice({ text: 'دریافت از سایت بانک ناموفق بود: ' + (err instanceof Error ? err.message : String(err)), type: 'error' });
+    }
+  };
+
+  const importExcelData = (kind: BankExcelKind, data: ArrayBuffer) => {
       try {
         let fromDate = '';
         if (importFromJalali.trim()) {
           try { fromDate = jalaliToIso(importFromJalali); } catch { throw new Error('«از تاریخ» معتبر نیست؛ مثل 1405/08/01 بنویسید یا خالی بگذارید.'); }
         }
-        const parsed = parseBankExcel(evt.target?.result as ArrayBuffer, kind, account, { fromDate });
+        const parsed = parseBankExcel(data, kind, account, { fromDate });
         if (parsed.fileAccount && account.account_number && !sameAccountNumber(parsed.fileAccount, account.account_number)) {
           throw new Error(`این فایل مربوط به حساب ${parsed.fileAccount} است، ولی شما در صفحه‌ی «${account.name}» (${account.account_number}) هستید. فایل را در صفحه‌ی حساب درست وارد کنید.`);
         }
@@ -1036,9 +1050,10 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
       } finally {
         setImportBusy(null);
       }
-    };
-    reader.readAsArrayBuffer(file);
   };
+  // The bank site stays open for minutes; import with the data as it is when the file arrives, not when it was opened.
+  const importRef = useRef(importExcelData);
+  importRef.current = importExcelData;
 
   // The server also dedupes by the real bank line; tell the user how many rows it recognised as already imported.
   useEffect(() => {
@@ -1377,6 +1392,17 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                   <span>{importBusy === 'statement' ? 'در حال خواندن…' : 'ورود صورتحساب'}</span>
                   <input type="file" accept=".xlsx,.xls" onChange={importFile('statement')} className="hidden" />
                 </label>
+
+                {canFetchFromBank() && (
+                  <button
+                    type="button"
+                    onClick={fetchFromBank}
+                    disabled={!!importBusy}
+                    className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs active:scale-95 transition-all whitespace-nowrap disabled:opacity-60"
+                  >
+                    دریافت از سایت بانک
+                  </button>
+                )}
 
                 <button
                   type="button"
