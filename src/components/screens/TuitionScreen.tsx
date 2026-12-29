@@ -136,17 +136,20 @@ export const TuitionScreen: React.FC = () => {
   // Modals state
   const [modalType, setModalType] = useState<'debt' | 'payment' | 'bulk_debt' | 'discount' | null>(null);
   useBackClose(modalType !== null, () => setModalType(null));
-  // Set when another screen opened this one only to edit a record: closing the form goes back there.
+  // Set when another screen opened this one only for one form: closing it goes back there.
+  // A new payment shows its invoice after the form, so the return waits until that is closed too.
   const returnAfterEditRef = useRef(false);
-  const previousModalRef = useRef(modalType);
+  const formOpen = modalType !== null || invoiceStudent !== null;
+  const previousFormOpenRef = useRef(formOpen);
   useEffect(() => {
-    const wasOpen = previousModalRef.current !== null;
-    previousModalRef.current = modalType;
-    if (wasOpen && modalType === null && returnAfterEditRef.current) {
+    const wasOpen = previousFormOpenRef.current;
+    previousFormOpenRef.current = formOpen;
+    if (wasOpen && !formOpen && returnAfterEditRef.current) {
       returnAfterEditRef.current = false;
       goBack();
     }
-  }, [modalType]);
+  }, [formOpen]);
+  const [requestedForm, setRequestedForm] = useState<'debt' | 'payment' | 'discount' | null>(null);
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [selectedAttachment, setSelectedAttachment] = useState<{ url: string; title: string } | null>(null);
   useBackClose(!!selectedAttachment, () => setSelectedAttachment(null));
@@ -244,6 +247,15 @@ export const TuitionScreen: React.FC = () => {
       }
       return;
     }
+    const newForm = /^new-(debt|payment|discount):(\d+)$/.exec(hint);
+    if (newForm) {
+      const student = students.find((item) => Number(item.id) === Number(newForm[2]));
+      if (!student) return;
+      setSelectedStudent(student);
+      setRequestedForm(newForm[1] as 'debt' | 'payment' | 'discount');
+      returnAfterEditRef.current = true;
+      return;
+    }
     if (hint.startsWith('edit-discount:')) {
       const id = Number(hint.slice('edit-discount:'.length));
       const tx = transactions.find((item) => Number(item.id) === id && (item.kind === 'تخفیف_شهریه' || item.payment_method?.includes('تخفیف')));
@@ -304,6 +316,15 @@ export const TuitionScreen: React.FC = () => {
     returnAfterEditRef.current = true;
     setModalType('payment');
   }, []);
+
+  // Opens the form asked for by the account statement, once its student is selected.
+  useEffect(() => {
+    if (!requestedForm || !selectedStudent) return;
+    setRequestedForm(null);
+    if (requestedForm === 'debt') handleOpenDebt();
+    else if (requestedForm === 'payment') handleOpenPayment();
+    else handleOpenDiscount();
+  }, [requestedForm, selectedStudent]);
 
   const studentBalance = selectedStudent ? getStudentBalance(selectedStudent.id) : null;
 

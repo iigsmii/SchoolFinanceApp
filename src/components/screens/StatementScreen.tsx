@@ -28,6 +28,9 @@ import { AttachmentViewer } from '../AttachmentViewer';
 import { setNavHint, takeNavHint } from '../../utils/alerts';
 import { buildReconciledBankLookup, getTransactionReconcileLock } from '../../utils/bankReconcile';
 import { parseTuitionAmount } from '../../utils/debt';
+import { userAssignedSchoolIds } from '../../utils/staffHelpers';
+
+type StudentList = 'creditor' | 'no_debt' | null;
 
 export const StatementScreen: React.FC = () => {
   const {
@@ -37,6 +40,7 @@ export const StatementScreen: React.FC = () => {
     currentUser,
     accentColor,
     getStudentBalance,
+    schools,
     deleteTransaction,
     unlinkAndDeleteTransaction,
     updateTransaction,
@@ -48,7 +52,7 @@ export const StatementScreen: React.FC = () => {
   const reconcileLookup = useMemo(() => buildReconciledBankLookup(bankTransactions), [bankTransactions]);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
-  const { saved, remember } = useScreenMemory<{ studentId: number; showExpenseLedger: boolean }>('statement');
+  const { saved, remember } = useScreenMemory<{ studentId: number; showExpenseLedger: boolean; studentList: StudentList }>('statement');
   const [searchQuery, setSearchQuery] = useState('');
   const deferredQuery = useDeferredValue(searchQuery);
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(() => {
@@ -57,7 +61,8 @@ export const StatementScreen: React.FC = () => {
     return Number.isFinite(studentId) ? students.find((student) => Number(student.id) === studentId) || null : null;
   });
   const [showExpenseLedger, setShowExpenseLedger] = useState(saved.showExpenseLedger ?? false);
-  remember({ studentId: Number(selectedStudent?.id || 0), showExpenseLedger });
+  const [studentList, setStudentList] = useState<StudentList>(saved.studentList ?? null);
+  remember({ studentId: Number(selectedStudent?.id || 0), showExpenseLedger, studentList });
   const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
   const [selectedAttachment, setSelectedAttachment] = useState<{ url: string; title: string } | null>(null);
   useBackClose(!!selectedAttachment, () => setSelectedAttachment(null));
@@ -69,13 +74,40 @@ export const StatementScreen: React.FC = () => {
   const [editDescription, setEditDescription] = useState('');
   const [editError, setEditError] = useState('');
 
-  const availableStudents = useMemo(() => {
-    return students.filter((s) => {
-      if (!isSenior && Number(s.school_id) !== Number(currentUser?.school_id)) return false;
-      return matchesStudentSearch(s, deferredQuery);
-    });
-  }, [students, isSenior, currentUser?.school_id, deferredQuery]);
+  const assignedSchoolIds = useMemo(() => userAssignedSchoolIds(currentUser, schools), [currentUser, schools]);
+  const permittedStudents = useMemo(
+    () => students.filter((s) => isSenior || assignedSchoolIds.length === 0 || assignedSchoolIds.includes(Number(s.school_id))),
+    [students, isSenior, assignedSchoolIds]
+  );
+  const availableStudents = useMemo(
+    () => permittedStudents.filter((s) => matchesStudentSearch(s, deferredQuery)),
+    [permittedStudents, deferredQuery]
+  );
   const visibleStudents = availableStudents.slice(0, 50);
+
+  // Active students who are in credit, and those for whom no tuition debt was ever registered.
+  const { creditorStudents, noDebtStudents } = useMemo(() => {
+    // A debt still waiting for approval counts as registered, so it is not entered twice.
+    const withDebt = new Set(
+      transactions
+        .filter((t) => t.kind === 'شهریه_بدهی' && String(t.review_status || 'approved') !== 'rejected')
+        .map((t) => Number(t.student_id))
+    );
+    const active = permittedStudents.filter((s) => s.active !== false);
+    return {
+      creditorStudents: active
+        .filter((s) => getStudentBalance(s.id).balance < 0)
+        .sort((a, b) => getStudentBalance(a.id).balance - getStudentBalance(b.id).balance),
+      noDebtStudents: active.filter((s) => !withDebt.has(Number(s.id))),
+    };
+  }, [permittedStudents, transactions, getStudentBalance]);
+  const listedStudents = studentList === 'creditor' ? creditorStudents : studentList === 'no_debt' ? noDebtStudents : [];
+
+  const openTuitionForm = (form: 'debt' | 'payment' | 'discount') => {
+    if (!selectedStudent) return;
+    setNavHint('tuition', `new-${form}:${selectedStudent.id}`);
+    setCurrentScreen('tuition');
+  };
 
   const editability = (tx: Transaction): { ok: boolean; reason?: string } => {
     if (!['شهریه', 'هزینه', 'دریافت متفرقه'].includes(String(tx.kind))) return { ok: false };
@@ -241,6 +273,55 @@ export const StatementScreen: React.FC = () => {
           )}
         </div>
 
+        {/* Creditors and students without a registered debt */}
+        {!selectedStudent && !showExpenseLedger && (
+          <div className="bg-white rounded-3xl p-4 sm:p-5 border border-[#e5dde8] shadow-sm space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              {([
+                ['creditor', 'بستانکاران', creditorStudents.length, 'bg-teal-50 border-teal-200 text-teal-800'],
+                ['no_debt', 'بدون ثبت بدهی', noDebtStudents.length, 'bg-amber-50 border-amber-200 text-amber-800'],
+              ] as const).map(([key, label, count, tone]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={studentList === key}
+                  onClick={() => setStudentList(studentList === key ? null : key)}
+                  className={`rounded-2xl border p-3 text-center active:scale-95 transition-all ${tone} ${studentList === key ? 'ring-2 ring-[#62205f]' : ''}`}
+                >
+                  <div className="text-xs font-bold mb-1">{label}</div>
+                  <div className="text-lg font-black">{count.toLocaleString('fa-IR')} نفر</div>
+                </button>
+              ))}
+            </div>
+
+            {studentList && (listedStudents.length === 0 ? (
+              <div className="text-center py-4 text-xs text-gray-400">دانش‌آموزی در این فهرست نیست.</div>
+            ) : (
+              <div className="divide-y divide-[#f2eaf3]">
+                {listedStudents.map((st) => {
+                  const balance = getStudentBalance(st.id).balance;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => handleSelectStudent(st)}
+                      className="w-full text-right py-3 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#341648] break-words">{st.name}</div>
+                        <div className="text-gray-400 mt-0.5">پایه {st.grade} | {st.school_name}</div>
+                      </div>
+                      <span className={`shrink-0 font-bold ${balance < 0 ? 'text-teal-700' : balance > 0 ? 'text-rose-700' : 'text-gray-400'}`}>
+                        {balance === 0 ? 'بدون مانده' : `${formatRial(Math.abs(balance))} ریال ${balance < 0 ? 'بستانکار' : 'بدهکار'}`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* Expense Ledger Mode */}
         {showExpenseLedger && (
           <div className="bg-white rounded-3xl p-6 border border-[#e5dde8] shadow-sm space-y-4">
@@ -327,6 +408,11 @@ export const StatementScreen: React.FC = () => {
         {/* Selected Student Ledger */}
         {selectedStudent && (
           <div className="space-y-4">
+            {studentList && (
+              <button type="button" onClick={() => setSelectedStudent(null)} className="text-xs font-bold text-[#62205f]">
+                ← بازگشت به فهرست {studentList === 'creditor' ? 'بستانکاران' : 'بدون ثبت بدهی'}
+              </button>
+            )}
             {/* Student Header Card */}
             <div className="bg-white rounded-3xl p-6 border border-[#e5dde8] shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
               <div>
@@ -374,6 +460,21 @@ export const StatementScreen: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {/* Register debt, payment or discount for this student */}
+            {selectedStudent.active !== false && (
+              <div className="grid grid-cols-3 gap-2">
+                <button type="button" onClick={() => openTuitionForm('debt')} className="py-3 px-2 rounded-xl text-white font-bold text-xs shadow-md active:scale-95 transition-all bg-rose-600">
+                  ثبت بدهی
+                </button>
+                <button type="button" onClick={() => openTuitionForm('payment')} className="py-3 px-2 rounded-xl text-white font-bold text-xs shadow-md active:scale-95 transition-all" style={{ backgroundColor: accentColor }}>
+                  ثبت شهریه
+                </button>
+                <button type="button" onClick={() => openTuitionForm('discount')} className="py-3 px-2 rounded-xl text-[#341648] bg-amber-100 border border-amber-300 font-bold text-xs active:scale-95 transition-all">
+                  ثبت تخفیف
+                </button>
+              </div>
+            )}
 
             {/* Transactions Ledger */}
             <div className="bg-white rounded-3xl p-4 sm:p-5 border border-[#e5dde8] shadow-sm overflow-x-hidden">
