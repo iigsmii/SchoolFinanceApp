@@ -995,10 +995,10 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
     reader.readAsArrayBuffer(file);
   };
 
-  const fetchFromBank = async () => {
+  const fetchFromBank = async (kind: BankExcelKind) => {
     try {
       const data = await fetchBankStatement();
-      if (data) importRef.current('statement', data);
+      if (data) importRef.current(kind, data);
     } catch (err) {
       setBannerNotice({ text: 'دریافت از سایت بانک ناموفق بود: ' + (err instanceof Error ? err.message : String(err)), type: 'error' });
     }
@@ -1393,16 +1393,17 @@ export const BankAccountPage: React.FC<{ account: BankAccount; onBack: () => voi
                   <input type="file" accept=".xlsx,.xls" onChange={importFile('statement')} className="hidden" />
                 </label>
 
-                {canFetchFromBank() && (
+                {canFetchFromBank() && ([['statement', 'دریافت صورتحساب از بانک'], ['pos', 'دریافت پوز از بانک']] as const).map(([kind, label]) => (
                   <button
+                    key={kind}
                     type="button"
-                    onClick={fetchFromBank}
+                    onClick={() => fetchFromBank(kind)}
                     disabled={!!importBusy}
                     className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs active:scale-95 transition-all whitespace-nowrap disabled:opacity-60"
                   >
-                    دریافت از سایت بانک
+                    {label}
                   </button>
-                )}
+                ))}
 
                 <button
                   type="button"
