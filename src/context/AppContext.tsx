@@ -135,8 +135,6 @@ import {
 } from '../services/outbox';
 import { idbGet, idbSet, idbAvailable } from '../services/idb';
 import {
-  NOOR2_SIDA_ASSET_PATH,
-  NOOR2_SIDA_SYNC_VERSION,
   normalizeSidaDigits,
   parseCsvMatrix,
   parseSidaStudents,
@@ -275,7 +273,6 @@ interface AppContextType {
     newStudents: Array<Omit<Student, 'id' | 'parsian_code'>>,
     options?: { mode?: 'upsert' | 'skip' }
   ) => Promise<{ added: number; updated: number; skipped: number; invalid: number }>;
-  syncNoor2Students: (force?: boolean) => Promise<{ added: number; updated: number; skipped: number; total: number }>;
 
   // Tuition & Transactions ops
   addTuitionDebt: (data: { student_id: number; amount: number; date: string; description: string; school_id?: number; debt_item_type?: Transaction['debt_item_type']; installment_index?: number; total_installments?: number }) => Transaction;
@@ -2426,104 +2423,6 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
     logActivity('ورود گروهی دانش‌آموزان', `افزودن ${added}، بروزرسانی ${updated}، ${skipped} بدون تغییر، ${invalid} نامعتبر`);
     return { added, updated, skipped, invalid };
   };
-
-  const noor2SyncInFlight = useRef<Promise<any> | null>(null);
-
-  const syncNoor2Students = async (force = false) => {
-    if (noor2SyncInFlight.current) return await noor2SyncInFlight.current;
-    const task = (async () => {
-      let csvText = '';
-      try {
-        const bundled = await import('../assets/noor2_sida.csv?raw');
-        if (typeof bundled?.default === 'string' && bundled.default.trim() && !/^\s*</.test(bundled.default)) {
-          csvText = bundled.default;
-        }
-      } catch {
-        // Fallback to static fetch if dynamic chunk loading fails
-      }
-      if (!csvText) {
-        const resp = await fetch(NOOR2_SIDA_ASSET_PATH);
-        if (!resp.ok) throw new Error('فایل لیست دانش‌آموزان نور ۲ در دسترس نیست.');
-        const fetchedText = await resp.text();
-        if (/^\s*<!doctype|^\s*<html/i.test(fetchedText)) {
-          throw new Error('فایل لیست دانش‌آموزان نور ۲ در دسترس نیست.');
-        }
-        csvText = fetchedText;
-      }
-      const matrix = parseCsvMatrix(csvText);
-      const parsed = parseSidaStudents(matrix, { defaultSchoolId: 2, schools });
-      const drafts: ImportedStudentDraft[] = parsed.students;
-      if (!drafts.length) throw new Error('هیچ دانش‌آموزی از فایل نور ۲ استخراج نشد.');
-
-      mergeStudentDraftsLocally(drafts);
-
-      const syncDoneKey = `${NOOR2_SIDA_SYNC_VERSION}_${extractSpreadsheetId(spreadsheetId)}`;
-      const authToken = typeof localStorage !== 'undefined' ? localStorage.getItem('school_finance_auth_token') : null;
-      const canPushServer = Boolean(authToken && authToken !== 'sync_direct') && (typeof navigator === 'undefined' || navigator.onLine !== false);
-      if (!canPushServer) {
-        return { added: 0, updated: drafts.length, skipped: 0, total: drafts.length };
-      }
-
-      const normNid = (val: unknown) => {
-        const d = normalizeSidaDigits(val).replace(/\D/g, '');
-        return d.length > 0 && d.length <= 10 ? d.padStart(10, '0') : d;
-      };
-      const existingByNid = new Map(
-        students
-          .filter((s) => !isTempId(s.id))
-          .map((s) => [normNid(s.national_id), s] as const)
-          .filter(([nid]) => nid.length === 10)
-      );
-      const needsServerPush = force || drafts.some((d) => {
-        const ex = existingByNid.get(normNid(d.national_id));
-        if (!ex) return true;
-        return (
-          Number(ex.school_id) !== 2 ||
-          ex.name !== d.name ||
-          ex.grade !== d.grade ||
-          (ex.father_phone || ex.phone || '') !== (d.father_phone || d.phone || '') ||
-          (ex.mother_phone || '') !== (d.mother_phone || '') ||
-          (ex.class_name || '') !== (d.class_name || '') ||
-          (ex.father_name || '') !== (d.father_name || '') ||
-          (ex.notes || '') !== (d.notes || '')
-        );
-      });
-
-      if (!needsServerPush) {
-        try { localStorage.setItem(syncDoneKey, '1'); } catch { /* ignore */ }
-        return { added: 0, updated: 0, skipped: drafts.length, total: drafts.length };
-      }
-
-      const res = await importStudents(drafts, { mode: 'upsert' });
-      try { localStorage.setItem(syncDoneKey, '1'); } catch { /* ignore */ }
-      return { added: res.added, updated: res.updated, skipped: res.skipped, total: drafts.length };
-    })();
-
-    noor2SyncInFlight.current = task;
-    try {
-      return await task;
-    } finally {
-      noor2SyncInFlight.current = null;
-    }
-  };
-
-  useEffect(() => {
-    if (!currentUser) return;
-    const allowedSchools = userAssignedSchoolIds(currentUser);
-    const canAccessNoor2 =
-      currentUser.role === 'senior' ||
-      currentUser.role === 'admin' ||
-      Number(currentUser.school_id) === 2 ||
-      allowedSchools.includes(2);
-    if (!canAccessNoor2) return;
-    const syncDoneKey = `${NOOR2_SIDA_SYNC_VERSION}_${extractSpreadsheetId(spreadsheetId)}`;
-    let alreadySynced = false;
-    try { alreadySynced = localStorage.getItem(syncDoneKey) === '1'; } catch { /* ignore */ }
-    if (alreadySynced) return;
-    void syncNoor2Students(false).catch((err) => {
-      console.warn('Auto Noor 2 SIDA sync notice:', err);
-    });
-  }, [currentUser?.id, spreadsheetId]);
 
   /** Shared by debt / discount / payment: builds the local transaction and queues the server write. */
   const commitTuitionTx = (newTx: Transaction) => {
@@ -4796,7 +4695,6 @@ const AppProviderInner: React.FC<{ children: React.ReactNode }> = ({ children })
         deleteStudent,
         withdrawStudent,
         importStudents,
-        syncNoor2Students,
         addTuitionDebt,
         addTuitionDiscount,
         addTuitionPayment,

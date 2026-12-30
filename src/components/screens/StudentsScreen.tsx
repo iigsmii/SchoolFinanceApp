@@ -40,7 +40,6 @@ export const StudentsScreen: React.FC = () => {
     withdrawStudent,
     transactions,
     importStudents,
-    syncNoor2Students,
   } = useApp();
   const theme = getThemePalette(accentColor);
 
@@ -87,31 +86,6 @@ export const StudentsScreen: React.FC = () => {
 
   // Excel import & Noor 2 sync status state
   const [importSummary, setImportSummary] = useState<string | null>(null);
-  const [syncingNoor2, setSyncingNoor2] = useState(false);
-
-  const canSyncNoor2 =
-    isSenior ||
-    Number(currentUser?.school_id) === 2 ||
-    (Array.isArray(currentUser?.school_ids) && currentUser.school_ids.includes(2));
-
-  const handleSyncNoor2Click = async () => {
-    if (syncingNoor2) return;
-    playClickSound();
-    setSyncingNoor2(true);
-    setImportSummary('در حال بروزرسانی کامل اطلاعات ۱۱۷ دانش‌آموز دبستان نور ۲...');
-    try {
-      const res = await syncNoor2Students(true);
-      playSuccessSound();
-      setImportSummary(
-        `بروزرسانی نور ۲ انجام شد: ${res.total} دانش‌آموز بررسی شد (${res.added} جدید، ${res.updated} بروزرسانی، ${res.skipped} بدون تغییر).`
-      );
-    } catch (err: any) {
-      setImportSummary('بروزرسانی نور ۲ کامل نشد: ' + (err?.message || String(err)));
-    } finally {
-      setSyncingNoor2(false);
-    }
-  };
-
   const openAddModal = () => {
     setEditingStudent(null);
     setFormName('');
@@ -454,22 +428,6 @@ export const StudentsScreen: React.FC = () => {
               />
             </label>
 
-            {canSyncNoor2 && (selectedSchoolFilter === 0 || selectedSchoolFilter === 2) && (
-              <button
-                type="button"
-                disabled={syncingNoor2}
-                onClick={handleSyncNoor2Click}
-                className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl border font-bold text-xs sm:text-sm active:scale-95 transition-all disabled:opacity-60"
-                style={{
-                  backgroundColor: theme.softBg,
-                  color: theme.heading,
-                  borderColor: theme.softBorder,
-                }}
-              >
-                <RefreshCw className={`w-4 h-4 ${syncingNoor2 ? 'animate-spin' : ''}`} />
-                <span>{syncingNoor2 ? 'در حال بروزرسانی نور ۲...' : 'بروزرسانی نور ۲ (۱۱۷ نفر)'}</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={() => {

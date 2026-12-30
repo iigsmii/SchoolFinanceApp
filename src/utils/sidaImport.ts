@@ -1,7 +1,5 @@
 import { School, Student } from '../types';
 
-export const NOOR2_SIDA_ASSET_PATH = '/assets/aistudio/___________________7e5b27e8';
-export const NOOR2_SIDA_SYNC_VERSION = 'noor2_sida_v1_117';
 
 export type ImportedStudentDraft = Omit<Student, 'id' | 'parsian_code'>;
 
