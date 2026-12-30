@@ -52,6 +52,7 @@ import {
   ChevronDown,
   ChevronUp,
   FileBarChart2,
+  PlayCircle,
   type LucideIcon,
 } from 'lucide-react';
 import {
@@ -601,6 +602,14 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
         label: 'مدیریت و تنظیمات',
         items: [
           {
+            id: 'tutorial',
+            label: 'فیلم آموزشی مدیران',
+            subtitle: 'موشن‌گرافی کامل مراحل مالی',
+            icon: PlayCircle,
+            iconClass: 'text-indigo-700',
+            tileBgClass: 'bg-indigo-50',
+          },
+          {
             id: 'settings',
             label: 'تنظیمات و امنیت',
             subtitle: 'اثر انگشت، رمز و صداها',
@@ -1003,6 +1012,26 @@ export const DashboardScreen: React.FC<{ overviewOnly?: boolean }> = ({ overview
                 </div>
               </div>
               <ChevronLeft className="w-4 h-4 shrink-0" style={{ color: theme.accent }} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleDockItemClick('tutorial')}
+              className="w-full px-3.5 py-2.5 rounded-2xl bg-white shadow-2xs flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors"
+              style={{ borderWidth: 1, borderColor: theme.borderSubtle }}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200/70 flex items-center justify-center shrink-0">
+                  <PlayCircle className="w-4 h-4" />
+                </span>
+                <div className="text-right min-w-0">
+                  <div className="text-xs font-black" style={{ color: theme.heading }}>فیلم آموزشی مدیران</div>
+                  <div className="text-[10px] text-gray-500 truncate">
+                    موشن‌گرافی صدادار (APK): ۱۲ گام کامل از ورود تا گزارش و اقدام بانکی
+                  </div>
+                </div>
+              </div>
+              <ChevronLeft className="w-4 h-4 shrink-0 text-indigo-700" />
             </button>
           </section>
 

@@ -374,7 +374,8 @@ export type ScreenType =
   | 'announcements'
   | 'staff'
   | 'transfers_loans'
-  | 'feedback';
+  | 'feedback'
+  | 'tutorial';
 
 export interface BankAccount {
   id: number;

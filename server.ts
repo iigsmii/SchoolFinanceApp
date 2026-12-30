@@ -1,6 +1,7 @@
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import https from 'node:https';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -57,7 +58,11 @@ interface ParseTransactionRequestBody {
 }
 
 let cachedAiClient: GoogleGenAI | null = null;
+let cachedAudioAiClient: GoogleGenAI | null = null;
 let cachedApiKey = '';
+
+const TTS_CACHE_DIR = '/tmp/school_finance_tutorial_tts';
+const ttsMemoryCache = new Map<string, Buffer>();
 
 function getAiClient(): GoogleGenAI | null {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -67,9 +72,19 @@ function getAiClient(): GoogleGenAI | null {
       apiKey,
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
+    cachedAudioAiClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
     cachedApiKey = apiKey;
   }
   return cachedAiClient;
+}
+
+function getAudioAiClient(): GoogleGenAI | null {
+  if (!getAiClient()) return null;
+  return cachedAudioAiClient;
 }
 
 function normalizeAudioMimeType(raw?: string): string {
@@ -593,6 +608,126 @@ async function startServer() {
       console.error('[AI Parse Insurance PDF Error]', status, err instanceof Error ? err.name : 'UnknownError');
       res.status(status >= 400 && status < 600 ? status : 502).json({
         error: 'تحلیل فایل PDF بیمه ناموفق بود.',
+      });
+    }
+  });
+
+  app.post('/api/ai/tutorial-tts', (req: Request, res: Response, next: NextFunction) => {
+    if (!consumeAiRateLimit(req.ip || 'unknown')) {
+      res.status(429).json({ error: 'تعداد درخواست‌های صداگذاری بیش از حد مجاز است؛ کمی صبر کنید.' });
+      return;
+    }
+    next();
+  }, express.json({ limit: '64kb' }), async (req: Request, res: Response) => {
+    const bearer = req.get('Authorization') || '';
+    const token = /^Bearer\s+(.+)$/i.exec(bearer)?.[1]?.trim() || '';
+    if (!token || token.length > 4096) {
+      res.status(401).json({ error: 'برای دریافت صداگذاری باید ابتدا وارد سامانه شوید.' });
+      return;
+    }
+    if (!(await validateAppSession(token))) {
+      res.status(401).json({ error: 'نشست ورود معتبر نیست؛ دوباره وارد شوید.' });
+      return;
+    }
+
+    const body = (req.body || {}) as { chapterId?: string; text?: string; voice?: string };
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    const chapterId = typeof body.chapterId === 'string' ? body.chapterId.replace(/[^a-z0-9_-]/gi, '').slice(0, 48) : 'clip';
+    const voice = typeof body.voice === 'string' && ['Charon', 'Kore', 'Puck', 'Fenrir', 'Zephyr'].includes(body.voice)
+      ? body.voice
+      : 'Charon';
+
+    if (!text || text.length > 1800) {
+      res.status(400).json({ error: 'متن گویندگی نامعتبر است.' });
+      return;
+    }
+
+    const hash = crypto.createHash('sha256').update(`${voice}|${text}`).digest('hex').slice(0, 20);
+    const cacheKey = `${chapterId}_${hash}`;
+    const cacheFile = path.join(TTS_CACHE_DIR, `${cacheKey}.wav`);
+
+    const memHit = ttsMemoryCache.get(cacheKey);
+    if (memHit) {
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'private, max-age=86400');
+      res.send(memHit);
+      return;
+    }
+
+    try {
+      if (fs.existsSync(cacheFile)) {
+        const diskBuf = fs.readFileSync(cacheFile);
+        if (diskBuf.length > 100) {
+          ttsMemoryCache.set(cacheKey, diskBuf);
+          res.setHeader('Content-Type', 'audio/wav');
+          res.setHeader('Cache-Control', 'private, max-age=86400');
+          res.send(diskBuf);
+          return;
+        }
+      }
+    } catch {
+      // Ignore disk cache read errors
+    }
+
+    const audioAi = getAudioAiClient();
+    if (!audioAi) {
+      res.status(503).json({
+        error: 'کلید سرویس صداگذاری روی سرور تنظیم نشده است.',
+        code: 'MISSING_GEMINI_API_KEY',
+      });
+      return;
+    }
+
+    try {
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: [
+          {
+            type: 'text',
+            text,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style: 'Warm, articulate, calm Iranian Persian narrator guiding school principals through a mobile accounting app step by step, natural pacing, clear pronunciation of Persian financial terms.',
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language: 'fa-IR',
+              voice,
+            },
+          ],
+        },
+        store: false,
+      });
+
+      const audio = interaction.output_audio;
+      if (!audio?.data) {
+        res.status(502).json({ error: 'پاسخ صوتی خالی از سرویس صداگذاری دریافت شد.' });
+        return;
+      }
+
+      const wavBuffer = Buffer.from(audio.data, 'base64');
+      ttsMemoryCache.set(cacheKey, wavBuffer);
+      try {
+        fs.mkdirSync(TTS_CACHE_DIR, { recursive: true });
+        fs.writeFileSync(cacheFile, wavBuffer);
+      } catch {
+        // Ignore cache write errors
+      }
+
+      res.setHeader('Content-Type', audio.mime_type || 'audio/wav');
+      res.setHeader('Cache-Control', 'private, max-age=86400');
+      res.send(wavBuffer);
+    } catch (err: unknown) {
+      const status = typeof (err as { status?: number })?.status === 'number' ? (err as { status: number }).status : 502;
+      console.error('[AI Tutorial TTS Error]', status, err instanceof Error ? err.name : 'UnknownError');
+      res.status(status >= 400 && status < 600 ? status : 502).json({
+        error: 'تولید صداگذاری فارسی ناموفق بود.',
       });
     }
   });

@@ -29,6 +29,7 @@ import { ParsianExportScreen } from './components/screens/ParsianExportScreen';
 import { BankAccountsScreen } from './components/screens/BankAccountsScreen';
 import { TransfersLoansScreen } from './components/screens/TransfersLoansScreen';
 import { FeedbackScreen } from './components/screens/FeedbackScreen';
+import { TutorialFilmScreen } from './components/screens/TutorialFilmScreen';
 import { PWAUpdatePrompt } from './components/PWAUpdatePrompt';
 import { AppUpdatePrompt } from './components/AppUpdatePrompt';
 import { markDeltaBundleHealthy } from './services/deltaUpdater';
@@ -229,6 +230,8 @@ export const App: React.FC = () => {
         return <SettingsScreen />;
       case 'export':
         return <ParsianExportScreen />;
+      case 'tutorial':
+        return <TutorialFilmScreen />;
       case 'dashboard':
       default:
         return <DashboardScreen />;
